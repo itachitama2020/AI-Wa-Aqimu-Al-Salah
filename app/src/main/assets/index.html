@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'self' file:">
+<title>AI وَأَقِيمُوا الصَّلَاةَ</title>
+<link rel="stylesheet" href="reader.css">
+<script defer src="quran.js"></script>
+<script defer src="reader.js"></script>
+</head>
+<body>
+<header>
+  <button id="index" aria-label="فهرس المصحف">☰</button>
+  <div><strong>AI وَأَقِيمُوا الصَّلَاةَ</strong><small id="position"></small></div>
+  <button id="settings" aria-label="الإعدادات">⚙</button>
+</header>
+<main id="reader" aria-label="صفحة المصحف"></main>
+<aside id="status" role="status" hidden></aside>
+<footer>
+  <nav aria-label="تقليب صفحات المصحف"><button id="previous" aria-label="الصفحة السابقة">→</button><button id="pageButton"></button><button id="next" aria-label="الصفحة التالية">←</button></nav>
+  <nav aria-label="أدوات التسميع"><button id="marks">الفواصل</button><button id="hide" aria-pressed="false">إخفاء</button><button id="mic" class="primary">ابدأ التسميع</button><button id="hint">تلميح</button><button id="stats">التقدّم</button></nav>
+</footer>
+<dialog id="panel"><div class="sheet"><div class="sheet-heading"><h2 id="panelTitle"></h2><button id="closePanel" aria-label="إغلاق">×</button></div><div id="panelBody"></div></div></dialog>
+</body>
+</html>

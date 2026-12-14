@@ -1,0 +1,31 @@
+Tanzil Quran Text
+Copyright (C) 2007-2021 Tanzil Project
+License: Creative Commons Attribution 3.0
+Source: https://tanzil.net/
+Terms: https://tanzil.net/docs/Text_License
+Please check updates at https://tanzil.net/updates/
+
+The bundled text is supplied as Quran-DB's quran.json, sourced from Tanzil Uthmani.
+Source: https://github.com/Abdelrhman1326/Quran-DB
+
+Madinah print artwork: King Fahd Glorious Quran Printing Complex.
+Source and terms: https://qurancomplex.gov.sa/mushaf-printing
+SVG artwork and ayah geometry: Quran SVG v1.1.1.
+https://github.com/quran-ws/quran-svg/releases/tag/v1.1.1
+Artwork follows the publisher terms. Page metadata and geometry: CC BY 4.0.
+https://quran.ws/docs/reference/licensing/
+Hafs juz boundaries: Tanzil Quran Metadata (C) 2008–2009 Tanzil.info, CC BY.
+https://tanzil.net/docs/Quran_Metadata
+
+Audio (streamed): Yasser Salama, Hafs, MP3Quran.
+https://mp3quran.org/ar/salamah
+Verse audio (streamed on demand, no audio files included): Yaser Salamah, Hafs, EveryAyah 128 kbps.
+https://everyayah.com/data/Yaser_Salamah_128kbps/
+
+QPC V4 display: Medina 1441H Hafs page layout and page fonts are sourced from the
+King Fahd Glorious Quran Printing Complex through the QUL ecosystem.
+https://qul.tarteel.ai/resources/mushaf-layout/kfgqpc-v4-layout-1441h-print
+https://qul.tarteel.ai/resources/font/qpc-v4-tajweed-font
+The glyph outlines and colors are rendered into SVG pages for this application.
+Original layout/font archive: https://github.com/SakinaDevGroup/KFGQPC_V4_tajweed
+Word/address reference: https://github.com/hussainsajib/qpc-v4-mushaf-bundle

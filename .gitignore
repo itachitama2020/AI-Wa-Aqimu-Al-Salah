@@ -1,0 +1,7 @@
+.gradle/
+.gradle-cache/
+.signing/
+local.properties
+**/build/
+.toolchain/
+app/src/main/assets/pages/
