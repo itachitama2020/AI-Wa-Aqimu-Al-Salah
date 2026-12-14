@@ -5,3 +5,4 @@ local.properties
 **/build/
 .toolchain/
 app/src/main/assets/pages/
+.kotlin/

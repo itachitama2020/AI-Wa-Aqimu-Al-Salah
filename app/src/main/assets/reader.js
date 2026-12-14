@@ -41,11 +41,11 @@ function normalize(input) {
   if (isRecord(input.lists)) {
     result.lists = Object.fromEntries(Object.entries(input.lists).filter(([name, keys]) =>
       name.length > 0 && name.length <= 50 && Array.isArray(keys))
-      .map(([name, keys]) => [name, [...new Set(keys.filter(validKey))]]).slice(0, 100));
+      .map(([name, keys]) => [name, [...new Set(keys.filter(validKey))]]));
   }
   if (Array.isArray(input.errors)) result.errors = input.errors.filter((error) =>
     isRecord(error) && validKey(error.key) && Number.isFinite(error.date))
-    .slice(-1000).map((error) => ({
+    .map((error) => ({
       id: String(error.id || "").slice(0, 120), key: error.key,
       kind: String(error.kind || "").slice(0, 120), expected: String(error.expected || "").slice(0, 200),
       date: error.date
@@ -261,7 +261,7 @@ function listPicker(key) {
   const field = element("input"); field.placeholder = "اسم القائمة الجديدة"; field.maxLength = 50; body.append(field);
   button("إنشاء القائمة", () => {
     const name = field.value.trim();
-    if (!name || Object.hasOwn(state.lists, name) || Object.keys(state.lists).length >= 100) return;
+    if (!name || Object.hasOwn(state.lists, name)) return;
     Object.defineProperty(state.lists, name, {value:[key], enumerable:true, configurable:true, writable:true});
     save(); panel.close(); notice("تم إنشاء القائمة.");
   }, row(), "primary");
@@ -366,14 +366,18 @@ function showStats() {
     if (state.tested[page]) cell.dataset.score = state.tested[page];
   }
 }
-function showErrors() {
+function showErrors(offset = 0) {
   openPanel("سجل الأخطاء");
   if (!state.errors.length) body.append(element("p", "سيظهر هنا ما يرصد المحرك أثناء التسميع."));
-  for (const error of state.errors.slice(-80).reverse()) {
+  const history = state.errors.slice().reverse();
+  for (const error of history.slice(offset, offset + 60)) {
     const line = row();
     button(verseLabel(error.key) + " · " + describeError(error), () => selectVerse(error.key), line, "entry");
-    button("حذف", () => { state.errors = state.errors.filter((entry) => entry !== error); save(); showErrors(); }, line);
+    button("حذف", () => { state.errors = state.errors.filter((entry) => entry !== error); save(); showErrors(Math.min(offset, Math.max(0, state.errors.length - 1))); }, line);
   }
+  const navigation = row();
+  if (offset > 0) button("أحدث", () => showErrors(Math.max(0, offset - 60)), navigation);
+  if (history.length > offset + 60) button("أقدم", () => showErrors(offset + 60), navigation);
 }
 function start(key) {
   if (listener !== "idle" || !host || !validKey(key)) return;
@@ -414,7 +418,7 @@ function engineEvent(raw) {
       const mistake = {id, key, kind: event.class || event.errorClass || "",
         expected: event.expected || "", date: Date.now()};
       liveErrors.set(id, mistake);
-      state.errors = [...state.errors.filter((error) => error.id !== id), mistake].slice(-1000);
+      state.errors = [...state.errors.filter((error) => error.id !== id), mistake];
       notice(describeError(mistake));
     } else if (event.state === "resolved" || event.state === "uncertain") {
       liveErrors.delete(id);
