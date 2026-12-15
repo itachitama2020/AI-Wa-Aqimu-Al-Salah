@@ -350,7 +350,12 @@ function showPage() {
   field.pattern="[0-9٠-٩۰-۹]*";
   const go = button("انتقال", () => {
     const n = Number(field.value);
-    if (n >= 1 && n <= 604) jump(n); else notice("اختر صفحة من ١ إلى ٦٠٤");
+    if (n >= 1 && n <= 604) {
+      field.blur();
+      jump(n);
+      reader.tabIndex=-1;
+      reader.focus({preventScroll:true});
+    } else notice("اختر صفحة من ١ إلى ٦٠٤");
   },body,"primary");
   body.insertBefore(field,go);
   const list = element("div"); list.className = "stack picker"; body.append(list);
@@ -372,7 +377,13 @@ function showPage() {
     zoomed=!zoomed; fitPage(reader.querySelector("svg")); panel.close();
   },controls);
   button("التالية",()=>jump(state.page+1),controls).disabled=state.page===604;
-  field.oninput=filter; field.onkeydown=e=>{if(e.key==="Enter")go.click();}; filter();
+  field.oninput=filter; field.onkeydown=e=>{
+    if(e.key==="Enter"){
+      e.preventDefault();
+      if(!e.repeat) go.click();
+    }
+  };
+  filter();
 }
 function showJuz() {
   openPanel("الأجزاء");
