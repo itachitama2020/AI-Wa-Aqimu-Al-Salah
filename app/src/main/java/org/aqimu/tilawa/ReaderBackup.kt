@@ -1,0 +1,208 @@
+package org.aqimu.tilawa
+
+import android.util.JsonReader
+import android.util.JsonToken
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.StringReader
+import java.nio.ByteBuffer
+
+internal const val MAX_BACKUP = 16 * 1024 * 1024
+private const val MAX_READER_BYTES = MAX_BACKUP - 256
+private const val BACKUP_FORMAT = "org.aqimu.tilawa.backup"
+
+internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
+    fun sanitize(reader: String, strict: Boolean = true): JSONObject {
+        require(reader.toByteArray().size <= MAX_READER_BYTES)
+        return sanitize(objectFrom(reader), strict)
+    }
+
+    fun pack(reader: JSONObject): ByteArray {
+        require(reader.length() > 0) { "empty-backup" }
+        return JSONObject().put("format", BACKUP_FORMAT)
+            .put("version", 1).put("savedAt", System.currentTimeMillis())
+            .put("reader", reader).toString().toByteArray().also { require(it.size <= MAX_BACKUP) }
+    }
+
+    fun unpack(bytes: ByteArray): JSONObject {
+        require(bytes.size <= MAX_BACKUP)
+        val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        val archive = objectFrom(text)
+        require(archive.opt("format") == BACKUP_FORMAT && integer(archive.opt("version"), 1L..1L) == 1L)
+        return sanitize(archive.getJSONObject("reader"), strict = true).also {
+            require(it.length() > 0) { "empty-backup" }
+        }
+    }
+
+    fun merge(current: JSONObject, imported: JSONObject): String {
+        for (key in imported.keys()) current.put(key, imported.get(key))
+        return current.toString().also { require(it.toByteArray().size <= MAX_READER_BYTES) }
+    }
+
+    private fun sanitize(source: JSONObject, strict: Boolean): JSONObject = JSONObject().apply {
+        for (key in source.keys()) {
+            val value = source.get(key)
+            val field = when (key) {
+                "ui" -> choice(value, setOf("light", "dark", "calm"))
+                "activity" -> activity(value)
+                "practice" -> record(value, strict) { id, count ->
+                    if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)
+                        integer(count, -8L..8L) else null
+                }
+                "theme" -> choice(value, themes)
+                "edition" -> choice(value, editions)
+                "page" -> integer(value, 1L..604L)
+                "hide", "pronunciation" -> value as? Boolean
+                "selection" -> if (value === JSONObject.NULL) value else verse(value)
+                "marks" -> array(value, strict, ::verse)
+                "notes" -> record(value, strict) { id, text ->
+                    if (isVerse(id)) boundedText(text, 1500) else null
+                }
+                "lists" -> record(value, strict) { name, verses ->
+                    if (name.isNotBlank() && name.length <= 50) array(verses, strict, ::verse) else null
+                }
+                "errors" -> array(value, strict, ::error)
+                "tested" -> record(value, strict) { page, status ->
+                    val number = page.toIntOrNull()
+                    if (number != null && number in 1..604 && page == number.toString())
+                        choice(status, scores) else null
+                }
+                "khatma" -> array(value, strict) { integer(it, 1L..604L) }
+                "readingSeconds", "listeningSeconds" -> integer(value, wholeNumbers)
+                else -> continue
+            }
+            require(!strict || field != null)
+            if (field != null) put(key, field)
+        }
+    }
+
+    private fun verse(value: Any?): String? = (value as? String)?.takeIf(isVerse)
+
+    private fun error(value: Any?): JSONObject? {
+        val item = value as? JSONObject ?: return null
+        val key = verse(item.opt("key")) ?: return null
+        val date = integer(item.opt("date"), wholeNumbers) ?: return null
+        val id = optionalErrorText(item, "id", 120) ?: return null
+        val kind = optionalErrorText(item, "kind", 120) ?: return null
+        val expected = optionalErrorText(item, "expected", 200) ?: return null
+        return JSONObject().put("key", key).put("date", date)
+            .put("id", id).put("kind", kind).put("expected", expected).apply {
+                integer(item.opt("word"), 1L..500L)?.let { put("word", it) }
+                val recording = item.optString("recording")
+                if (recording.matches(Regex("[0-9]{13}-[a-f0-9]{32}"))) {
+                    put("recording", recording)
+                    put("at", integer(item.opt("at"), 0L..2147483647L) ?: 0L)
+                }
+            }
+    }
+
+    private fun activity(value: Any): JSONObject? {
+        val data = value as? JSONObject ?: return null
+        val id = Regex("[a-zA-Z0-9]{0,40}")
+        val mode = setOf("browse", "voice", "manual")
+        val bucket = Regex("[0-9]{4}-(0[1-9]|1[0-2])[|](browse|voice|manual)[|][^|]{1,40}[|][a-zA-Z0-9]{0,40}")
+        fun entry(raw: Any, plan: Boolean): JSONObject {
+            val item = raw as JSONObject
+            val from = requireNotNull(integer(item.opt("from"), 1L..604L))
+            val to = requireNotNull(integer(item.opt("to"), from..604L))
+            val kind = requireNotNull(boundedText(item.get("kind"),40))
+            require(kind.isNotBlank() && '|' !in kind)
+            val field = if (plan) "id" else "plan"
+            val ref = item.get(field) as String
+            require(id.matches(ref) && (!plan || ref.isNotEmpty()))
+            return JSONObject().put(field, ref).put("kind", kind).put("from", from).put("to", to).apply {
+                if (plan) {
+                    put("name", requireNotNull(boundedText(item.get("name"), 60)))
+                    put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
+                } else {
+                    put("date", requireNotNull(integer(item.opt("date"), 0L..253402300799999L)))
+                    put("mode", requireNotNull(choice(item.get("mode"), mode)))
+                }
+            }
+        }
+        val active = data.optString("active")
+        require(id.matches(active))
+        return JSONObject().put("active", active)
+            .put("plans", requireNotNull(array(data.opt("plans") ?: JSONArray(), true) { entry(it, true) }))
+            .put("history", requireNotNull(array(data.opt("history") ?: JSONArray(), true) { entry(it, false) }))
+            .put("totals", requireNotNull(record(data.opt("totals") ?: JSONObject(), true) { name, count ->
+                if (bucket.matches(name)) integer(count, wholeNumbers) else null
+            }))
+    }
+
+    private fun optionalErrorText(item: JSONObject, key: String, max: Int): String? {
+        val value = item.opt(key)
+        if (value == null || value === JSONObject.NULL) return ""
+        return (value as? String)?.take(max)
+    }
+
+    private fun array(value: Any, strict: Boolean, map: (Any) -> Any?): JSONArray? {
+        val items = value as? JSONArray ?: return null
+        return JSONArray().apply {
+            for (index in 0 until items.length()) {
+                val item = map(items.get(index))
+                require(!strict || item != null)
+                if (item != null) put(item)
+            }
+        }
+    }
+
+    private fun record(value: Any, strict: Boolean, map: (String, Any) -> Any?): JSONObject? {
+        val items = value as? JSONObject ?: return null
+        return JSONObject().apply {
+            for (key in items.keys()) {
+                val item = map(key, items.get(key))
+                require(!strict || item != null)
+                if (item != null) put(key, item)
+            }
+        }
+    }
+
+    private fun choice(value: Any, options: Set<String>): String? =
+        (value as? String)?.takeIf { it in options }
+
+    private fun boundedText(value: Any, max: Int): String? = (value as? String)?.takeIf { it.length <= max }
+
+    private fun integer(value: Any?, range: LongRange): Long? {
+        if (value !is Number) return null
+        val rounded = value.toLong()
+        return rounded.takeIf { it in range && value.toDouble() == it.toDouble() }
+    }
+
+    private fun objectFrom(text: String): JSONObject {
+        JsonReader(StringReader(text)).use { reader ->
+            require(reader.peek() == JsonToken.BEGIN_OBJECT)
+            readValue(reader)
+            require(reader.peek() == JsonToken.END_DOCUMENT)
+        }
+        return JSONObject(text)
+    }
+
+    private fun readValue(reader: JsonReader, depth: Int = 0) {
+        require(depth <= 12)
+        when (reader.peek()) {
+            JsonToken.BEGIN_OBJECT -> {
+                reader.beginObject()
+                val keys = mutableSetOf<String>()
+                while (reader.hasNext()) {
+                    require(keys.add(reader.nextName()))
+                    readValue(reader, depth + 1)
+                }
+                reader.endObject()
+            }
+            JsonToken.BEGIN_ARRAY -> {
+                reader.beginArray()
+                while (reader.hasNext()) readValue(reader, depth + 1)
+                reader.endArray()
+            }
+            else -> reader.skipValue()
+        }
+    }
+
+    private companion object {
+        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "night")
+        val editions = setOf("print", "color", "mono")
+        val scores = setOf("clean", "review")
+        val wholeNumbers = 0L..9_007_199_254_740_991L
+    }
+}

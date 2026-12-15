@@ -3,24 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'self' file:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>AI وَأَقِيمُوا الصَّلَاةَ</title>
 <link rel="stylesheet" href="reader.css">
 <script defer src="quran.js"></script>
+<link rel="stylesheet" href="words.css">
+<script defer src="words.js"></script>
 <script defer src="reader.js"></script>
+<script defer src="activity.js"></script>
 </head>
 <body>
 <header>
-  <button id="index" aria-label="فهرس المصحف">☰</button>
-  <div><strong>AI وَأَقِيمُوا الصَّلَاةَ</strong><small id="position"></small></div>
+  <button id="index" aria-label="القائمة الرئيسية"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H21M3 12H21M3 18H21"/></svg></button>
+  <button id="position"></button>
+  <button id="pageButton"></button>
+  <button id="juz"></button>
   <button id="settings" aria-label="الإعدادات">⚙</button>
 </header>
 <main id="reader" aria-label="صفحة المصحف"></main>
-<aside id="status" role="status" hidden></aside>
+<aside id="status" role="status" class="status-empty"></aside>
 <footer>
-  <nav aria-label="تقليب صفحات المصحف"><button id="previous" aria-label="الصفحة السابقة">→</button><button id="pageButton"></button><button id="next" aria-label="الصفحة التالية">←</button></nav>
-  <nav aria-label="أدوات التسميع"><button id="marks">الفواصل</button><button id="hide" aria-pressed="false">إخفاء</button><button id="mic" class="primary">ابدأ التسميع</button><button id="hint">تلميح</button><button id="stats">التقدّم</button></nav>
+ <nav aria-label="أدوات التسميع">
+  <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M2 2L22 22"/></svg></button>
+  <button id="mic" aria-label="ابدأ التسميع"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5H19V19H5Z"/></svg></button>
+  <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/></svg></button>
+ </nav>
 </footer>
-<dialog id="panel"><div class="sheet"><div class="sheet-heading"><h2 id="panelTitle"></h2><button id="closePanel" aria-label="إغلاق">×</button></div><div id="panelBody"></div></div></dialog>
+<dialog id="panel" aria-labelledby="panelTitle"><div class="sheet"><div class="sheet-heading"><h2 id="panelTitle" tabindex="-1"></h2><button id="backPanel" hidden>رجوع</button><button id="closePanel" aria-label="إغلاق">×</button></div><div id="panelStatus" role="status"></div><div id="panelBody"></div></div></dialog>
 </body>
 </html>

@@ -1,0 +1,13 @@
+main{--right:#006533;--here:#004cb3;--incorrect:#ae1228;--skipped:#7922a4}
+main[data-theme=night]{--right:#72ed9e;--here:#74c9ff;--incorrect:#ff98a1;--skipped:#e4acff}
+main .word-hidden path{visibility:hidden}
+main .memory-shade{pointer-events:none}
+main [data-feedback=right] path{fill:var(--right)!important}
+main [data-feedback=here] path{fill:var(--here)!important}
+main [data-feedback=bad] path{fill:var(--incorrect)!important}
+main [data-feedback=skip] path{fill:var(--skipped)!important}
+
+main .medallion path[fill="#000000"],main .medallion path[fill="#040000"]{fill:#10291f!important}
+main .ayah-mark path{fill:var(--ink)!important}
+main .ayah-mark-ornament path{fill:var(--accent)!important}
+main[data-theme=night] svg>g:not([data-word-verse])>path:only-child[fill="#000000"]{fill:var(--ink)}

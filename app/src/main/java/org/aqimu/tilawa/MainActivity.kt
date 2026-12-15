@@ -11,6 +11,7 @@ import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -26,26 +27,60 @@ class MainActivity : Activity() {
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var web: WebView
     private lateinit var backups: Backups
+    private val recordings by lazy { Recordings(this, ui, ::message) }
     private var engine: Tilawa? = null
     private var stop: (suspend () -> Unit)? = null
     private var startJob: Job? = null
-    private var finishing = false
+    private var finishJob: Job? = null
+    private var started = false
+    private var closing = false
     private var permissionAction: (() -> Unit)? = null
 
+    @Suppress("DEPRECATION") // Explicitly disable file URL access on older WebView versions.
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.statusBarColor = Color.rgb(18, 44, 39)
         window.navigationBarColor = window.statusBarColor
-        backups = Backups(this, ui, ::message, ::loadState)
+        backups = Backups(this, ui, ::message, ::loadState, state) { evaluate("lastBackup($it)") }
+        ReaderJobs.schedule(this)
         web = WebView(this)
         web.settings.javaScriptEnabled = true
-        web.settings.allowFileAccessFromFileURLs = true
+        web.settings.allowFileAccess = false
+        web.settings.allowFileAccessFromFileURLs = false
         web.settings.allowUniversalAccessFromFileURLs = false
         web.settings.allowContentAccess = false
         web.addJavascriptInterface(Bridge(), "Host")
         web.webChromeClient = WebChromeClient()
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                if (intent.getBooleanExtra("updates",false)) {
+                    intent.removeExtra("updates")
+                    evaluate("showUpdates()")
+                }
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                val url = request.url
+                if (request.method != "GET" || url.scheme != "https" || url.encodedAuthority != ASSET_HOST ||
+                    url.encodedQuery != null || (request.isForMainFrame && url.encodedPath != "/index.html")) {
+                    return unavailableAsset()
+                }
+                val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
+                val type = when (path) {
+                    "index.html" -> "text/html"
+                    "reader.css", "words.css" -> "text/css"
+                    "quran.js", "reader.js", "activity.js", "words.js" -> "application/javascript"
+                    "plex.woff2" -> "font/woff2"
+                    else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
+                }
+                return try {
+                    WebResourceResponse(type, if (path == "plex.woff2") null else "UTF-8", assets.open(path))
+                } catch (_: java.io.IOException) {
+                    unavailableAsset()
+                }
+            }
         }
         val frame = FrameLayout(this)
         frame.setBackgroundColor(Color.rgb(18, 44, 39))
@@ -53,33 +88,85 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             frame.setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
         }
         setContentView(frame)
-        web.loadUrl("file:///android_asset/index.html")
+        web.settings.textZoom = (resources.configuration.fontScale * 100).toInt().coerceAtLeast(100)
+        web.loadUrl("https://$ASSET_HOST/index.html")
     }
+
+    private fun unavailableAsset() = WebResourceResponse(
+        "text/plain", "UTF-8", 404, "Not Found", emptyMap(), byteArrayOf().inputStream()
+    )
 
     private fun evaluate(expression: String) {
-        if (!isDestroyed) web.evaluateJavascript(expression, null)
+        if (!closing) web.evaluateJavascript(expression, null)
     }
     private fun message(value: String) { evaluate("notice(${JSONObject.quote(value)})") }
-    private fun loadState(value: String) { evaluate("applyBackup(${JSONObject.quote(value)})") }
+    private fun loadState(value: String, done: () -> Unit) {
+        if (closing) done()
+        else web.evaluateJavascript("typeof applyBackup === 'function' && (applyBackup(${JSONObject.quote(value)}), true)") { applied ->
+            if (applied != "true" && !closing) web.reload()
+            done()
+        }
+    }
 
     inner class Bridge {
+        @JavascriptInterface fun options(): String = ReaderJobs.options(this@MainActivity)
+        @JavascriptInterface fun service(action: String, value: String) {
+            runOnUiThread {
+                if (started && !closing) {
+                    if (action == "save") backups.run("save")
+                    else ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
+                }
+            }
+        }
+        @JavascriptInterface fun recordings(): String = recordings.list()
+        @JavascriptInterface fun audioTime(): Int = recordings.elapsed
+        @JavascriptInterface fun recordingId(): String = recordings.currentId
+        @JavascriptInterface fun segment(key: String, from: Int, to: Int) {
+            runOnUiThread {
+                if (started && !closing && stop == null && permissionAction == null &&
+                    startJob?.isCompleted != false && finishJob?.isCompleted != false)
+                    recordings.segment(key,from,to)
+            }
+        }
+        @JavascriptInterface fun audio(action: String, id: String, at: Int) {
+            runOnUiThread {
+                if (!started || closing) return@runOnUiThread
+                if (stop != null || permissionAction != null || startJob?.isCompleted == false ||
+                    finishJob?.isCompleted == false) message("أوقف التسميع أولًا.")
+                else recordings.action(action, id, at)
+            }
+        }
         @JavascriptInterface fun initial(): String = backups.read()
         @JavascriptInterface fun save(value: String): Boolean = backups.save(value)
-        @JavascriptInterface fun backup(action: String) { runOnUiThread { backups.run(action) } }
+        @JavascriptInterface fun backup(action: String) {
+            runOnUiThread {
+                if (!started || closing) return@runOnUiThread
+                if (startJob?.isCompleted == false || stop != null || finishJob?.isCompleted == false ||
+                    permissionAction != null) {
+                    message("أوقف التسميع قبل استخدام النسخ الاحتياطي.")
+                } else backups.run(action)
+            }
+        }
 
         @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean) {
             runOnUiThread {
-                if (startJob?.isActive == true || stop != null || finishing) return@runOnUiThread
+                if (!started || closing || startJob?.isCompleted == false || stop != null ||
+                    finishJob?.isCompleted == false || permissionAction != null) return@runOnUiThread
+                if (backups.inProgress) {
+                    message("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
+                    return@runOnUiThread
+                }
+                if (surah !in 1..114 || first !in 1..286 || last !in first..286) return@runOnUiThread
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     begin(surah, first, last, pronunciation)
                 } else {
-                    permissionAction = { begin(surah, first, last, pronunciation) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation) }
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 }
             }
@@ -97,8 +184,10 @@ class MainActivity : Activity() {
                     recordEvidence = false
                 )).also { engine = it }
                 val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
-                val session = active.startMemorization(Passage(surah, first, last), policy)
-                val collect = launch(start = CoroutineStart.UNDISPATCHED) {
+                val session = withContext(NonCancellable) {
+                    active.startMemorization(Passage(surah, first, last), policy)
+                }
+                val collect = ui.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         session.events.collect { event ->
                             if (event is TilawaEvent.Position || event is TilawaEvent.Checker) {
@@ -106,18 +195,25 @@ class MainActivity : Activity() {
                             }
                         }
                     } catch (failure: Exception) {
-                        if (failure !is CancellationException) message("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
+                        if (failure is CancellationException) throw failure
+                        message("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
+                        ui.launch { finishSession() }
                     }
                 }
                 try {
-                    val mic = session.listen()
+                    ensureActive()
+                    val mic = recordings.listen(session) { finishSession() }
                     stop = {
-                        try { mic.stop() } finally {
-                            try { collect.join() } finally { session.dispose() }
+                        try {
+                            mic.stop()
+                            collect.join()
+                        } finally {
+                            session.dispose()
+                            collect.cancel()
                         }
                     }
                     evaluate("listenState('active')")
-                    message("الميكروفون يعمل. ابدأ من الآية المحددة.")
+                    message("التسميع يعمل. سيُحفظ التسجيل على جهازك.")
                 } catch (failure: Exception) {
                     collect.cancel()
                     session.dispose()
@@ -134,21 +230,20 @@ class MainActivity : Activity() {
     }
 
     private fun finishSession() {
-        if (finishing) return
+        if (finishJob?.isCompleted == false) return
+        val startup = startJob
         val close = stop
         stop = null
-        if (close == null) {
-            startJob?.cancel()
-            evaluate("listenState('idle')")
-            return
-        }
-        finishing = true
+        if (close == null && startup?.isCompleted != false) return
         evaluate("listenState('stopping')")
-        ui.launch {
-            try { close() } catch (_: Exception) {
+        finishJob = ui.launch {
+            try {
+                if (close == null) startup?.cancelAndJoin() else close()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
                 message("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
-                finishing = false
                 evaluate("listenState('idle')")
             }
         }
@@ -161,17 +256,30 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        started = true
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            runPermissionAction()
+        }
+    }
+
     override fun onStop() {
+        started = false
+        recordings.stopPlayback()
         finishSession()
         super.onStop()
     }
 
     override fun onDestroy() {
-        val active = engine
+        closing = true
+        finishSession()
         ui.launch {
-            active?.dispose()
-            ui.cancel()
+            finishJob?.join()
+            try { engine?.dispose() } finally { ui.cancel() }
         }
+        web.removeJavascriptInterface("Host")
+        (web.parent as? FrameLayout)?.removeView(web)
         web.destroy()
         super.onDestroy()
     }
@@ -179,15 +287,34 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code != 1) return
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (started) runPermissionAction()
+        } else {
+            permissionAction = null
+            message("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
+        }
+    }
+
+    private fun runPermissionAction() {
         val action = permissionAction
         permissionAction = null
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) action?.invoke()
-        else message("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
+        action?.invoke()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        backups.saveState(outState)
+    }
+
+    private companion object {
+        const val ASSET_HOST = "appassets.androidplatform.net"
+        val PAGE_ASSET = Regex("pages/(hafs|tajweed)/[0-9]{3}\\.svg")
     }
 
     @Deprecated("Android platform activity result callback")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        recordings.result(request, result, data)
         backups.result(request, result, data)
     }
 }

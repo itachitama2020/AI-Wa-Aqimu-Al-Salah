@@ -1,0 +1,382 @@
+package org.aqimu.tilawa
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.media.*
+import android.net.Uri
+import android.os.SystemClock
+import androidx.core.content.FileProvider
+import dev.tilawa.TilawaSession
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteOrder
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val RATE = 16000
+private const val PICK_REFERENCE = 914
+private val RECORD = Regex("[0-9]{13}-[a-f0-9]{32}_[0-9]{1,9}\\.m4a")
+private val VERSE = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
+
+/** One microphone, two bounded consumers. Only finished AAC files are listed or shared. */
+internal class Recordings(
+    private val activity: Activity,
+    private val ui: CoroutineScope,
+    private val message: (String) -> Unit
+) {
+    private val dir = File(activity.filesDir, "recordings")
+    private val references = activity.getSharedPreferences("reference-audio", 0)
+    @Volatile var currentId = ""
+        private set
+    @Volatile var elapsed = 0
+        private set
+
+    private fun files() = dir.listFiles()?.filter { RECORD.matches(it.name) && it.isFile }
+        ?.sortedByDescending { it.name }.orEmpty()
+
+    fun list(): String = JSONArray().apply {
+        for (file in files().take(100)) {
+            put(JSONObject()
+                .put("id", file.name.substringBefore('_'))
+                .put("date", file.name.substringBefore('-').toLong())
+                .put("duration", file.nameWithoutExtension.substringAfter('_').toLong()))
+        }
+    }.toString()
+
+    @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
+    fun listen(session: TilawaSession, onFailure: () -> Unit): Capture {
+        stopPlayback()
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2))
+        try {
+            mic.startRecording()
+            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        } catch (error: Exception) {
+            mic.release()
+            throw error
+        }
+        elapsed = 0
+        currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
+        return Capture(mic, session, currentId, onFailure)
+    }
+
+    inner class Capture(
+        private val mic: AudioRecord,
+        private val session: TilawaSession,
+        id: String,
+        private val onFailure: () -> Unit
+    ) {
+        private val audio = Channel<ShortArray>(100)
+        private val recognition = Channel<ShortArray>(100)
+        @Volatile private var running = true
+        @Volatile private var saving = true
+
+        private fun interrupt() {
+            ui.launch {
+                if (running) {
+                    running = false
+                    onFailure()
+                    message("انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.")
+                }
+            }
+        }
+
+        private val engine = ui.launch(Dispatchers.IO) {
+            try {
+                var samples = 0L
+                for (pcm in recognition) {
+                    if (session.isEnded) {
+                        interrupt()
+                        break
+                    }
+                    samples += pcm.size
+                    elapsed = (samples * 1000 / RATE).toInt()
+                    session.pushAudio(FloatArray(pcm.size) { pcm[it] / 32768f }, RATE)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                interrupt()
+            }
+        }
+
+        private val writer = ui.launch(Dispatchers.IO) {
+            val tmp = File(dir, "$id.part")
+            try {
+                dir.mkdirs()
+                dir.listFiles()?.filter { it.name.endsWith(".part") &&
+                    it.lastModified() < System.currentTimeMillis() - 86400000L }?.forEach { it.delete() }
+                val duration = AacFile(tmp).use { it.encode(audio) }
+                if (duration > 0) {
+                    RandomAccessFile(tmp, "rw").use { it.fd.sync() }
+                    val complete = File(dir, "${id}_$duration.m4a")
+                    check(tmp.length() > 0)
+                    val extractor = MediaExtractor()
+                    try {
+                        extractor.setDataSource(tmp.absolutePath)
+                        check(extractor.trackCount == 1)
+                        extractor.selectTrack(0)
+                        check(extractor.sampleTime >= 0)
+                    } finally {
+                        extractor.release()
+                    }
+                    check(tmp.renameTo(complete))
+                    // Keep this successful capture even if the phone clock was set backwards.
+                    files().filter { it != complete }.drop(99).forEach { it.delete() }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                saving = false
+                ui.launch { message("تعذّر حفظ التسجيل. تحقق من المساحة المتاحة.") }
+            } finally {
+                tmp.delete()
+            }
+        }
+
+        private val reader = ui.launch(Dispatchers.IO) {
+            try {
+                while (running && isActive) {
+                    val block = ShortArray(RATE / 10)
+                    var count = 0
+                    // Never wait for an indefinitely blocked microphone during a lifecycle stop.
+                    val timeout = SystemClock.elapsedRealtime() + 3000
+                    while (count < block.size && running) {
+                        val n = mic.read(block, count, block.size - count, AudioRecord.READ_NON_BLOCKING)
+                        check(n >= 0 && SystemClock.elapsedRealtime() < timeout)
+                        if (n == 0) delay(15) else count += n
+                    }
+                    if (count <= 0) {
+                        interrupt()
+                        break
+                    }
+                    val data = if (count == block.size) block else block.copyOf(count)
+                    if (saving && !audio.trySend(data).isSuccess) {
+                        saving = false
+                        audio.close(IllegalStateException("storage stalled"))
+                    }
+                    if (!recognition.trySend(data).isSuccess) {
+                        interrupt()
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+                interrupt()
+            } finally {
+                recognition.close()
+                audio.close()
+                runCatching { mic.stop() }
+                mic.release()
+            }
+        }
+
+        suspend fun stop() {
+            running = false
+            reader.join()
+            writer.join()
+            if (withTimeoutOrNull(15000) { engine.join() } == null) {
+                engine.cancel()
+                error("recognition timeout")
+            }
+            if (!session.isEnded) session.end()
+        }
+    }
+
+    private var player: MediaPlayer? = null
+    private var clipStop: Job? = null
+
+    fun stopPlayback() {
+        clipStop?.cancel()
+        clipStop = null
+        player?.release()
+        player = null
+    }
+
+    fun segment(verse: String, from: Int, to: Int) {
+        if (!VERSE.matches(verse) || from !in 0..86400 || to !in 0..86400 ||
+            (to <= from && to + from > 0)) return
+        if (!references.contains(verse)) return message("اختر ملف التلاوة أولًا.")
+        references.edit().putInt("$verse.start",from*1000).putInt("$verse.end",to*1000).apply()
+        action("reference",verse,0)
+    }
+
+    @Suppress("DEPRECATION")
+    fun action(action: String, id: String, at: Int) {
+        stopPlayback()
+        try {
+            when (action) {
+                "stop" -> return
+                "import" -> {
+                    if (!VERSE.matches(id)) return
+                    references.edit().putString("pending", id).apply()
+                    activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    }, PICK_REFERENCE)
+                }
+                "reference" -> {
+                    if (!VERSE.matches(id)) return
+                    val uri = references.getString(id, null) ?: return message("اختر أولًا ملف تلاوة لهذه الآية.")
+                    val start = references.getInt("$id.start",0)
+                    val end = references.getInt("$id.end",0)
+                    play(null,start,end) { setDataSource(activity, Uri.parse(uri)) }
+                }
+                "play", "clip", "share" -> {
+                    val file = files().firstOrNull { it.name.substringBefore('_') == id }
+                        ?: return message("التسجيل غير متوفر على هذا الجهاز.")
+                    if (action == "share") {
+                        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".backup", file)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "audio/mp4"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        activity.startActivity(Intent.createChooser(send, "مشاركة التسجيل"))
+                    } else {
+                        play(at.takeIf { action == "clip" }) { setDataSource(file.absolutePath) }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            stopPlayback()
+            message("تعذّر فتح الملف الصوتي أو مشاركته.")
+        }
+    }
+
+    fun result(request: Int, result: Int, data: Intent?) {
+        if (request != PICK_REFERENCE) return
+        val verse = references.getString("pending", null) ?: return
+        references.edit().remove("pending").apply()
+        if (result != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        if (uri.scheme != "content" || uri.authority == activity.packageName + ".backup") return
+        try {
+            val resolver = activity.contentResolver
+            val previous = references.getString(verse, null)
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            references.edit().putString(verse, uri.toString()).remove("$verse.start").remove("$verse.end").apply()
+            if (previous != null && previous !in references.all.values) {
+                runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+            message("رُبط الملف المختار بالآية $verse للمقارنة.")
+        } catch (_: Exception) {
+            message("تعذّر الاحتفاظ بإذن قراءة الملف. اختر ملفًا محليًا.")
+        }
+    }
+
+    private fun play(at: Int?, from: Int = 0, to: Int = 0, source: MediaPlayer.() -> Unit) {
+        val media = MediaPlayer()
+        player = media
+        media.setOnCompletionListener { if (it === player) stopPlayback() }
+        media.setOnErrorListener { p, _, _ ->
+            if (p === player) {
+                stopPlayback()
+                message("تعذّر تشغيل الصوت. تحقق من الملف.")
+            }
+            true
+        }
+        media.setOnPreparedListener { p ->
+            if (p !== player) return@setOnPreparedListener
+            if (at == null && to == 0) p.start()
+            else {
+                if (to > p.duration + 500 || (at != null && (at < 0 || at > p.duration + 500))) {
+                    stopPlayback()
+                    message("توقيت المقطع غير متاح.")
+                    return@setOnPreparedListener
+                }
+                p.setOnSeekCompleteListener { ready ->
+                    if (ready === player) {
+                        ready.start()
+                        clipStop = ui.launch {
+                            val finish = if (at != null) at + 2000L else to.toLong()
+                            delay((finish - ready.currentPosition).coerceAtLeast(100))
+                            if (ready === player) stopPlayback()
+                        }
+                    }
+                }
+                p.seekTo(if (at == null) from.toLong() else (at - 4000L).coerceAtLeast(0), MediaPlayer.SEEK_CLOSEST)
+            }
+        }
+        media.source()
+        media.prepareAsync()
+    }
+}
+
+/** PCM timestamps are sample counts, independent of disk and model latency. */
+private class AacFile(private val file: File) : java.io.Closeable {
+    private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+    private var muxer: MediaMuxer? = null
+    private var track = -1
+    private var samples = 0L
+    private val info = MediaCodec.BufferInfo()
+
+    suspend fun encode(audio: Channel<ShortArray>): Long {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 1).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, 48000)
+        }
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        for (block in audio) {
+            var offset = 0
+            while (offset < block.size) {
+                val index = input()
+                val buffer = checkNotNull(codec.getInputBuffer(index)).order(ByteOrder.nativeOrder()).asShortBuffer()
+                val count = minOf(buffer.remaining(), block.size - offset)
+                check(count > 0)
+                buffer.put(block, offset, count)
+                codec.queueInputBuffer(index, 0, count * 2, samples * 1000000 / RATE, 0)
+                offset += count
+                samples += count
+                drain(false)
+            }
+        }
+        if (samples == 0L) return 0
+        codec.queueInputBuffer(input(), 0, 0, samples * 1000000 / RATE, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        drain(true)
+        check(track >= 0)
+        checkNotNull(muxer).stop()
+        return samples * 1000 / RATE
+    }
+
+    private fun input(): Int {
+        val deadline = SystemClock.elapsedRealtime() + 3000
+        while (true) {
+            val index = codec.dequeueInputBuffer(10000)
+            if (index >= 0) return index
+            drain(false)
+            check(SystemClock.elapsedRealtime() < deadline)
+        }
+    }
+
+    private fun drain(ending: Boolean) {
+        val out = checkNotNull(muxer)
+        val deadline = SystemClock.elapsedRealtime() + 3000
+        while (true) {
+            check(SystemClock.elapsedRealtime() < deadline)
+            when (val index = codec.dequeueOutputBuffer(info, if (ending) 10000L else 0L)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> if (!ending) return
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    track = out.addTrack(codec.outputFormat)
+                    out.start()
+                }
+                in 0..Int.MAX_VALUE -> {
+                    if (info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        out.writeSampleData(track, checkNotNull(codec.getOutputBuffer(index)), info)
+                    }
+                    codec.releaseOutputBuffer(index, false)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        try { codec.release() } finally { muxer?.release() }
+    }
+}
