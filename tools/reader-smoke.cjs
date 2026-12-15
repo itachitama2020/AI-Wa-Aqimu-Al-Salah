@@ -54,6 +54,25 @@ const server=createServer(async (req,res)=>{
  check(reader.getBoundingClientRect().bottom<=get("status").getBoundingClientRect().top+1,"message overlap");
  check(document.querySelectorAll('footer button').length===5,"five buttons");
  showMenu();check(document.querySelector(".today-card")&&panel.classList.contains("full"),"goals");
+ const download=(info)=>{
+   Host.downloadState=()=>JSON.stringify(info);
+   showUpdates();
+   const bar=body.querySelector("progress");
+   const visible=word=>[...body.querySelectorAll("button")].some(b=>b.textContent.includes(word)&&b.offsetWidth);
+   check((bar.offsetHeight>0)===(info.percent>=0),"progress visibility");
+   if(info.percent>=0)check(bar.value===info.percent && body.querySelector(".row:not([hidden]) > .primary").disabled,"busy");
+   check(!!visible("تثبيت التحديث")===(!!info.ready&&info.percent<0),"install visibility");
+   check(!!visible("تفعيل إشعارات")===(info.visible===false),"permission fallback");
+   check(body.scrollWidth<=body.clientWidth+1,"update panel overflow");
+ };
+ download({percent:-1,visible:false});
+ download({percent:0,visible:true});
+ download({percent:57,amount:"١٨٤ من ٣٢٣ م.ب.",visible:false});
+ download({percent:100,visible:true});
+ download({percent:-1,failed:true,visible:true});
+ download({percent:-1,ready:"v0.3.1",visible:true});
+ check(body.querySelector(".primary").textContent.includes("تثبيت"),"primary install");
+ showMenu();
  });
  console.log("passed",errors);assert.deepEqual(errors,[]);
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await browser?.close();server.close()})

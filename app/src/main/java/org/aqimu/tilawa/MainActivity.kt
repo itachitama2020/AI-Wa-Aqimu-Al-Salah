@@ -35,6 +35,21 @@ class MainActivity : Activity() {
     private var started = false
     private var keepReaderAwake = false
     private var closing = false
+    private var pageLoaded = false
+    private var updateAction: Job? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openUpdateNotice()
+    }
+
+    private fun openUpdateNotice() {
+        if (pageLoaded && intent.getBooleanExtra("updates", false)) {
+            intent.removeExtra("updates")
+            evaluate("showUpdates()")
+        }
+    }
     private var permissionAction: (() -> Unit)? = null
 
     @Suppress("DEPRECATION") // Explicitly disable file URL access on older WebView versions.
@@ -54,10 +69,8 @@ class MainActivity : Activity() {
         web.webChromeClient = WebChromeClient()
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                if (intent.getBooleanExtra("updates",false)) {
-                    intent.removeExtra("updates")
-                    evaluate("showUpdates()")
-                }
+                pageLoaded = true
+                openUpdateNotice()
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
@@ -124,10 +137,15 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun options(): String = ReaderJobs.options(this@MainActivity)
+        @JavascriptInterface fun downloadState(): String = UpdateTransfer.state(this@MainActivity)
         @JavascriptInterface fun service(action: String, value: String) {
             runOnUiThread {
                 if (started && !closing) {
                     if (action == "save") backups.run("save")
+                    else if (action == "check" || action == "install") {
+                        if (updateAction?.isActive != true)
+                            updateAction = ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
+                    }
                     else ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
                 }
             }

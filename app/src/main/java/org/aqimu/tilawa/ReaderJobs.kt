@@ -35,18 +35,9 @@ class ReaderJobs : JobService() {
                         val mode = settings.getString("update","manual")
                         if (mode == "manual") return@withContext
                         val release = latest(this@ReaderJobs) ?: return@withContext
-                        if (mode == "auto") download(this@ReaderJobs,release)
                         ensureActive()
-                        val manager = getSystemService(NotificationManager::class.java)
-                        manager.createNotificationChannel(NotificationChannel("updates","التحديثات",NotificationManager.IMPORTANCE_DEFAULT))
-                        val intent = Intent(this@ReaderJobs,MainActivity::class.java).putExtra("updates",true)
-                        val tap = PendingIntent.getActivity(this@ReaderJobs, 77, intent,
-                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                        manager.notify(77,Notification.Builder(this@ReaderJobs,"updates")
-                            .setContentTitle("تحديث جديد " + release.tag)
-                            .setContentText(if (mode=="auto") "اكتمل التنزيل. اضغط لمراجعة التحديث." else "اضغط لفتح التحديثات.")
-                            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                            .setAutoCancel(true).setContentIntent(tap).build())
+                        if (mode == "auto") UpdateTransfer.run(this@ReaderJobs, release)
+                        else UpdateTransfer.available(this@ReaderJobs, release.tag)
                     }
                 }
             }
@@ -107,7 +98,7 @@ class ReaderJobs : JobService() {
         private fun folder(c: Context) = File(c.cacheDir,"application").apply { mkdirs() }
         private fun uri(c: Context,file: File) = FileProvider.getUriForFile(c,c.packageName+".backup",file)
 
-        fun action(a: Activity, key: String, value: String, scope: CoroutineScope, say: (String)->Unit) {
+        fun action(a: Activity, key: String, value: String, scope: CoroutineScope, say: (String)->Unit): Job =
             scope.launch {
                 try {
                     when(key) {
@@ -136,13 +127,31 @@ class ReaderJobs : JobService() {
                             }
                             a.startActivity(Intent.createChooser(share,"مشاركة التطبيق"))
                         }
+                        "install" -> install(a, say)
+                        "notifications" -> a.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, a.packageName))
                         "check" -> {
+                            if (UpdateTransfer.busy) { say("التنزيل مستمر في الخلفية."); return@launch }
                             say("جارٍ التحقق من الإصدار…")
                             val release = withContext(Dispatchers.IO) { latest(a) }
+                            if (UpdateTransfer.busy) return@launch
                             if (release==null) { say("لا يتوفر إصدار أحدث."); return@launch }
+                            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) return@launch
+                            if (ready(a) == release) { say("التحديث جاهز للتثبيت."); return@launch }
                             AlertDialog.Builder(a).setTitle("تحديث " + release.tag)
-                                .setMessage("تنزيل وتثبيت الإصدار الجديد؟ الحجم " + release.size/1000000 + " ميغابايت.")
-                                .setPositiveButton("متابعة") { _,_ -> install(a,release,scope,say) }
+                                .setMessage("تنزيل التحديث في الخلفية؟ الحجم " + release.size/1000000 + " ميغابايت.")
+                                .setPositiveButton("تنزيل") { _,_ ->
+                                    if (UpdateTransfer.busy) return@setPositiveButton
+                                    try {
+                                        a.startForegroundService(Intent(a,UpdateService::class.java)
+                                            .putExtra("release",release.pack()))
+                                        if (Build.VERSION.SDK_INT >= 33 &&
+                                            a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                                            a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)
+                                    } catch (_: Exception) {
+                                        say("تعذر بدء التنزيل. حاول مجددًا من شاشة التحديثات.")
+                                    }
+                                }
                                 .setNegativeButton("إلغاء",null).show()
                         }
                     }
@@ -151,8 +160,28 @@ class ReaderJobs : JobService() {
                     say("تعذر إتمام العملية. تحقق من الاتصال والمساحة المتاحة.")
                 }
             }
+        internal fun unpack(raw: String): Release {
+            val json = JSONObject(raw)
+            return release(json.getString("tag"), json.getLong("size"), json.getString("digest"))
         }
-        private data class Release(val tag: String,val url: String,val size: Long,val digest: String)
+        private fun release(tag: String, size: Long, digest: String): Release {
+            require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
+            require(size in 1..800000000L && digest.matches(Regex("sha256:[0-9a-f]{64}")))
+            return Release(tag,"$ROOT/download/$tag/$FILE",size,digest)
+        }
+        internal fun ready(c: Context): Release? {
+            val raw = prefs(c).getString("ready", null) ?: return null
+            val r = runCatching { unpack(raw) }.getOrNull() ?: return null
+            return r.takeIf { newer(c, it.tag) && target(c, it).length() == it.size }
+        }
+        private fun target(c: Context, r: Release) = File(folder(c), "update-" + r.digest.removePrefix("sha256:") + ".apk")
+
+        private fun newer(c: Context, tag: String): Boolean {
+            val current = installed(c).versionName!!.split(".").map(String::toInt)
+            val version = tag.drop(1).split(".").map { it.toIntOrNull() ?: return false }
+            val first = version.indices.firstOrNull { version[it] != current[it] } ?: return false
+            return version[first] > current[first]
+        }
         private fun connection(url: String) = (URL(url).openConnection() as HttpsURLConnection).apply {
             connectTimeout=15000; readTimeout=45000
             setRequestProperty("User-Agent","Aqimu-Android")
@@ -165,15 +194,11 @@ class ReaderJobs : JobService() {
             } finally { conn.disconnect() }
             val tag = json.getString("tag_name")
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
-            val current = installed(c).versionName!!.split(".").map(String::toInt)
-            val version = tag.drop(1).split(".").map(String::toInt)
-            val first = version.indices.firstOrNull { version[it]!=current[it] } ?: return null
-            if (version[first]<current[first]) return null
+            if (!newer(c, tag)) return null
             val assets = json.getJSONArray("assets")
             val file = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name")==FILE }
             val size = file.getLong("size")
-            require(size in 1..800000000L)
-            return Release(tag,"$ROOT/download/$tag/$FILE",size,file.getString("digest"))
+            return release(tag,size,file.getString("digest"))
         }
         private fun valid(c: Context, apk: File, r: Release): Boolean {
             if (apk.length()!=r.size) return false
@@ -192,45 +217,55 @@ class ReaderJobs : JobService() {
             return info.packageName==c.packageName && info.versionCode>app.versionCode &&
                 "v"+info.versionName==r.tag && !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(app.signatures)
         }
-        @Synchronized private fun download(c: Context,r: Release): File {
-            val target = File(folder(c),FILE)
-            if (valid(c,target,r)) return target
-            val temp = File(folder(c),"download.part")
-            val conn = connection(r.url)
-            try {
-                conn.inputStream.use { input ->
-                    temp.outputStream().use { out ->
-                        val buf = ByteArray(65536)
-                        var total = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n<0) break
-                            total += n
-                            check(total<=r.size)
-                            out.write(buf,0,n)
+        internal suspend fun download(c: Context, r: Release, progress: (Long) -> Unit) {
+            val target = target(c, r)
+            if (!valid(c, target, r)) {
+                val temp = File(folder(c), "download.part")
+                val conn = connection(r.url)
+                try {
+                    conn.inputStream.use { input ->
+                        temp.outputStream().use { out ->
+                            val buf = ByteArray(65536)
+                            var total = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                currentCoroutineContext().ensureActive()
+                                if (n < 0) break
+                                total += n
+                                check(total <= r.size)
+                                out.write(buf, 0, n)
+                                progress(total)
+                            }
                         }
                     }
-                }
-                check(valid(c,temp,r) && temp.renameTo(target))
-                return target
-            } finally { conn.disconnect(); temp.delete() }
-        }
-        private fun install(a: Activity,r: Release,scope: CoroutineScope,say: (String)->Unit) {
-            scope.launch {
-                try {
-                    say("جارٍ تنزيل التحديث والتحقق من توقيعه…")
-                    val file = withContext(Dispatchers.IO) { download(a,r) }
-                    if (!a.packageManager.canRequestPackageInstalls()) {
-                        say("اسمح بالتثبيت ثم اضغط على التحديث مجددًا.")
-                        a.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            android.net.Uri.parse("package:"+a.packageName)))
-                    } else a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a,file),MIME)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    say("تعذر تنزيل التحديث أو التحقق من سلامته.")
-                }
+                    currentCoroutineContext().ensureActive()
+                    check(valid(c, temp, r))
+                    currentCoroutineContext().ensureActive()
+                    check(temp.renameTo(target))
+                } finally { conn.disconnect(); temp.delete() }
             }
+            prefs(c).edit().putString("ready", r.pack()).apply()
+            folder(c).listFiles()?.filter { it != target && it.name.matches(Regex("update-[0-9a-f]{64}[.]apk")) }
+                ?.forEach { it.delete() }
+        }
+
+        private suspend fun install(a: Activity, say: (String) -> Unit) {
+            val r = ready(a) ?: error("No update")
+            say("جارٍ التحقق من توقيع التحديث…")
+            val file = target(a, r)
+            if (!withContext(Dispatchers.IO) { valid(a, file, r) }) {
+                if (ready(a) == r) prefs(a).edit().remove("ready").apply()
+                say("لم يجتز الملف التحقق. أعد تنزيل التحديث.")
+                return
+            }
+            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) return
+            if (!a.packageManager.canRequestPackageInstalls()) {
+                say("اسمح بالتثبيت ثم اضغط على تثبيت التحديث مجددًا.")
+                a.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:"+a.packageName)))
+            } else a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a,file),MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
     }
 }

@@ -499,8 +499,43 @@ function showUpdates(){
   const prefs=parse(host?.options?.());
   body.append(element("p","الإصدار المثبّت "+(prefs.version||"")));
   choice("طريقة التحديث",{manual:"يدوي",notify:"تنبيه عند توفر تحديث",auto:"تنزيل تلقائي عبر شبكة غير محدودة"},prefs.update||"manual",v=>host?.service("update",v));
-  button("التحقق والتحديث الآن",()=>host?.service("check",""),row(),"primary");
-  body.append(element("p","يطلب Android موافقتك لتثبيت النسخة بعد التحقق منها."));
+  const status=element("p");
+  const phase=element("span"), amount=element("span");
+  phase.setAttribute("role","status");
+  amount.setAttribute("aria-hidden","true");
+  status.append(phase,amount);
+  const progress=element("progress");
+  progress.max=100;
+  progress.setAttribute("aria-label","تنزيل تحديث التطبيق");
+  body.append(status,progress);
+  const install=button("تثبيت التحديث",()=>host?.service("install",""),row(),"primary");
+  const check=button("التحقق والتحديث الآن",()=>host?.service("check",""),row(),"primary");
+  const note=element("p","بعض الإشعارات معطّلة. يمكنك متابعة التنزيل هنا.");
+  body.append(note);
+  const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
+  body.append(element("p","يستمر التنزيل اليدوي والتلقائي في الخلفية. بعد التحقق من الملف، اضغط على تثبيت التحديث ووافق في شاشة أندرويد."));
+  function refreshDownload(){
+    if(!panel.open || !status.isConnected)return;
+    const info=parse(host?.downloadState?.());
+    const active=info.percent>=0;
+    const text=active?(info.percent===100?"جارٍ التحقق من الملف…":"جارٍ التنزيل في الخلفية"):
+      info.failed?"تعذر إكمال التحديث. تحقق من الاتصال والمساحة ثم أعد المحاولة.":
+      info.ready?"الإصدار "+info.ready+" جاهز للتثبيت.":"";
+    if(phase.textContent!==text)phase.textContent=text;
+    amount.textContent=active?" "+arabic(info.percent)+"٪"+(info.amount?" · "+info.amount:""):"";
+    status.hidden=!text;
+    progress.hidden=!active;
+    if(active)progress.value=info.percent;
+    check.disabled=active;
+    install.parentElement.hidden=active || !info.ready;
+    const label=info.failed && !active?"إعادة المحاولة":"التحقق والتحديث الآن";
+    if(check.textContent!==label)check.textContent=label;
+    check.classList.toggle("primary",install.parentElement.hidden);
+    if(info.ready)install.textContent="تثبيت التحديث "+info.ready;
+    note.hidden=alerts.parentElement.hidden=info.visible!==false;
+    setTimeout(refreshDownload,1000);
+  }
+  refreshDownload();
 }
 function showRecordings(){
   openPanel("التسجيلات الصوتية",showMenu);

@@ -113,3 +113,4 @@ main [data-token][data-feedback=right] path{stroke:var(--right)!important}
 main [data-token][data-feedback=here] path{stroke:var(--here)!important}
 main [data-token][data-feedback=bad] path{stroke:var(--incorrect)!important}
 main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}
+.row[hidden],progress[hidden]{display:none}
