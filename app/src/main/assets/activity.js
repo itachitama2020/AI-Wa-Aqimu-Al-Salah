@@ -37,6 +37,7 @@
       for (const [id, text] of options) el.add(new Option(text, id));
     } else if (type === "digits") {
       el.inputMode = "numeric"; el.maxLength = 3;
+      el.oninput = () => { el.value=el.value.replace(/[^0-9٠-٩۰-۹]/g,"").slice(0,3); };
     } else el.type = type;
     el.value = value;
     wrapper.append(el);
@@ -55,13 +56,13 @@
     const added = [];
     for (const e of entries) {
       if (!valid(e.from) || !valid(e.to) || e.from > e.to) return false;
-      const p = plans.find(x => x.id === e.plan);
+      const p = plans.find(x => x.id === e.plan && !x.archived);
       const kind = p?.kind || e.kind || (e.mode === "voice" ? "تلاوة" : "قراءة");
       const key = [day(new Date(e.date)).slice(0, 7), e.mode, kind, e.plan].join("|");
       totals[key] = (totals[key] || 0) + e.to - e.from + 1;
       added.push({...e, kind});
       // A page visit is activity, but doesn't certify completion of a plan.
-      if (p && e.mode !== "browse") {
+      if (p && !e.partial && e.mode !== "browse") {
         const done = new Set(p.done);
         for (let i = Math.max(e.from, p.from); i <= Math.min(e.to, p.to); i++) if(!completed || completed.includes(i)) done.add(i);
         p.done = [...done].sort((x,y) => x-y);
@@ -71,16 +72,20 @@
     const history = added.concat(a.history).filter(e => e.date >= cutoff).sort((x,y) => y.date - x.date);
     return store({...a, plans, totals, history});
   }
+  function trackedPage(a,page) {
+    return a.plans.find(p=>p.id===a.active && !p.archived && p.from<=page && p.to>=page)?.id || "";
+  }
   function logBrowse(page) {
-    return record([{mode:"browse", date:Date.now(), plan:data().active, from:page, to:page}]);
+    return record([{mode:"browse", date:Date.now(), plan:trackedPage(data(),page), from:page, to:page}]);
   }
   function logVoice(pages,completed) {
     const sorted = [...new Set(pages)].filter(valid).sort((x,y) => x-y);
-    const entries = [], date = Date.now(), plan = data().active;
+    const entries = [], date = Date.now(), a = data();
     for (const page of sorted) {
       const last = entries[entries.length-1];
-      if (last && page === last.to+1) last.to++;
-      else entries.push({mode:"voice", date, plan, from:page, to:page});
+      const partial = !completed?.includes(page), plan = trackedPage(a,page);
+      if (last && last.plan===plan && last.partial===partial && page === last.to+1) last.to++;
+      else entries.push({mode:"voice", date, plan, from:page, to:page, partial});
     }
     return entries.length > 0 && record(entries,completed);
   }
@@ -126,32 +131,158 @@
       if (commit({lists:{...lists,[id]:keys}})) showBookmarks();
     },row(),"primary");
   }
+  // Daily credit counts distinct completed pages, not visits or partial audio.
+  function completedToday(a) {
+    const byPlan = new Map(), today = day(new Date());
+    for (const e of a.history) {
+      if (!e.plan || e.mode === "browse" || e.partial || day(new Date(e.date)) !== today) continue;
+      if (!byPlan.has(e.plan)) byPlan.set(e.plan, new Set());
+      const pages = byPlan.get(e.plan);
+      for (let n=e.from;n<=e.to;n++) pages.add(n);
+    }
+    return byPlan;
+  }
+  function portion(p, pages) {
+    const done = new Set(p.done);
+    let count = 0, next = null;
+    for (let n=p.from;n<=p.to;n++) {
+      if (done.has(n) && pages?.has(n)) count++;
+      if (next === null && !done.has(n)) next = n;
+    }
+    const target = Math.max(0,Math.min(p.daily || 1, p.to-p.from+1-done.size+count));
+    return {count, target, next};
+  }
+  function continuePlan(id) {
+    const a = data(), p = a.plans.find(x=>x.id===id && !x.archived);
+    if (!p) return showMenu();
+    if (store({...a,active:id})) jump(portion(p).next ?? p.from);
+  }
+  function archivePlan(p, back) {
+    const a = data();
+    if (!p.archived && !confirm("أرشفة «" + p.name + "»؟ يمكنك استعادتها من الأرشيف.")) return;
+    const plans = a.plans.map(x=>x.id===p.id ? {...x,archived:!p.archived} : x);
+    if (store({...a,plans,active:a.active===p.id ? "" : a.active})) back();
+  }
+  function deletePlan(p, back) {
+    if (!confirm("حذف «" + p.name + "» مع إبقاء السجل والإحصائيات؟")) return;
+    const a = data();
+    if (store({...a,active:a.active===p.id ? "" : a.active,plans:a.plans.filter(x=>x.id!==p.id)})) back();
+  }
+  function showArchive(back) {
+    openPanel("أرشيف الخطط",back,true);
+    const archived=data().plans.filter(p=>p.archived);
+    if (!archived.length) info("لا توجد خطط مؤرشفة.");
+    const refresh=()=>showArchive(back);
+    for (const p of archived) {
+      title(p.name);
+      info(p.kind + " · " + range(p));
+      bar("الإنجاز",p.done.length,p.to-p.from+1);
+      const actions=row();
+      button("استعادة",()=>archivePlan(p,refresh),actions);
+      button("حذف",()=>deletePlan(p,refresh),actions);
+    }
+  }
+  function goalLine(card,p,allToday) {
+    const wrap=element("div"), line=element("div"), actions=element("div");
+    line.className="goal-line"; actions.className="goal-actions";
+    wrap.append(line,actions); card.append(wrap);
+    const {count,target,next}=portion(p,allToday.get(p.id));
+    const total=next===null;
+    const label=total ? "تمت الخطة" : arabic(count)+" / "+arabic(target);
+    const open=button("",()=>continuePlan(p.id),line,"goal-open");
+    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+(total ? "تمت الخطة، العودة للبداية" :
+      "إنجاز اليوم "+arabic(count)+" من "+arabic(target)+"، متابعة من صفحة "+arabic(next)));
+    if (data().active===p.id) open.setAttribute("aria-current","true");
+    const name=element("span",p.name), score=element("bdi",label);
+    name.className="goal-name"; score.className="goal-score"; score.dir=total ? "rtl" : "ltr";
+    const meter=element("progress");
+    meter.max=target || 1; meter.value=total ? meter.max : Math.min(count,target);
+    meter.setAttribute("aria-hidden","true");
+    open.append(name,score,meter);
+    const toggle=button("⋯",()=>expand(actions.hidden),line,"goal-more");
+    toggle.setAttribute("aria-label","خيارات "+p.name);
+    function expand(visible) {
+      actions.hidden=!visible;
+      toggle.setAttribute("aria-expanded",String(visible));
+    }
+    expand(false);
+    button("تعديل",()=>editPlan(p,showMenu),actions);
+    button("أرشفة",()=>archivePlan(p,showMenu),actions);
+    button("حذف",()=>deletePlan(p,showMenu),actions);
+    button("إضافة قراءة",()=>manual(p.id,showMenu),actions);
+    let start, suppressUntil=0;
+    line.addEventListener("pointerdown",e=>{
+      if (!e.isPrimary || e.button!==0) return;
+      start={id:e.pointerId,x:e.clientX,y:e.clientY};
+      suppressUntil=0;
+    });
+    line.addEventListener("pointercancel",()=>{ start=null; });
+    line.addEventListener("pointermove",e=>{
+      if (start?.id!==e.pointerId || Math.abs(e.clientX-start.x)<12) return;
+      if (!line.hasPointerCapture(e.pointerId)) line.setPointerCapture(e.pointerId);
+    });
+    line.addEventListener("pointerup",e=>{
+      if (start?.id!==e.pointerId) return;
+      const dx=Math.abs(e.clientX-start.x),dy=Math.abs(e.clientY-start.y);
+      start=null;
+      if (dx<42 || dx<1.4*dy) return;
+      suppressUntil=Date.now()+550;
+      expand(actions.hidden);
+    });
+    line.addEventListener("click",e=>{
+      if (e.detail && Date.now()<suppressUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },true);
+  }
+  let goalTimer;
+  function todayCard(container=body, previous=null) {
+    clearTimeout(goalTimer);
+    const a=data(), today=completedToday(a);
+    const card=element("section"); card.className="today-card";
+    card.setAttribute("aria-label","أهداف اليوم");
+    const head=element("div"); head.className="goal-head";
+    head.append(element("h3","أهداف اليوم"));
+    if (a.plans.some(p=>p.archived)) button("الأرشيف",()=>showArchive(showMenu),head);
+    card.append(head);
+    const plans=a.plans.filter(p=>!p.archived);
+    if (!plans.length) card.append(element("p","أضف وردك الأول للقراءة أو الحفظ أو المراجعة."));
+    for (const p of plans) goalLine(card,p,today);
+    button("＋ إضافة خطة",()=>editPlan(null,showMenu),card,"goal-add");
+    if (previous) previous.replaceWith(card);
+    else container.append(card);
+    const now=new Date(), tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+    goalTimer=setTimeout(()=>{
+      if (panel.open && card.isConnected) {
+        todayCard(container,card);
+      }
+    },tomorrow.getTime()-now.getTime()+100);
+  }
   function showPlans() {
-    openPanel("الخطط والختمات", showMenu);
+    openPanel("الخطط والختمات", showMenu,true);
     const a = data();
     button("＋ خطة جديدة", () => editPlan(), row(),"primary");
-    info("التسميع والقراءة المضافة يحدّثان إنجاز الخطة النشطة. يُسجّل التصفح دون إتمام الصفحة.");
-    for (const p of a.plans) {
+    if (a.plans.some(p=>p.archived)) button("الأرشيف",()=>showArchive(showPlans),row());
+    info("التسميع الكامل للصفحة والقراءة المضافة يحدّثان إنجاز الخطة. يُسجّل التصفح دون إتمام الصفحة.");
+    for (const p of a.plans.filter(x=>!x.archived)) {
       const active = p.id === a.active;
       title(p.name + (active ? " · نشطة" : ""));
-      info(p.kind + " · " + range(p));
+      info(p.kind + " · " + range(p) + " · الصفحات يوميًا " + arabic(p.daily || 1));
       bar("الإنجاز", p.done.length, p.to-p.from+1);
       const line = row();
       button(active ? "إيقاف التتبع" : "تفعيل", () => {
         if (store({...data(),active:active ? "" : p.id})) showPlans();
       },line);
-      button("متابعة", () => {
-        let next = p.from;
-        while (next <= p.to && p.done.includes(next)) next++;
-        if (store({...data(),active:p.id})) jump(next <= p.to ? next : p.from);
-      },line);
+      button("متابعة",()=>continuePlan(p.id),line);
       button("تعديل", () => editPlan(p),line).setAttribute("aria-label","تعديل " + p.name);
+      button("أرشفة",()=>archivePlan(p,showPlans),line);
       button("إضافة قراءة", () => manual(p.id,showPlans),row()).setAttribute("aria-label","إضافة قراءة إلى " + p.name);
     }
     button("سجل القراءة", showHistory, row());
   }
-  function editPlan(old) {
-    openPanel(old ? "تعديل الخطة" : "خطة جديدة", showPlans);
+  function editPlan(old,back=showPlans) {
+    openPanel(old ? "تعديل الخطة" : "خطة جديدة", back,true);
     const name = field("اسم الخطة",old?.name || "");
     name.maxLength = 60;
     const kind = field("نوع الخطة", old ? (kinds.includes(old.kind) ? old.kind : "") : kinds[0],
@@ -161,27 +292,25 @@
     kind.onchange = () => custom.parentElement.hidden = !!kind.value;
     kind.onchange();
     const from = field("من صفحة",old?.from || 1,"digits"), to = field("إلى صفحة",old?.to || 604,"digits");
+    const daily = field("عدد الصفحات يوميًا",old?.daily || 1,"digits");
     button("حفظ", () => {
       const a = data();
       const p = {id:old?.id || Date.now().toString(36), name:name.value.trim(),kind:kind.value || custom.value.trim(),
-        from:numeric(from), to:numeric(to), done:[]};
+        from:numeric(from), to:numeric(to), daily:numeric(daily),archived:false,done:[]};
       if (!p.name || !p.kind || p.kind.includes("|")) return notice("أدخل اسم الخطة ونوعها دون الرمز | في النوع.");
       if (!valid(p.from) || !valid(p.to) || p.from > p.to) return notice("أدخل نطاق صفحات صحيحًا من ١ إلى ٦٠٤.");
+      if (!valid(p.daily) || p.daily>p.to-p.from+1) return notice("أدخل عددًا يوميًا من صفحة واحدة إلى عدد صفحات الخطة.");
       p.done = (old?.done || []).filter(n => n >= p.from && n <= p.to);
       if (old && p.done.length < old.done.length && !confirm("سيُستبعد إنجاز الصفحات خارج النطاق الجديد من هذه الخطة. متابعة؟")) return;
       const plans = old ? a.plans.map(x => x.id === p.id ? p : x) : [p,...a.plans];
-      if (store({...a, plans, active:old ? a.active : p.id})) showPlans();
+      if (store({...a, plans, active:old ? a.active : p.id})) back();
     }, row(),"primary");
-    if (old) button("حذف الخطة", () => {
-      if (!confirm("حذف الخطة مع إبقاء السجل والإحصائيات؟")) return;
-      const a = data();
-      if (store({...a, active:a.active === old.id ? "" : a.active, plans:a.plans.filter(x => x.id !== old.id)})) showPlans();
-    },row());
+    if (old) button("حذف الخطة",()=>deletePlan(old,back),row());
   }
   function manual(id,back) {
     openPanel("إضافة قراءة",back);
     const a = data();
-    const plan = field("الخطة",id,"select",[["","الإجمالي فقط"],...a.plans.map(p=>[p.id,p.name+" · "+range(p)])]);
+    const plan = field("الخطة",id,"select",[["","الإجمالي فقط"],...a.plans.filter(p=>!p.archived).map(p=>[p.id,p.name+" · "+range(p)])]);
     const kind = field("النشاط","قراءة","select",kinds.map(k=>[k,k]));
     const date = field("تاريخ القراءة",day(new Date()),"date");
     date.max = date.value; date.min = day(new Date(since(new Date(),"year")));
@@ -189,7 +318,7 @@
     plan.onchange = () => {
       kind.parentElement.hidden = !!plan.value;
       const p = a.plans.find(x=>x.id === plan.value);
-      if (p) from.value = to.value = p.from;
+      if (p) from.value = to.value = state.page>=p.from && state.page<=p.to ? state.page : portion(p).next ?? p.from;
     };
     plan.onchange();
     button("حفظ القراءة", () => {
@@ -227,7 +356,7 @@
       function batch(offset) {
         for (const e of matches.slice(offset,offset+40)) {
           const p = a.plans.find(x=>x.id === e.plan);
-          const label = [fmt.format(e.date),modes[e.mode],p?.name,e.kind,range(e)].filter(Boolean).join(" · ");
+          const label = [fmt.format(e.date),modes[e.mode],e.partial?"جزئي":"",p?.name,e.kind,range(e)].filter(Boolean).join(" · ");
           button(label,()=>jump(e.from),list,"entry");
         }
         if (offset+40 < matches.length)
@@ -282,7 +411,7 @@
     year.onchange = source.onchange = plan.onchange = draw;
     draw();
   }
-  Object.assign(window,{showBookmarks,showPlans,showHistory,showActivity,logVoice,logBrowse,cleanActivity});
+  Object.assign(window,{todayCard,showBookmarks,showPlans,showHistory,showActivity,logVoice,logBrowse,cleanActivity});
   setTimeout(cleanActivity,0);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) cleanActivity(); });
 })();

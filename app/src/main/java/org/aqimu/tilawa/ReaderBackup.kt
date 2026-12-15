@@ -45,6 +45,9 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             val field = when (key) {
                 "ui" -> choice(value, setOf("light", "dark", "calm"))
                 "activity" -> activity(value)
+                "review" -> review(value)
+                "awake", "spacing" -> value as? Boolean
+                "weight" -> choice(value, setOf("original", "medium", "bold"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)
                         integer(count, -8L..8L) else null
@@ -96,6 +99,25 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             }
     }
 
+    private fun review(value: Any): JSONObject? {
+        val source = value as? JSONObject ?: return null
+        val ids = mutableSetOf<String>()
+        val groups = array(source.get("groups"),true) { raw ->
+            val group = raw as JSONObject
+            val id = group.get("id") as String
+            require(id.matches(Regex("[a-zA-Z0-9]{1,40}")) && ids.add(id))
+            val name = requireNotNull(boundedText(group.get("name"),60))
+            require(name.isNotBlank())
+            val kind = requireNotNull(choice(group.get("kind"),setOf("memorize","review")))
+            val keys = requireNotNull(array(group.get("keys"),true,::verse))
+            require(keys.length() in 1..6236)
+            JSONObject().put("id",id).put("name",name).put("kind",kind).put("keys",keys)
+        } ?: return null
+        val active = source.get("active") as String
+        require(active.isEmpty() || active in ids)
+        return JSONObject().put("active",active).put("groups",groups)
+    }
+
     private fun activity(value: Any): JSONObject? {
         val data = value as? JSONObject ?: return null
         val id = Regex("[a-zA-Z0-9]{0,40}")
@@ -112,9 +134,12 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             require(id.matches(ref) && (!plan || ref.isNotEmpty()))
             return JSONObject().put(field, ref).put("kind", kind).put("from", from).put("to", to).apply {
                 if (plan) {
+                    if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..604L)))
+                    if (item.has("archived")) put("archived",item.get("archived") as Boolean)
                     put("name", requireNotNull(boundedText(item.get("name"), 60)))
                     put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
                 } else {
+                    if (item.has("partial")) put("partial", item.get("partial") as Boolean)
                     put("date", requireNotNull(integer(item.opt("date"), 0L..253402300799999L)))
                     put("mode", requireNotNull(choice(item.get("mode"), mode)))
                 }

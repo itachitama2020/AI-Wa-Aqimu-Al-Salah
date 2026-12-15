@@ -1,0 +1,25 @@
+.today-card {
+  min-width:0;
+  background:var(--card);
+  color:var(--ink);
+  border:1px solid var(--trim);
+  border-radius:18px;
+  padding:6px 12px;
+  margin-block:8px;
+  overflow-wrap:anywhere;
+}
+.today-card .goal-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.today-card .goal-head h3{margin:10px 0}
+.today-card button{border:0;background:transparent;color:var(--accent);padding:4px}
+.today-card .goal-line{display:grid;grid-template-columns:minmax(0,1fr) 48px;align-items:center;touch-action:pan-y;border-top:1px solid var(--trim)}
+.today-card .goal-open{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;text-align:start;padding-block:10px;align-items:center}
+.today-card .goal-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.today-card .goal-score{font-size:.87rem;max-width:34vw}
+.today-card progress{grid-column:1/-1;height:6px;min-width:0;align-self:end}
+.today-card .goal-more{font-size:1.35rem}
+.today-card .goal-more[aria-expanded=true]{background:var(--paper)}
+.today-card .goal-actions:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;padding-block-end:8px}
+.today-card .goal-actions button{flex:1;background:var(--paper);font-size:.9rem}
+.today-card .goal-add{border-top:1px solid var(--trim);border-radius:0;width:100%}
+.today-card button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.today-card .goal-open[aria-current=true] .goal-name::before{content:"";display:inline-block;width:.48em;height:.48em;margin-inline-end:.4em;vertical-align:middle;background:var(--accent);border-radius:50%}

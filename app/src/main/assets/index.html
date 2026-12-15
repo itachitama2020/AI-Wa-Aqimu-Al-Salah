@@ -8,6 +8,11 @@
 <link rel="stylesheet" href="reader.css">
 <script defer src="quran.js"></script>
 <link rel="stylesheet" href="words.css">
+<link rel="stylesheet" href="goals.css">
+<link rel="stylesheet" href="review.css">
+<script defer src="hizb.js"></script>
+<script defer src="headings.js"></script>
+<script defer src="review.js"></script>
 <script defer src="words.js"></script>
 <script defer src="reader.js"></script>
 <script defer src="activity.js"></script>
@@ -17,6 +22,7 @@
   <button id="index" aria-label="القائمة الرئيسية"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H21M3 12H21M3 18H21"/></svg></button>
   <button id="position"></button>
   <button id="pageButton"></button>
+  <button id="awake" aria-label="إبقاء الشاشة مضاءة" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
   <button id="juz"></button>
   <button id="settings" aria-label="الإعدادات">⚙</button>
 </header>
@@ -24,9 +30,11 @@
 <aside id="status" role="status" class="status-empty"></aside>
 <footer>
  <nav aria-label="أدوات التسميع">
-  <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M2 2L22 22"/></svg></button>
+  <button id="review" aria-label="مراجعة الحفظ" aria-description="اضغط مطولًا للمجموعات"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M16 5v7l2-1.5 2 1.5V5"/></svg></button>
+  <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/><path class="slash" d="M2 2L22 22"/></svg></button>
   <button id="mic" aria-label="ابدأ التسميع"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5H19V19H5Z"/></svg></button>
-  <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/></svg></button>
+  <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><path d="M10 9L15 12L10 15Z" fill="currentColor"/></svg></button>
+  <button id="pronounce" aria-label="فحص النطق" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m4-8v12m4-15v15m4-12v6m4-4v3m-4 6 3 3 5-6"/></svg></button>
  </nav>
 </footer>
 <dialog id="panel" aria-labelledby="panelTitle"><div class="sheet"><div class="sheet-heading"><h2 id="panelTitle" tabindex="-1"></h2><button id="backPanel" hidden>رجوع</button><button id="closePanel" aria-label="إغلاق">×</button></div><div id="panelStatus" role="status"></div><div id="panelBody"></div></div></dialog>

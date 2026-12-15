@@ -57,7 +57,9 @@ function following(token) {
   const key = token.slice(0, token.lastIndexOf(":"));
   const n = Number(token.split(":")[2]);
   if (n < wordCount(key)) return key + ":" + (n + 1);
-  const next = allKeys[ordinals.get(key) + 1];
+  let index = ordinals.get(key)+1;
+  while(index<allKeys.length && !reviewContains(allKeys[index])) index++;
+  const next = allKeys[index];
   return next ? next + ":1" : null;
 }
 function shadeWord(node, score) {
@@ -72,7 +74,7 @@ function shadeWord(node, score) {
     node.prepend(shade);
   }
   shade.setAttribute("fill", score < 0 ? "var(--skipped)" : "var(--incorrect)");
-  shade.setAttribute("opacity", (state.hide ? .17 : .055) + Math.abs(score) * (state.hide ? .064 : .023));
+  shade.setAttribute("opacity", (isHidden() ? .17 : .055) + Math.abs(score) * (isHidden() ? .064 : .023));
 }
 function paint() {
   const w = practiceWords;
@@ -85,8 +87,8 @@ function paint() {
       if (!token) continue;
       const compound = token === "37:130:3";
       const ids = compound ? [token, "37:130:4"] : [token];
-      const seen = ids.every(id => w.correct.has(id) || w.hints.has(id));
-      const hidden = state.hide && !seen;
+      const seen = reviewContains(key) && ids.every(id => reviewHint(id) || w.correct.has(id) || w.hints.has(id));
+      const hidden = isHidden() && !seen;
       const score = ids.map(id => state.practice?.[id] || 0).find(Boolean) || 0;
       const mistake = ids.map(id=>errors.get(id)).find(Boolean);
       const color = mistake ? (isOmission(mistake.kind) ? "skip" : "bad")
@@ -99,7 +101,7 @@ function paint() {
   }
 }
 function hint() {
-  if (!state.hide) return;
+  if (!isHidden()) return;
   const w = practiceWords;
   const keys = pageMap()[state.page];
   if (!w.first) resetWords(state.selection || keys[0]);
@@ -108,7 +110,7 @@ function hint() {
     for (const node of wordGroups.get(key) || []) {
       const token = node.dataset.token;
       if (token === w.next || (token === "37:130:3" && w.next === "37:130:4")) ready = true;
-      if (!ready || w.hints.has(token)) continue;
+      if (!ready || !reviewContains(key) || reviewHint(token) || w.hints.has(token)) continue;
       w.hints.add(token);
       if (token === "37:130:3") w.hints.add("37:130:4");
       paint();
@@ -138,16 +140,45 @@ function rescore(token) {
 function engineEvent(raw) {
   const event = parse(raw);
   const w = practiceWords;
+  if(event.type==="position" && event.withdrawn?.length) {
+    for(const ref of event.withdrawn){
+      const token=tokenOf(ref);
+      if(!token || !w.correct.delete(token)) continue;
+      rescore(token);
+      if(token===tokenOf(current))current=null;
+      if(!w.free && !w.pending.size && !w.rewound)w.next=token;
+      w.rewound=true;
+    }
+    w.rewound=false;
+    paint();
+  }
+  if (event.type === "position" && w.free && event.state === "lost") {
+    w.locating = true;
+    return;
+  }
   if (event.type === "position" && event.state === "locked" && event.observed?.length) {
     const best = event.observed[0];
     const token = tokenOf(best.word);
     if (!token) return;
     const key = keyFrom(best.word);
+    if (!reviewContains(key) || event.hold || event.spanHold) return;
+    const relocation = event.relocated && tokenOf(event.relocated.from) !== tokenOf(event.relocated.to);
+    if (w.free && (w.locating || relocation)) {
+      // The engine, not the displayed page, supplies the starting point.
+      // Do not award earlier words when the first match starts mid-verse.
+      // A locked position has already passed the tracker’s confidence and ambiguity tests.
+      const start = tokenOf(best.span?.start);
+      w.first = w.next = best.per===0 && start && tokenOf(best.span?.end)===token &&
+        reviewContains(keyFrom(best.span.start)) ? start : token;
+      w.locating = false;
+      w.hints.clear();
+      current = null;
+
+    }
     if (!w.first) resetWords(state.selection || pageMap()[state.page][0]);
     // Only perfect contiguous evidence can fill an initial lock spanning multiple words.
     let cursor = w.next;
     const steps = [];
-    if(event.hold || event.spanHold)return;
     const start = tokenOf(best.span?.start);
     if (cursor && best.per === 0 && (start === cursor || w.correct.has(start)) &&
         tokenOf(best.span?.end) === token) {
@@ -157,6 +188,7 @@ function engineEvent(raw) {
       }
     }
     if (cursor !== token) return;
+
     steps.push(token);
     for (const step of steps) {
       const blockers = [...w.pending].filter(([,item]) => item.token === step);
@@ -176,14 +208,18 @@ function engineEvent(raw) {
     current = best.word;
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
-    if (state.page !== page) jump(page, key);
-    else paint();
+    if (state.page !== page) jump(page, key, true);
+    else {
+      if(state.selection!==key){state.selection=key;refreshLabels();}
+      paint();
+    }
     return;
   }
   if (event.type !== "checker") return;
   const token = tokenOf(event.location);
   if (!token || typeof event.id !== "string" || !event.id) return;
   const key = keyFrom(event.location);
+  if (!reviewContains(key))return;
   const id = sessionId + "/" + event.id;
   if (id.length > 120) return;
   if (event.state === "suspected" || event.state === "confirmed") {
@@ -206,7 +242,7 @@ function engineEvent(raw) {
       expected: typeof event.expected === "string" ? event.expected.slice(0, 200) : "", date:Date.now()};
     liveErrors.set(id, mistake);
     state.errors = [...state.errors.filter(error => error.id !== id), mistake];
-    notice(describeError(state.hide ? {...mistake, expected:""} : mistake));
+    notice(describeError(isHidden() ? {...mistake, expected:""} : mistake));
   } else if (event.state === "resolved" || event.state === "uncertain") {
     w.pending.delete(id);
     liveErrors.delete(id);

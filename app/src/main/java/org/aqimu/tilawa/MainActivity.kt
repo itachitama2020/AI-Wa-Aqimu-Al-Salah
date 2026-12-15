@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var startJob: Job? = null
     private var finishJob: Job? = null
     private var started = false
+    private var keepReaderAwake = false
     private var closing = false
     private var permissionAction: (() -> Unit)? = null
 
@@ -70,13 +71,13 @@ class MainActivity : Activity() {
                 val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
                 val type = when (path) {
                     "index.html" -> "text/html"
-                    "reader.css", "words.css" -> "text/css"
-                    "quran.js", "reader.js", "activity.js", "words.js" -> "application/javascript"
-                    "plex.woff2" -> "font/woff2"
+                    "reader.css", "words.css", "review.css", "goals.css" -> "text/css"
+                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js" -> "application/javascript"
+                    "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
                 return try {
-                    WebResourceResponse(type, if (path == "plex.woff2") null else "UTF-8", assets.open(path))
+                    WebResourceResponse(type, if (path.endsWith(".woff2")) null else "UTF-8", assets.open(path))
                 } catch (_: java.io.IOException) {
                     unavailableAsset()
                 }
@@ -115,6 +116,13 @@ class MainActivity : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface fun keepAwake(enabled: Boolean) {
+            runOnUiThread {
+                if (closing) return@runOnUiThread
+                keepReaderAwake = enabled
+                web.keepScreenOn = started && enabled
+            }
+        }
         @JavascriptInterface fun options(): String = ReaderJobs.options(this@MainActivity)
         @JavascriptInterface fun service(action: String, value: String) {
             runOnUiThread {
@@ -154,7 +162,7 @@ class MainActivity : Activity() {
             }
         }
 
-        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean) {
+        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
             runOnUiThread {
                 if (!started || closing || startJob?.isCompleted == false || stop != null ||
                     finishJob?.isCompleted == false || permissionAction != null) return@runOnUiThread
@@ -164,9 +172,9 @@ class MainActivity : Activity() {
                 }
                 if (surah !in 1..114 || first !in 1..286 || last !in first..286) return@runOnUiThread
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    begin(surah, first, last, pronunciation)
+                    begin(surah, first, last, pronunciation, free)
                 } else {
-                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free) }
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 }
             }
@@ -174,7 +182,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun finishListening() { runOnUiThread { finishSession() } }
     }
 
-    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean) {
+    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
         evaluate("listenState('loading')")
         message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
         startJob = ui.launch {
@@ -185,7 +193,8 @@ class MainActivity : Activity() {
                 )).also { engine = it }
                 val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
                 val session = withContext(NonCancellable) {
-                    active.startMemorization(Passage(surah, first, last), policy)
+                    if (free) active.startFreeRecitation(policy)
+                    else active.startMemorization(Passage(surah, first, last), policy)
                 }
                 val collect = ui.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
@@ -259,6 +268,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
+        web.keepScreenOn = keepReaderAwake
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             runPermissionAction()
         }
@@ -266,6 +276,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         started = false
+        web.keepScreenOn = false
         recordings.stopPlayback()
         finishSession()
         super.onStop()

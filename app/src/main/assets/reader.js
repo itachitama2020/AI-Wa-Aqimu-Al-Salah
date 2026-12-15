@@ -15,7 +15,7 @@ const editions = {
 };
 const host = window.Host;
 const defaults = () => ({
-  ui: "light", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
+  ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
@@ -28,6 +28,10 @@ const pageNumber = (value) => Math.max(1, Math.min(604, Math.trunc(Number(value)
 function normalize(input) {
   const result = defaults();
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
+  if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
+  if(["original","medium","bold"].includes(input.weight))result.weight=input.weight;
+  result.awake=input.awake===true;
+  result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
   if (isRecord(input.activity)) result.activity = input.activity;
   if (owns(themes, input.theme)) result.theme = input.theme;
@@ -100,6 +104,9 @@ const numberFormat = new Intl.NumberFormat("ar-u-nu-arab", {useGrouping: false})
 const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
 
+function isHidden(){return state.hide || reviewActive();}
+function syncLight(){host?.keepAwake?.(state.awake && !panel.open && !document.hidden);}
+document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
   if (!panel.open) return false;
   if (panelBack) panelBack();
@@ -129,6 +136,7 @@ function commit(changes) {
   return true;
 }
 function applyBackup(value) {
+  exitReview();
   stateReadable = true;
   state = normalize(parse(value));
   current = null;
@@ -167,6 +175,7 @@ function row() {
   const node = element("div"); node.className = "row"; body.append(node); return node;
 }
 function openPanel(title, back = null, full = false) {
+  panel.classList.remove("navigator");
   panel.classList.toggle("full", full);
   document.body.classList.toggle("in-settings",full);
   const heading = get("panelTitle");
@@ -176,14 +185,16 @@ function openPanel(title, back = null, full = false) {
   body.replaceChildren();
   get("panelStatus").textContent = "";
   if (!panel.open) panel.showModal();
+  syncLight();
   panel.scrollTop = 0;
   heading.focus();
 }
-function jump(page, key = null) {
+function jump(page, key = null, keepReview = false) {
+  if(!keepReview && reviewActive())exitReview();
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
   state.selection = key;
-  if (listener === "idle") resetWords(key || pageMap()[state.page][0]);
-  if (panel.open) panel.close();
+  if (listener === "idle" && (!keepReview || !practiceWords.free)) resetWords(key || pageMap()[state.page][0]);
+  if (panel.open && listener==="idle") panel.close();
   save();
   render();
 }
@@ -195,18 +206,24 @@ function refreshLabels() {
   const juz = Math.max(1, Quran.juz.filter((first) => ordinals.get(first) <= ordinals.get(key)).length);
   document.body.dataset.ui = state.ui;
   reader.dataset.theme = state.theme;
-  get("position").textContent = Quran.chapters[chapter];
+  get("position").textContent = Quran.chapters[chapter].split(" ").slice(1).join(" ") || Quran.chapters[chapter];
+  get("position").dataset.chapter=chapter;
+  get("position").setAttribute("aria-label",Quran.chapters[chapter]);
+  reader.dataset.weight=state.weight;
+  get("awake").setAttribute("aria-pressed",state.awake);
+  get("pronounce").setAttribute("aria-pressed",state.pronunciation);
+  syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
-  get("hide").setAttribute("aria-pressed", state.hide);
-  get("hint").disabled = !state.hide;
-  get("hide").setAttribute("aria-label",state.hide?"إظهار الكلمات":"إخفاء الكلمات");
+  get("hide").setAttribute("aria-pressed", isHidden());
+  get("hint").disabled = !isHidden();
+  get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
 }
 async function render() {
   refreshLabels();
   const request = ++generation;
-  const directory = state.edition === "print" && !state.hide && listener === "idle" ? "hafs" : "tajweed";
+  const directory = state.edition === "print" && !isHidden() && listener === "idle" ? "hafs" : "tajweed";
   reader.dataset.mode = directory === "tajweed" && state.edition === "print" ? "mono" : state.edition;
   const file = "pages/" + directory + "/" + String(state.page).padStart(3, "0") + ".svg";
   try {
@@ -218,6 +235,7 @@ async function render() {
     content.setAttribute("aria-hidden", "true");
     reader.replaceChildren(content);
     svgGroups = new Map(); wordGroups = new Map();
+    if(directory==="tajweed")fixHeadings(content,state.page);
     mapWords(content, directory);
     paint();
     fitPage(content);
@@ -251,7 +269,7 @@ function showPageVerses() {
   entries.className = "stack";
   body.append(entries);
   for (const key of pageMap()[state.page] || []) {
-    const hidden = state.hide;
+    const hidden = isHidden();
     const label = hidden ? verseLabel(key) : verseLabel(key) + " · " + Quran.verses[key];
     button(label, () => verseMenu(key, showPageVerses), entries, "entry");
   }
@@ -259,7 +277,7 @@ function showPageVerses() {
 function verseMenu(key, back = null) {
   state.selection = key; save();
   openPanel(verseLabel(key), back);
-  const verse = element("p", state.hide ? "الكلمات مخفية" : Quran.verses[key]); verse.className = "verse"; body.append(verse);
+  const verse = element("p", isHidden() ? "الكلمات مخفية" : Quran.verses[key]); verse.className = "verse"; body.append(verse);
   const options = row();
   button("سمّع من هذه الآية", () => { panel.close(); start(key); }, options, "primary");
   button(state.marks.includes(key) ? "إزالة الفاصل" : "حفظ فاصل", () => {
@@ -279,7 +297,7 @@ function verseMenu(key, back = null) {
   }, actions);
   button("أضف إلى قائمة", () => listPicker(key, () => verseMenu(key, back)), actions);
   const errors = state.errors.filter((error) => error.key === key);
-  if (!state.hide && errors.length) {
+  if (!isHidden() && errors.length) {
     body.append(element("h3", "أخطاء التسميع المحفوظة"));
     for (const error of errors.slice(-8).reverse()) body.append(element("p", describeError(error)));
   }
@@ -320,7 +338,8 @@ function showList(name, keys) {
   }, row());
 }
 function showIndex() {
-  openPanel("السور");
+  openPanel("السور",null,true);
+  panel.classList.add("navigator");
   const field = element("input"); field.setAttribute("aria-label", "اسم السورة أو رقمها"); field.placeholder = "اسم السورة أو رقمها"; body.append(field);
   const stack = element("div"); stack.className = "stack picker"; body.append(stack);
   const clean = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").replace(/ٱ/g, "ا");
@@ -330,7 +349,7 @@ function showIndex() {
     for (const [i, name] of Object.entries(Quran.chapters)) {
       if (!clean(name).includes(query) && !i.startsWith(query)) continue;
       const entry = button(arabic(i) + " · " + name, () => selectVerse(i + ":1"), stack, "entry");
-      if (!query && name === get("position").textContent) centerEntry(entry);
+      if (!query && i === get("position").dataset.chapter) centerEntry(entry);
     }
   }
   field.oninput = update; update();
@@ -338,12 +357,13 @@ function showIndex() {
 function centerEntry(entry) {
   entry.setAttribute("aria-current","true");
   requestAnimationFrame(() => {
-    if (entry.isConnected) entry.parentElement.scrollTop = entry.offsetTop - entry.parentElement.offsetTop -
+    if (entry.isConnected) entry.parentElement.scrollTop = entry.offsetTop -
       (entry.parentElement.clientHeight - entry.offsetHeight) / 2;
   });
 }
 function showPage() {
-  openPanel("الصفحات");
+  openPanel("الصفحات",null,true);
+  panel.classList.add("navigator");
   const field = element("input");
   field.inputMode = "numeric"; field.enterKeyHint = "go"; field.maxLength = 3;
   field.placeholder = "رقم الصفحة من ١ إلى ٦٠٤"; field.setAttribute("aria-label","رقم الصفحة");
@@ -386,7 +406,8 @@ function showPage() {
   filter();
 }
 function showJuz() {
-  openPanel("الأجزاء");
+  openPanel("الأجزاء",null,true);
+  panel.classList.add("navigator");
   const list = element("div"); list.className = "stack picker"; body.append(list);
   Quran.juz.forEach((key,i)=>{
     const label="الجزء "+arabic(i+1);
@@ -395,9 +416,11 @@ function showJuz() {
   });
 }
 function showMenu(){
-  openPanel("القائمة الرئيسية");
+  openPanel("القائمة الرئيسية",null,true);
+  button("العلامات المحفوظة",showBookmarks,row(),"entry");
+  todayCard();
   const list=element("div"); list.className="stack"; body.append(list);
-  for(const [name,action] of [["العلامات المحفوظة",showBookmarks],["الخطط والختمات",showPlans],
+  for(const [name,action] of [["مجموعات الحفظ والمراجعة",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],
     ["سجل القراءة",showHistory],["التسجيلات الصوتية",showRecordings],["الإحصائيات والإنجازات",showActivity],
     ["متتبع الأخطاء",()=>showErrors()],["آيات الصفحة",showPageVerses],["تقدّم المصحف",showStats]]) button(name,action,list,"entry");
 }
@@ -427,10 +450,13 @@ function showSettings() {
     state.edition = value; state.page = pageFor(key); save(); render();
   });
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
-  const toggle = button(state.pronunciation ? "فحص النطق: مفعّل" : "فحص النطق: معطّل", () => {
-    state.pronunciation = !state.pronunciation; save(); showSettings();
-  }, row());
-  toggle.setAttribute("aria-pressed", state.pronunciation);
+  choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة"},state.weight,weight=>{
+    if(commit({weight})) refreshLabels();
+  });
+  choice("تباعد أسطر طبعة الكلمات",{auto:"يتكيّف مع مساحة الشاشة",fixed:"الأصلي"},state.spacing?"auto":"fixed",mode=>{
+    if(commit({spacing:mode==="auto"}))fitPage(reader.querySelector("svg"));
+  });
+  body.append(element("p","يُحفظ التباعد الأصلي في رسم حفص الموحّد. فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
   button("النسخ الاحتياطي والاستعادة", showBackups, row(), "primary");
   button("مشاركة التطبيق",showSharing,row());
   button("التحديثات",showUpdates,row());
@@ -558,7 +584,7 @@ function showErrors(offset = 0) {
   if (offset > 0) button("أحدث", () => showErrors(Math.max(0, offset - 60)), navigation);
   if (history.length > offset + 60) button("أقدم", () => showErrors(offset + 60), navigation);
 }
-function start(key) {
+function start(key, free = false) {
   if (listener !== "idle" || !host || !validKey(key)) return;
   if(host.options && !parse(host.options()).audioNotice){
     if(!confirm("سيُحفظ آخر ١٠٠ تسجيل للتسميع على جهازك فقط. بدء التسميع؟"))return;
@@ -568,9 +594,11 @@ function start(key) {
   const last = allKeys.filter((item) => item.startsWith(surah + ":")).length;
   current = null; visited = new Set(); revealed = new Set(); liveErrors = new Map();
   resetWords(key);
+  practiceWords.free = free;
+  practiceWords.locating = free;
   sessionId = Date.now().toString(36);
   paint();
-  host.start(surah, ayah, last, state.pronunciation);
+  host.start(surah, ayah, last, state.pronunciation,free);
 }
 function listenState(value) {
   if (value === "idle" && (listener === "active" || listener === "stopping")) {
@@ -584,6 +612,9 @@ function listenState(value) {
     save();
   }
   listener = value;
+  get("pronounce").disabled=value!=="idle";
+  get("review").disabled=value!=="idle";
+  if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
   if(state.edition==="print" && (value==="loading" || value==="idle"))render();
   const mic = get("mic");
   mic.classList.toggle("running",value!=="idle");
@@ -595,8 +626,23 @@ function fitPage(svg){
   if(!svg || svg.localName!=="svg")return;
   if(!svg.dataset.original) svg.dataset.original=svg.getAttribute("viewBox");
   svg.setAttribute("viewBox",svg.dataset.original);
-  if(!zoomed)return;
   const v=svg.viewBox.baseVal;
+  if(reader.dataset.mode!=="print"){
+    // Translate whole rows, keeping glyph contours, numbers and word hit areas together.
+    const room = reader.clientWidth ? v.width * reader.clientHeight/reader.clientWidth - v.height : 0;
+    const extra = state.spacing ? Math.max(0,Math.min(room-4,110)) : 0;
+    const ratio = extra/v.height;
+    for (const node of svg.querySelectorAll(":scope > g")){
+      if(!node.dataset.baseTransform){
+        node.dataset.baseTransform=node.getAttribute("transform");
+        node.dataset.baseline=node.transform.baseVal.getItem(0).matrix.f;
+      }
+      const shift=(Number(node.dataset.baseline)-275)*ratio;
+      node.setAttribute("transform","translate(0 "+shift+") "+node.dataset.baseTransform);
+    }
+    svg.setAttribute("viewBox",[0,-extra/2,345,550+extra].join(" "));
+  }
+  if(!zoomed)return;
   const nodes=[...svg.querySelectorAll(":scope > g")];
   const inverse=svg.getScreenCTM()?.inverse();
   if(!nodes.length||!inverse)return;
@@ -613,6 +659,8 @@ function fitPage(svg){
   const dy=Math.max(0,Math.min(y-v.y,v.y+v.height-bottom)-pad);
   if(right>x && bottom>y) svg.setAttribute("viewBox",[v.x+dx,v.y+dy,v.width-2*dx,v.height-2*dy].join(" "));
 }
+if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);
+else window.addEventListener("resize",()=>fitPage(reader.querySelector("svg")));
 reader.onclick = event=>{
   if(suppressClick || event.target.closest("button"))return;
   const key=event.target.closest("[data-word-verse]")?.dataset.wordVerse;
@@ -638,7 +686,14 @@ get("position").onclick=showIndex;
 get("juz").onclick=showJuz;
 get("settings").onclick=showSettings;
 get("pageButton").onclick=showPage;
-panel.addEventListener("close",()=>document.body.classList.remove("in-settings"));
+panel.addEventListener("close",()=>{document.body.classList.remove("in-settings");syncLight();});
+get("awake").onclick=()=>{if(commit({awake:!state.awake}))refreshLabels();};
+get("pronounce").onclick=()=>{
+  if(listener==="idle" && commit({pronunciation:!state.pronunciation})){
+    refreshLabels();
+    notice(state.pronunciation?"فحص النطق مفعّل للجلسة التالية":"فحص النطق متوقف");
+  }
+};
 get("hint").onclick = hint;
 get("backPanel").onclick = closeOpenPanel;
 get("closePanel").onclick = () => panel.close();
@@ -646,26 +701,28 @@ panel.addEventListener("cancel", (event) => {
   event.preventDefault();
   closeOpenPanel();
 });
-get("hide").onclick = () => { if(commit({hide:!state.hide})){
+get("hide").onclick = () => { if(commit({hide:!isHidden()})){
+    if(reviewActive())exitReview();
     if(listener==="idle")resetWords(state.selection||pageMap()[state.page][0]);
     if(state.edition==="print" && listener==="idle") {
-      if(state.hide) reader.replaceChildren();
+      if(isHidden()) reader.replaceChildren();
       render();
     } else { refreshLabels();paint(); }
   } };
 get("mic").onclick = () => {
   if (listener !== "idle") host?.finishListening();
-  else start(state.selection || pageMap()[state.page][0]);
+  else start(reviewStartKey() || state.selection || pageMap()[state.page][0],true);
 };
 let lastBrowse=null, pageSince=Date.now();
 setInterval(() => {
   if (!document.hidden && !panel.open && stateReadable) {
-    if(listener==="idle" && !state.hide && Date.now()-pageSince>=12000 && lastBrowse!==state.page){logBrowse(state.page);lastBrowse=state.page;}
+    if(listener==="idle" && !isHidden() && Date.now()-pageSince>=12000 && lastBrowse!==state.page){logBrowse(state.page);lastBrowse=state.page;}
     state.readingSeconds += 15;
     if (listener === "active") state.listeningSeconds += 15;
     save();
   }
 }, 15000);
+setupReview();
 resetWords(state.selection||pageMap()[state.page][0]);
 render();
 if (!stateReadable) notice("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
