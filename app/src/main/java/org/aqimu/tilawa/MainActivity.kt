@@ -86,8 +86,8 @@ class MainActivity : Activity() {
                 val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
                 val type = when (path) {
                     "index.html" -> "text/html"
-                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css" -> "text/css"
-                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js" -> "application/javascript"
+                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css" -> "text/css"
+                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
@@ -200,9 +200,14 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
             runOnUiThread {
-                if (!started || closing || startJob?.isCompleted == false || stop != null ||
+                if (!started && !closing) {
+                    evaluate("listenState('idle')")
+                    return@runOnUiThread
+                }
+                if (closing || startJob?.isCompleted == false || stop != null ||
                     finishJob?.isCompleted == false || permissionAction != null) return@runOnUiThread
                 if (backups.inProgress) {
+                    evaluate("listenState('idle')")
                     readerError("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
                     return@runOnUiThread
                 }
@@ -215,7 +220,14 @@ class MainActivity : Activity() {
                 }
             }
         }
-        @JavascriptInterface fun finishListening() { runOnUiThread { finishSession() } }
+        @JavascriptInterface fun finishListening() {
+            runOnUiThread {
+                if (permissionAction != null) {
+                    permissionAction = null
+                    evaluate("listenState('idle')")
+                } else finishSession()
+            }
+        }
     }
 
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
@@ -341,6 +353,7 @@ class MainActivity : Activity() {
             if (started) runPermissionAction()
         } else {
             permissionAction = null
+            evaluate("listenState('idle')")
             readerError("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
         }
     }

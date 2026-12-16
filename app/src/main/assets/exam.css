@@ -1,0 +1,313 @@
+/* Shared panel styling. The reader's paper, hit targets and scale stay independent. */
+#panel {
+  --rule:#d9e4de;
+  --stroke:#648278;
+  --secondary:#49665d;
+  --success:#096247;
+  --danger:#a52c40;
+  --brass:#815706;
+  --warm:#fff3cd;
+  --shadow:0 3px 12px #15372d09;
+  scroll-padding-block:80px 16px;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+}
+body[data-ui=calm] #panel {
+  --rule:#b2c4b8;
+  --stroke:#536d60;
+  --secondary:#425b50;
+  --warm:#f7eac8;
+  --danger:#94253c;
+  --brass:#724907;
+}
+body[data-ui=dark] #panel {
+  --rule:#39504a;
+  --stroke:#82a89c;
+  --secondary:#bad0c7;
+  --success:#90e9c7;
+  --danger:#ffadb2;
+  --brass:#ffda83;
+  --warm:#433823;
+  --shadow:none;
+}
+#panel .sheet-heading {gap:8px;border-color:var(--rule)}
+#panelTitle {font-size:1.25rem;line-height:1.5}
+#panel .sheet-heading button {border-radius:24px;box-shadow:var(--shadow)}
+#panel #backPanel {padding-inline:14px}
+#panelBody>h3 {color:var(--accent);margin:20px 0 8px;font-size:1.05rem}
+#panelBody>p {color:var(--secondary);line-height:1.8}
+#panelBody .row {gap:8px}
+#panelBody .row>*,#panelBody .stack>* {min-inline-size:0;max-inline-size:100%}
+#panelBody .row>button {min-inline-size:48px}
+#panelBody .row>button:not(.entry) {flex-basis:auto}
+#panelBody :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {
+  min-inline-size:0;
+  max-inline-size:100%;
+  border-radius:12px;
+  padding-inline:12px;
+  background:var(--card);
+  border-color:var(--stroke);
+}
+#panelBody label> :is(select,input:not([type=checkbox])) {margin-block-start:6px}
+#panelBody .feedback-option {padding:6px 12px;border-color:var(--rule);background:var(--card)}
+#panelBody h3+.feedback-option {border-radius:16px 16px 0 0}
+#panelBody .feedback-option:has(+h3) {border-radius:0 0 16px 16px;border-bottom:0}
+#panelBody .feedback-option input {margin:0;accent-color:var(--accent)}
+#panelBody .menu-links,#panelBody .today-card {border-color:var(--rule);box-shadow:var(--shadow)}
+#panelBody .menu-links button+button,#panelBody .today-card :is(.goal-line,.goal-add) {border-color:var(--rule)}
+#panelBody .row>button,#panelBody .picker>.entry,#panelBody .review-grid>button {
+  padding-block:9px;
+  border-radius:12px;
+  overflow-wrap:anywhere;
+}
+#panelBody .entry:not([aria-pressed]):not([aria-current=true]) {border-color:var(--rule)}
+#panelBody .row>.entry,#panelBody .picker>.entry {padding-inline:14px}
+#panelBody .picker>.entry[aria-current=true] {border-inline-start:4px solid var(--accent)}
+#panelBody button.primary {
+  color:#2e2004;
+  background:#f2cc74;
+  border:1px solid #845a16;
+  box-shadow:var(--shadow);
+  border-radius:14px;
+}
+#panel button:enabled:active {background:var(--pale);color:#153f31}
+#panel button:focus-visible {outline:3px solid var(--accent);outline-offset:-3px}
+#panel button.primary:focus-visible {outline-color:#392300}
+#panelStatus:not(:empty) {padding:12px 14px;border-radius:12px;margin-block:8px}
+
+/* The active question, its controls and results use the same reading order. */
+.exam {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start;padding-block:4px 12px}
+.exam [hidden],.exam[hidden] {display:none}
+.exam :is(h3,p) {margin:0}
+.exam h3 {font-size:1.12rem}
+.exam button {border-radius:14px;min-height:50px;max-width:100%;overflow-wrap:anywhere;padding:9px 14px}
+.exam-hero {
+  padding:16px 18px;
+  background:#164d40;
+  color:#fff;
+  border-radius:18px;
+  border-inline-start:5px solid #e6bf68;
+}
+.exam-hero h3 {color:#ffe6a4;font-size:1.25rem}
+.exam-hero p {margin-block-start:6px;color:#f1faf6;line-height:1.8}
+.exam-hero button {margin-block-start:12px;width:100%}
+.exam-list,.exam-results {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.exam-item,.exam-card,.exam-results,.exam-surah {
+  border:1px solid var(--rule);
+  background:var(--card);
+  box-shadow:var(--shadow);
+  border-radius:18px;
+}
+.exam-item {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+  padding:6px;
+}
+.exam-item button:first-child {
+  background:transparent;
+  color:var(--ink);
+  text-align:start;
+  border:0;
+  padding:8px 10px;
+  min-width:0;
+}
+.exam-item button:first-child[aria-current=true] {background:var(--paper);border-inline-start:4px solid var(--accent)}
+.exam-item strong {display:block;font-size:1.09rem;unicode-bidi:isolate}
+.exam-item small {display:block;margin-block-start:3px;font-size:.94rem;color:var(--secondary);font-weight:400}
+.exam-item button+button {color:var(--accent);border:1px solid var(--stroke);padding-inline:12px}
+.exam-meta,.exam-row {display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
+.exam-meta {color:var(--accent);font-weight:700}
+.exam progress {width:100%;height:8px;border:0;overflow:hidden;border-radius:8px;background:var(--rule);appearance:none}
+.exam progress::-webkit-progress-bar {background:var(--rule)}
+.exam progress::-webkit-progress-value {background:var(--accent);border-radius:8px}
+.exam-card {padding:18px 16px;text-align:center;min-width:0}
+.exam-reference {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  justify-content:center;
+  color:var(--accent);
+  font-size:1.02rem;
+  font-weight:700;
+}
+.exam-reference::before,.exam-reference::after {
+  content:"";
+  height:1px;
+  flex:1 1 12px;
+  max-width:72px;
+  background:#c29f52;
+}
+.exam .exam-prompt,.exam .exam-surah {
+  font-family:QuranNumbers,"Noto Naskh Arabic",serif;
+  font-size:1.65rem;
+  line-height:2.1;
+  font-weight:400;
+  white-space:pre-line;
+}
+.exam .exam-prompt {
+  margin-block-start:12px;
+  padding-block:8px;
+  align-content:center;
+  min-height:116px;
+  min-height:clamp(116px,21dvh,240px);
+  max-height:31vh;
+  max-height:max(31dvh,4.8em);
+  overflow:auto;
+  text-align:center;
+}
+.exam .exam-surah {
+  padding:12px 16px;
+  text-align:start;
+  max-height:48vh;
+  max-height:48dvh;
+  overflow:auto;
+  scroll-padding-block:16px;
+  font-size:1.43rem;
+}
+.exam-good {color:var(--success)}
+.exam-omission {color:#7541a0;text-decoration:underline dashed;text-underline-offset:.26em}
+body[data-ui=dark] .exam-omission {color:#e1baff}
+.exam-miss {color:var(--danger);text-decoration:underline wavy;text-underline-offset:.26em}
+.exam-revealed {color:var(--brass);text-decoration:underline dotted;text-underline-offset:.23em}
+.exam .exam-current {
+  background:#ffde78;
+  color:#30210a;
+  box-shadow:0 0 0 2px #ffde78;
+  border-radius:4px;
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+}
+.exam .exam-status {line-height:1.7;min-height:1.7em;text-align:center;color:var(--secondary)}
+/* Fixed to the same five columns and touch targets as the reader footer. */
+.exam-with-dock,.exam:has(.exam-group-dock) {
+  padding-block-end:calc(72px + env(safe-area-inset-bottom,0px));
+}
+.exam:has(.exam-quiz) {
+  min-height:calc(100dvh - 96px);
+  grid-template-rows:auto 1fr auto auto;
+}
+.exam:has(.exam-quiz) .exam-card {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  align-items:center;
+}
+.exam:has(.exam-quiz) .exam-prompt {
+  margin-block:12px;
+  max-height:44dvh;
+}
+.exam-dock,.exam-group-dock {
+  position:fixed;
+  inset:auto 0 0;
+  z-index:3;
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  align-items:center;
+  justify-items:center;
+  border-top:1px solid var(--trim);
+  background:var(--panel);
+  padding:3px 5px calc(3px + env(safe-area-inset-bottom,0px));
+}
+#panel .exam-dock button,.exam-group-dock .exam-add {
+  width:min(100%,68px);
+  min-width:0;
+  height:48px;
+  min-height:48px;
+  border:0;
+  border-radius:50px;
+  padding:2px;
+  line-height:1.25;
+  background:transparent;
+  color:var(--ink);
+  box-shadow:none;
+  touch-action:manipulation;
+  user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+#panel .exam-dock .exam-add,.exam-group-dock .exam-add {
+  font-size:28px;
+  display:grid;
+  place-content:center;
+}
+#panel .exam-group-dock .exam-add {
+  grid-column:3;
+  color:#fff;
+  background:#11604e;
+  font-size:28px;
+}
+#panel .exam-dock .primary {background:#11604e;color:#fff}
+#panel .exam-dock .primary:focus-visible,#panel .exam-group-dock .exam-add:focus-visible {
+  outline-color:#fff;
+  outline-offset:-4px;
+}
+#panel .exam-dock:not(.exam-quiz) .primary {
+  grid-column:3/-1;
+  width:100%;
+  max-width:320px;
+  padding-inline:8px;
+  font-size:clamp(14px,1rem,20px);
+}
+#panel .exam-dock .exam-mic.is-listening {background:#992c32}
+.exam-mic svg+svg,.exam-mic.is-listening svg:first-child {display:none}
+.exam-mic.is-listening svg+svg {display:block;fill:currentColor}
+.exam-help {position:relative}
+.exam-help svg {width:39px;height:29px}
+.exam-count {
+  position:absolute;
+  top:0;
+  right:1px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  background:var(--warm);
+  border:1px solid var(--brass);
+  color:var(--brass);
+  font-size:14px;
+  font-weight:700;
+  width:19px;
+  height:19px;
+}
+.exam-skip {font-size:clamp(14px,.94rem,18px)}
+#panel .exam-dock button:enabled:active,#panel .exam-group-dock button:enabled:active {opacity:.72}
+.exam-finish {background:transparent;border-color:transparent;text-decoration:underline;text-underline-offset:.3em;color:var(--secondary)}
+.exam button:disabled {border-color:var(--trim);opacity:.64}
+.exam-score {
+  display:grid;
+  place-items:center;
+  margin-inline:auto;
+  width:5em;
+  min-height:5em;
+  max-width:100%;
+  padding:8px;
+  font-size:1.85rem;
+  line-height:1.25;
+  font-weight:700;
+  text-align:center;
+  border-radius:50%;
+  color:var(--accent);
+  background:var(--card);
+  border:5px solid var(--accent);
+  box-shadow:inset 0 0 0 5px var(--card),inset 0 0 0 7px #e5bd65;
+}
+.exam-results {gap:0;padding-inline:14px}
+.exam-row {padding-block:14px}
+.exam-row+.exam-row {border-top:1px solid var(--rule)}
+.exam-row span {flex:1 1 8rem}
+.exam-row strong {font-size:1.12rem;color:var(--accent);unicode-bidi:isolate}
+@media(max-width:350px),(max-height:600px) {
+  .exam {gap:10px}
+  .exam-card,.exam-hero {padding:12px}
+  .exam button {padding-inline:8px}
+  .exam .exam-prompt {min-height:80px;margin-block-start:6px}
+}
+@media(max-height:440px) {
+  #panel .sheet-heading {position:static}
+  .exam .exam-prompt {min-height:0;padding-block:0}
+  .exam .exam-surah {max-height:48dvh}
+}
+@media(min-width:520px) {
+  .exam {gap:18px}
+  .exam-hero,.exam-card {padding:22px 24px}
+  .exam .exam-prompt {font-size:1.85rem}
+}

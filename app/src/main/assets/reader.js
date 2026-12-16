@@ -117,8 +117,8 @@ const numberFormat = new Intl.NumberFormat("ar-u-nu-arab", {useGrouping: false})
 const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
 
-function isHidden(){return state.hide || reviewActive();}
-function syncLight(){host?.keepAwake?.(state.awake && panel.hidden && !document.hidden);}
+function isHidden(){return state.hide;}
+function syncLight(){host?.keepAwake?.(state.awake && (panel.hidden || !!window.exam?.capturing()) && !document.hidden);}
 document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
   if (window.verseUI?.dismiss()) return true;
@@ -128,7 +128,18 @@ function closeOpenPanel() {
   return true;
 }
 
+// Navigation changes are cheap in memory. Batch the durable Android write
+// during successive swipes and flush it on background or before backup.
+let readerSaveTimer=null;
+function queueReaderSave(){
+  clearTimeout(readerSaveTimer);
+  readerSaveTimer=setTimeout(()=>save(),180);
+}
+function flushReaderSave(){if(readerSaveTimer!==null)save();}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReaderSave();});
+window.addEventListener("pagehide",flushReaderSave);
 function save(value = state) {
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;
   if (!stateReadable) {
     readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
     return false;
@@ -150,7 +161,6 @@ function commit(changes) {
   return true;
 }
 function applyBackup(value) {
-  exitReview();
   stateReadable = true;
   state = normalize(parse(value));
   current = null;
@@ -167,6 +177,7 @@ function readerError(text) {
   button("العودة إلى المصحف",closeScreen,body,"primary");
 }
 function notice(text) {
+  if (window.exam?.message(text)) return;
   // Keep reader geometry and text completely free of notification bars.
   if (panel.hidden) return;
   const banner = get("panelStatus");
@@ -192,6 +203,7 @@ function row() {
 }
 let readerFocus;
 function closeScreen() {
+  window.exam?.leave();
   if (panel.hidden) return;
   panel.hidden = true;
   document.body.classList.remove("in-settings");
@@ -200,9 +212,11 @@ function closeScreen() {
   if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
   // The page might have changed while a settings screen was visible.
   fitPage(reader.querySelector("svg"));
-  window.verseUI?.syncPage();
+
 }
 function openPanel(title, back = null) {
+  window.exam?.leave();
+  flushReaderSave();
   window.verseUI?.stop();
   window.verseUI?.dismiss();
   if (panel.hidden) readerFocus = document.activeElement;
@@ -223,13 +237,13 @@ function openPanel(title, back = null) {
 }
 function jump(page, key = null, keepReview = false) {
   window.verseUI?.dismiss();
-  if (!keepReview && !reviewActive() && pageNumber(page) === state.page &&
+  const resetPaused=listener==="idle" && (current || practiceWords.through);
+  if (!keepReview && !resetPaused && pageNumber(page) === state.page &&
       (!key || key === keyFrom(current) || (!current && key === state.selection))) {
     closeScreen();
     if (reader.querySelector(".load")) render();
     return;
   }
-  if(!keepReview && reviewActive())exitReview();
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
   state.selection = key;
   if (!keepReview || listener === "idle") {
@@ -238,7 +252,7 @@ function jump(page, key = null, keepReview = false) {
   }
   if (!keepReview || listener==="idle") closeScreen();
   render();
-  save();
+  queueReaderSave();
 }
 function selectVerse(key) { jump(pageFor(key), key); }
 function refreshLabels() {
@@ -257,48 +271,83 @@ function refreshLabels() {
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
-  window.verseUI?.syncPage();
+
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
   get("hint").disabled = !isHidden();
   get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
 }
+// Reuse the displayed SVG and its word lookup maps when reversing a swipe
+// or toggling the printed edition. Never keep more than three live pages.
+const readyPages=new Map(), pendingPages=new Map();
+let warmTimer;
+function pagePath(directory,page){
+  return "pages/"+directory+"/"+String(page).padStart(3,"0")+".svg";
+}
+function loadSource(file){
+  if(pendingPages.has(file))return pendingPages.get(file);
+  const request=readPage(file);
+  pendingPages.set(file,request);
+  request.catch(()=>{if(pendingPages.get(file)===request)pendingPages.delete(file);});
+  if(pendingPages.size>3)pendingPages.delete(pendingPages.keys().next().value);
+  return request;
+}
+function warmPages(directory,page){
+  clearTimeout(warmTimer);
+  warmTimer=setTimeout(()=>{
+    if(!panel.hidden || document.hidden || page!==state.page)return;
+    const targets=[page+1,page-1].filter(p=>p>=1 && p<=604).map(p=>pagePath(directory,p));
+    if(state.edition==="print")targets.push(pagePath(directory==="hafs"?"tajweed":"hafs",page));
+    for(const file of targets)if(!readyPages.has(file))loadSource(file);
+  },180);
+}
 async function render() {
   refreshLabels();
-  const request = ++generation;
-  reader.inert = true;
+  const request=++generation, page=state.page;
+  clearTimeout(warmTimer);
+  clearTimeout(tapTimer);tapTimer=null;
   window.verseUI?.dismiss();
-  if (typeof tapTimer !== "undefined") {clearTimeout(tapTimer);tapTimer=null;}
-  const directory = state.edition === "print" && !isHidden() && listener === "idle" && !current ? "hafs" : "tajweed";
-  const mode = directory === "tajweed" && state.edition === "print" ? "mono" : state.edition;
-  const file = "pages/" + directory + "/" + String(state.page).padStart(3, "0") + ".svg";
-  try {
-    const svgText = await readPage(file);
-    if (request !== generation) return;
-    const svg = new DOMParser().parseFromString(svgText, "image/svg+xml").documentElement;
-    if (svg.localName !== "svg") throw Error("asset");
-    const content = document.importNode(svg, true);
-    content.setAttribute("aria-hidden", "true");
-    content.dataset.page = String(state.page);
-    reader.dataset.mode = mode;
-    reader.replaceChildren(content);
+  const directory=state.edition==="print" && !isHidden() && listener==="idle"?"hafs":"tajweed";
+  const mode=directory==="tajweed" && state.edition==="print"?"mono":state.edition;
+  const file=pagePath(directory,page);
+  try{
+    let entry=readyPages.get(file);
+    if(!entry){
+      // Ignore taps on the old text while still accepting a subsequent swipe.
+      reader.classList.add("loading-page");
+      const svgText=await loadSource(file);
+      if(request!==generation)return;
+      const svg=new DOMParser().parseFromString(svgText,"image/svg+xml").documentElement;
+      if(svg.localName!=="svg")throw Error("asset");
+      const content=document.adoptNode(svg);
+      content.setAttribute("aria-hidden","true");
+      content.dataset.page=String(page);
+      if(directory==="tajweed")fixHeadings(content,page);
+      mapWords(content,directory);
+      entry={content,svgGroups,wordGroups,paintRows};
+      pendingPages.delete(file);
+    }
+    if(request!==generation)return;
+    readyPages.delete(file);readyPages.set(file,entry);
+    if(readyPages.size>3)readyPages.delete(readyPages.keys().next().value);
+    svgGroups=entry.svgGroups;wordGroups=entry.wordGroups;paintRows=entry.paintRows;
+    reader.dataset.mode=mode;
+    if(reader.firstElementChild!==entry.content)reader.replaceChildren(entry.content);
     reader.classList.remove("awaiting-mask");
-    svgGroups = new Map(); wordGroups = new Map();
-    if(directory==="tajweed") fixHeadings(content,state.page);
-    mapWords(content, directory);
-    fitPage(content);
+    fitPage(entry.content);
     paint();
-    window.verseUI?.syncPage();
-  } catch (_) {
-    if (request !== generation) return;
-    const message = element("div");
-    message.className = "load";
-    message.append(element("p", "تعذر عرض الصفحة."));
-    button("إعادة المحاولة", render, message);
+    warmPages(directory,page);
+  }catch(_){
+    if(request!==generation)return;
+    pendingPages.delete(file);readyPages.delete(file);
+    svgGroups=new Map();wordGroups=new Map();paintRows=[];
+    const message=element("div");
+    message.className="load";
+    message.append(element("p","تعذّر عرض الصفحة."));
+    button("إعادة المحاولة",render,message);
     reader.replaceChildren(message);
-    notice("تعذر عرض الصفحة.");
-  } finally {
-    if (request === generation) reader.inert = false;
+  }finally{
+    if(request===generation)reader.classList.remove("loading-page");
   }
 }
 function readPage(path) {
@@ -475,7 +524,7 @@ function showMenu(){
   button("العلامات المحفوظة",showBookmarks,row(),"entry");
   todayCard();
   const list=element("div"); list.className="stack menu-links"; body.append(list);
-  for(const [name,action] of [["مجموعات الحفظ والمراجعة",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],
+  for(const [name,action] of [["اختبار الحفظ ومجموعاتي",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],
     ["سجل القراءة",showHistory],["التسجيلات الصوتية",showRecordings],["الإحصائيات والإنجازات",showActivity],
     ["متتبع الأخطاء",()=>showErrors()],["آيات الصفحة",showPageVerses],["تقدّم المصحف",showStats]]) button(name,action,list,"entry");
 }
@@ -689,6 +738,7 @@ function showErrors(offset = 0) {
   if (offset > 0) button("أحدث", () => showErrors(Math.max(0, offset - 60)), navigation);
   if (history.length > offset + 60) button("أقدم", () => showErrors(offset + 60), navigation);
 }
+let readerOrigin=null;
 function start(key, free = false) {
   if (listener !== "idle" || !host || !validKey(key)) return;
   if(host.options && !parse(host.options()).audioNotice){
@@ -698,6 +748,7 @@ function start(key, free = false) {
   window.verseUI?.stop();
   const [surah, ayah] = key.split(":").map(Number);
   const last = allKeys.filter((item) => item.startsWith(surah + ":")).length;
+  readerOrigin={page:state.page,selection:state.selection};
   visited = new Set();
   if (!free) resetWords(key);
   else {
@@ -709,14 +760,15 @@ function start(key, free = false) {
     practiceWords.baseline.clear();
     practiceWords.gap = null;
   }
-  practiceWords.free = free;
-  practiceWords.locating = free;
+  beginWordTracking(free);
   sessionId = Date.now().toString(36);
   paint();
   host.start(surah, ayah, last, state.pronunciation,free);
 }
 function listenState(value) {
-  if (value === "idle" && (listener === "active" || listener === "stopping")) {
+  const testing=!!window.exam?.capturing();
+  let returned=false;
+  if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
 
     for (const error of liveErrors.values()) state.tested[pageFor(error.key)] = "review";
     if(visited.size) {
@@ -725,17 +777,32 @@ function listenState(value) {
       for (const page of completed) state.tested[page] = "clean";
       logVoice([...visited],completed);
     }
+  }
+  if(!testing && value==="idle" && readerOrigin){
+    returned=state.page!==readerOrigin.page;
+    state.page=readerOrigin.page;state.selection=readerOrigin.selection;
+    pageSince=Date.now();lastBrowse=null;
+    readerOrigin=null;
+    liveErrors.clear();
+    for(const field of ["correct","pending","baseline","evidence"])practiceWords[field].clear();
+    practiceWords.gap=null;
     save();
   }
   listener = value;
   get("pronounce").disabled=value!=="idle";
   get("review").disabled=value!=="idle";
   if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
-  if(state.edition==="print" && (value==="loading" || value==="idle"))render();
+  if(!testing){
+    if(value==="active" && current && !pageMap()[state.page].includes(keyFrom(current))){
+      jump(pageFor(keyFrom(current)),keyFrom(current),true);
+    }else if(returned || (state.edition==="print" && (value==="loading" || value==="idle")))render();
+    else {refreshLabels();paint();}
+  }
   const mic = get("mic");
   mic.classList.toggle("running",value!=="idle");
   mic.ariaLabel = ({idle: "ابدأ التسميع", loading: "إلغاء التحميل", active: "أوقف التسميع", stopping: "جارٍ الإيقاف"})[value];
   mic.disabled = value === "stopping";
+  if(testing)window.exam.listen(value);
 }
 let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
@@ -813,16 +880,35 @@ reader.onclick = event=>{
   clearTimeout(tapTimer);tapPoint={x:event.clientX,y:event.clientY,page:state.page};
   tapTimer=setTimeout(()=>{tapTimer=null;if(validKey(key) && panel.hidden)verseMenu(key);},300);
 };
-reader.addEventListener("pointercancel",()=>{gesture=null;clearTimeout(tapTimer);tapTimer=null;});
-reader.addEventListener("pointerdown", (event) => { gesture = {x: event.clientX, y: event.clientY}; });
-reader.addEventListener("pointerup", (event) => {
-  if (!gesture) return;
-  const dx = event.clientX - gesture.x; const dy = event.clientY - gesture.y; gesture = null;
-  if (Math.abs(dx) >= 52 && Math.abs(dx) > 1.3 * Math.abs(dy)) {
-    clearTimeout(tapTimer);tapTimer=null;
-    suppressClick = true; setTimeout(() => suppressClick = false, 300);
-    jump(state.page + (dx > 0 ? 1 : -1));
-  }
+function cancelPageGesture(){
+  gesture=null;clearTimeout(tapTimer);tapTimer=null;
+}
+reader.addEventListener("pointercancel",cancelPageGesture);
+reader.addEventListener("pointerdown",event=>{
+  if(!event.isPrimary || event.button!==0){cancelPageGesture();return;}
+  if(event.target.closest("button"))return;
+  gesture={x:event.clientX,y:event.clientY,id:event.pointerId,at:event.timeStamp};
+});
+reader.addEventListener("pointermove",event=>{
+  if(!gesture || event.pointerId!==gesture.id)return;
+  const dx=Math.abs(event.clientX-gesture.x),dy=Math.abs(event.clientY-gesture.y);
+  if(dx+dy<10)return;
+  clearTimeout(tapTimer);tapTimer=null;
+  if(dx>dy && !reader.hasPointerCapture(event.pointerId))reader.setPointerCapture(event.pointerId);
+});
+reader.addEventListener("pointerup",event=>{
+  if(!gesture || gesture.id!==event.pointerId)return;
+  const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+  const elapsed=event.timeStamp-gesture.at;
+  gesture=null;
+  if(Math.hypot(dx,dy)<10)return;
+  clearTimeout(tapTimer);tapTimer=null;
+  suppressClick=true;
+  setTimeout(()=>suppressClick=false,240);
+  const threshold=elapsed<260?24:Math.min(48,reader.clientWidth*.11);
+  if(Math.abs(dx)<threshold || Math.abs(dx)<Math.abs(dy)*1.08)return;
+  const page=pageNumber(state.page+(dx>0?1:-1));
+  if(page!==state.page)jump(page);
 });
 get("index").onclick = showMenu;
 get("position").onclick=showIndex;
@@ -838,23 +924,21 @@ get("pronounce").onclick=()=>{
 };
 get("hint").onclick = hint;
 get("backPanel").onclick = closeOpenPanel;
-get("closePanel").onclick = () => closeScreen();
+get("closePanel").onclick = closeScreen;
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && closeOpenPanel()) event.preventDefault();
 });
-get("hide").onclick = () => { if(commit({hide:!isHidden()})){
-    if(reviewActive()){
-      exitReview();
-      resetWords(state.selection||pageMap()[state.page][0]);
-    }
+get("hide").onclick = () => {
+    state.hide=!state.hide;
     if(state.edition==="print" && listener==="idle") {
       if(isHidden())reader.classList.add("awaiting-mask");
       render();
     } else { refreshLabels();paint(); }
-  } };
+    queueReaderSave();
+};
 get("mic").onclick = () => {
   if (listener !== "idle") host?.finishListening();
-  else start(reviewStartKey() || state.selection || pageMap()[state.page][0],true);
+  else start(state.selection || pageMap()[state.page][0],true);
 };
 let lastBrowse=null, pageSince=Date.now();
 setInterval(() => {

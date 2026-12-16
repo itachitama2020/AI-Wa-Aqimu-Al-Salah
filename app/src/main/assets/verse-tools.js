@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const layer=get("verseLayer"), rail=get("pageRail"), preview=rail.querySelector("output");
+  const layer=get("verseLayer");
   const stopButton=get("stopVerse");
   const names={easy:"التفسير الميسّر",short:"المختصر في تفسير القرآن الكريم",words:"غريب القرآن ومعاني الكلمات"};
   const icons={
@@ -31,39 +31,6 @@
   native("list",{},(kind,ids)=>{
     if(kind==="list")for(const name of ids.split(","))if(owns(names,name))available.add(name);
   });
-  function syncPage(){
-    rail.setAttribute("aria-valuenow",state.page);
-    rail.setAttribute("aria-valuetext","صفحة "+arabic(state.page));
-    rail.style.setProperty("--portion",(state.page-1)/603);
-  }
-  syncPage();
-  let dragging=null,startY=0,startPage=1;
-  function slide(e) {
-    const box=rail.getBoundingClientRect();
-    const dy=e.clientY-startY;
-    dragging=Math.abs(dy)<3?startPage:pageNumber(startPage+Math.round(603*dy/Math.max(1,box.height-36)));
-    rail.style.setProperty("--portion",(dragging-1)/603);
-    preview.hidden=false;
-    preview.textContent="صفحة "+arabic(dragging);
-  }
-  rail.onpointerdown=e=>{
-    if(!e.isPrimary)return;
-    dismiss();clearTimeout(tapTimer);tapTimer=null;
-    startY=e.clientY;startPage=state.page;
-    rail.setPointerCapture(e.pointerId);slide(e);
-  };
-  rail.onpointermove=e=>{if(dragging!==null && rail.hasPointerCapture(e.pointerId))slide(e);};
-  rail.onpointerup=e=>{
-    if(dragging===null || !e.isPrimary)return;
-    slide(e);const page=dragging;dragging=null;preview.hidden=true;
-    if(page!==state.page)jump(page);
-    syncPage();
-  };
-  rail.onpointercancel=()=>{dragging=null;preview.hidden=true;syncPage();};
-  rail.onkeydown=e=>{
-    const next={ArrowUp:state.page-1,ArrowDown:state.page+1,Home:1,End:604,PageUp:state.page-10,PageDown:state.page+10};
-    if(owns(next,e.key)){e.preventDefault();jump(next[e.key]);}
-  };
   function mark(){
     for(const [key,groups] of svgGroups){
       for(const g of groups){
@@ -379,5 +346,5 @@
       e.preventDefault();controls[e.shiftKey?controls.length-1:0]?.focus();
     }
   });
-  window.verseUI={syncPage,open,dismiss,stop,library};
+  window.verseUI={open,dismiss,stop,library};
 })();

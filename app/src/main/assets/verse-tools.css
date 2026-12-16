@@ -1,16 +1,11 @@
-#reader{touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#reader.loading-page>svg,#reader.loading-page>svg *{pointer-events:none!important}
+#reader{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #reader.awaiting-mask>svg{visibility:hidden}
 #hide svg{width:29px;height:29px}
 #hint svg{width:39px;height:29px}
 #hint:disabled{opacity:.65}
 #panelBody .feedback-option{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;border-bottom:1px solid var(--trim);margin:0}
 .feedback-option input{accent-color:var(--accent);width:24px;height:24px;min-height:0;flex:none}
-#pageRail{position:absolute;top:0;right:0;bottom:0;grid-row:2/3;z-index:2;width:24px;pointer-events:none;touch-action:none;user-select:none}
-#pageRail span,#pageRail output{position:absolute;top:calc((100% - 36px)*var(--portion));height:36px}
-#pageRail span{inset-inline-start:0;width:24px;pointer-events:auto;touch-action:none;cursor:ns-resize;display:flex;align-items:center}
-#pageRail span::after{content:"";border-radius:5px 0 0 5px;width:6px;height:32px;background:#d82739;box-shadow:0 0 0 1px #ffffff99}
-#pageRail:focus-visible span{outline:2px solid var(--accent)}
-#pageRail output{right:20px;background:#a31125;color:white;white-space:nowrap;line-height:36px;padding-inline:14px;border-radius:16px}
 #verseLayer{position:fixed;inset:0;z-index:6;pointer-events:none}
 #verseLayer>*{pointer-events:auto}
 .verse-wheel{position:absolute;width:196px;height:196px;transform:translate(-50%,-50%);border-radius:50%}
@@ -42,6 +37,6 @@
 #stopVerse[hidden],#verseLayer[hidden]{display:none}
 @media(max-height:410px){.verse-card{max-height:94dvh}}
 #reader [data-verse-number]{pointer-events:bounding-box}
-#reader{padding-inline:4px}
+#reader{padding-inline:2px}
 .verse-card .verse-choice{width:100%;margin-top:6px}
 .verse-card .verse-choice[aria-pressed=true]{background:var(--accent);color:var(--card)}
