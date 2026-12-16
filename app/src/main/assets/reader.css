@@ -129,3 +129,34 @@ main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}
 .swatches{justify-content:center;margin-inline:auto}
 @media(max-width:426px){.swatches{max-width:244px}}
 @media(max-width:350px){#panel .sheet-heading{gap:6px} .sheet-heading button{padding-inline:6px}}
+
+/* The number stays centred independently of the surah length. */
+header{
+  grid-template-columns:48px 48px minmax(0,calc(50% - 72px)) 48px 1fr 48px;
+  padding-inline:0;
+}
+header #settings{grid-column:6}
+header #locationPicker{
+  display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 48px;
+  padding:0;min-width:0;
+}
+header .locationText{display:grid;align-content:center;padding-inline:1px}
+header #locationPicker #position{font-size:clamp(12px,3.9vw,17px);line-height:1.42}
+header #locationPicker #juz{font-size:13px;line-height:1.4}
+header #locationPicker #pageButton{display:grid;place-items:center;width:48px;height:48px;border-radius:50%}
+@media(max-width:360px){
+  header{grid-template-columns:42px 42px minmax(0,calc(50% - 60px)) 48px 1fr 48px}
+  header button{min-width:0}
+}
+.locationTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:0 8px}
+.locationTabs button{padding-inline:2px}
+.locationTabs button[aria-selected=true]{color:var(--card);background:var(--accent)}
+/* Reserve the same margin on every page, including when zoomed. */
+main#reader{position:relative;padding-right:17px}
+#reader::before,#reader::after{
+  position:absolute;right:0;pointer-events:none;writing-mode:vertical-rl;
+  font-size:12px;font-weight:700;line-height:16px;padding-block:0;padding-inline:9px;
+  border-radius:8px 0 0 8px;color:#fff;background:#146556;
+}
+#reader::before{content:attr(data-juz);top:5%}
+#reader::after{content:attr(data-hizb);top:52%;background:#835514}

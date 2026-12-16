@@ -88,7 +88,7 @@ class MainActivity : Activity() {
                 val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
                 val type = when (path) {
                     "index.html" -> "text/html"
-                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css" -> "text/css"
+                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
                     "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()

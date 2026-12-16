@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|(words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|(glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative)));
  } catch {res.statusCode=404;res.end();}
@@ -243,8 +243,30 @@ const server=createServer(async (req,res)=>{
  selectVerse("114:1");await shown(604);get("hint").click();
  check(visible().join()==="114:1:1","single hint at selected surah "+visible());
  get("hide").click();
+ showSettings();
+ const palette=[...body.querySelectorAll(".swatches button")];
+ check(palette.length===12,"paper selection");
+ const oldTheme=state.theme;
+ for (const sample of palette){
+   sample.click();
+   check(sample.getAttribute("aria-pressed")==="true" && body.querySelectorAll('.swatches [aria-pressed=true]').length===1,"one selected paper");
+   check(getComputedStyle(reader).backgroundColor===sample.style.backgroundColor,"paper matches swatch "+state.theme);
+ }
+ commit({theme:oldTheme});refreshLabels();closeScreen();
+ get("savedVerses").click();check(!panel.hidden,"saved verses shortcut");closeScreen();
+ get("locationPicker").click();
+ check(panel.classList.contains("full") && body.querySelectorAll(".locationTabs button").length===3,"unified navigation");
+ body.querySelectorAll(".locationTabs button")[1].click();
+ check(body.querySelectorAll(".picker .entry").length===30,"juz tab");
+ body.querySelectorAll(".locationTabs button")[2].click();
+ check(body.querySelectorAll(".picker .entry").length===604,"pages tab");
+ const number=body.querySelector("input");
+ number.value="٦٢";number.dispatchEvent(new Event("input"));
+ number.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));await shown(62);
+ check(reader.dataset.juz.includes("آية ٩٣"),"midpage juz start");
  showPage();body.querySelector("input").value="٨";body.querySelector("input").dispatchEvent(new Event("input"));
- body.querySelector(".primary").click();await shown(8);
+ check(![...body.querySelectorAll("button")].some(b=>b.textContent==="انتقال"),"no extra go button");
+ body.querySelector(".picker .entry").click();await shown(8);
  showPage();[...body.querySelectorAll("button")].find(b=>b.textContent==="تكبير").click();
  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
  const frame=()=>reader.querySelector("svg").getAttribute("viewBox");

@@ -82,6 +82,47 @@ function remember(word) {
 // Built once per SVG. A paint usually changes just two words, so avoid
 // walking SVG descendants, splitting tokens or rewriting unchanged styles.
 let paintRows = [];
+// QPC V4 encodes trailing signs as an additional glyph advanced to the
+// right. Keep the original contours, vertical placement and word ownership.
+// Do this once while attached, before layoutRows measures the row. The Hafs
+// print has fixed verse outlines and never enters this path.
+function alignWaqf(svg) {
+  const candidates = new Set();
+  for (const path of svg.querySelectorAll('g[data-token] > path[transform]:not([transform="translate(0 0)"])'))
+    candidates.add(path.parentNode);
+  for (const group of candidates) {
+    const key = group.dataset.wordVerse;
+    const first = group.dataset.token === key + ":1";
+    const prefix = first && Quran.verses[key].startsWith("۞");
+    const paths = Array.from(group.querySelectorAll(':scope > path[transform]'));
+    const advanced = paths.filter(path => path.transform.baseVal.getItem(0).matrix.e > 0);
+    // An initial rub sign, or the joined groups at 37:130 and 40:77,
+    // advances the letters themselves. Only a distinct final advance
+    // following a rub is a suffix (22:60). 36:52 has two stacked signs.
+    const advance = advanced.at(-1)?.transform.baseVal.getItem(0).matrix.e;
+    if (!advance) continue;
+    if (prefix && advanced[0].transform.baseVal.getItem(0).matrix.e === advance) continue;
+    if (!prefix && advanced.length > 1 && group.dataset.token !== "36:52:6") continue;
+    const marks = advanced.filter(path => path.transform.baseVal.getItem(0).matrix.e === advance);
+    // Sajdah overlines are short rectangular paths, not trailing signs.
+    if (marks.some(path => !path.getAttribute("d").includes("Q"))) {
+      for (const path of marks) path.setAttribute("transform","translate(0 0)");
+      continue;
+    }
+    const left = Math.min(...paths.filter(path => !marks.includes(path)).map(path =>
+      path.getBBox().x + path.transform.baseVal.getItem(0).matrix.e));
+    const right = Math.max(...marks.map(path => {
+      const box = path.getBBox();
+      return box.x + box.width;
+    }));
+    if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
+    for (const path of marks) {
+      path.setAttribute("transform","translate(" + (left - right - 100) + " 0)");
+      path.dataset.waqf = "1";
+    }
+  }
+}
+
 function mapWords(content, directory) {
   svgGroups = new Map();
   wordGroups = new Map();

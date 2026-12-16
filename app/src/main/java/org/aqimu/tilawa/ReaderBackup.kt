@@ -237,7 +237,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     }
 
     private companion object {
-        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "night")
+        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "night")
         val editions = setOf("print", "color", "mono")
         val scores = setOf("clean", "review")
         val wholeNumbers = 0L..9_007_199_254_740_991L

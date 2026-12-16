@@ -10,7 +10,7 @@ if (window.ResizeObserver) new ResizeObserver(() => {
 }).observe(screenHeading);
 const themes = {
   gold: "ذهبي دافئ", silver: "فضي بارد", ivory: "عاجي", sand: "رملي",
-  sage: "أخضر هادئ", blue: "أزرق ضبابي", night: "أخضر ليلي"
+  sage: "أخضر هادئ", blue: "أزرق ضبابي", mint: "نعناعي", rose: "وردي", lilac: "بنفسجي فاتح", white: "أبيض", peach: "خوخي", night: "أخضر ليلي"
 };
 const editions = {
   print: "مصحف المدينة • حفص",
@@ -271,6 +271,17 @@ function refreshLabels() {
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
+  get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),"فتح الفهرس"].join("، "));
+  // Page-edge labels follow the printed divisions even while a different
+  // verse is selected. Distinguish starts from continued sections.
+  const end = ordinals.get(keys[keys.length-1]);
+  for (const [id,name,starts] of [["juz","الجزء",Quran.juz],["hizb","الحزب",hizbStarts]]) {
+    const n=starts.filter(first=>ordinals.get(first)<=end).length;
+    const first=starts[n-1], index=keys.indexOf(first);
+    const label=name+" "+arabic(n);
+    reader.dataset[id]=index>0 ? "بداية "+label+" · آية "+arabic(first.split(":")[1])
+      : (index===0?"◆ ":"")+label;
+  }
 
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
@@ -441,9 +452,25 @@ function showList(name, keys) {
     if (commit({lists})) showMarks();
   }, row());
 }
-function showIndex() {
-  openPanel("السور",null,true);
+function locationTabs(active) {
+  openPanel("فهرس المصحف");
   panel.classList.add("navigator");
+  const tabs=element("div");
+  tabs.className="locationTabs";
+  tabs.setAttribute("role","tablist");
+  tabs.setAttribute("aria-label","التنقل في المصحف");
+  body.append(tabs);
+  for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الصفحات",showPage]]) {
+    const tab=button(name,()=>{
+      if(open!==active) open();
+      body.querySelector(".locationTabs [aria-selected=true]").focus({preventScroll:true});
+    },tabs);
+    tab.setAttribute("role","tab");
+    tab.setAttribute("aria-selected",String(open===active));
+  }
+}
+function showIndex() {
+  locationTabs(showIndex);
   const field = element("input"); field.setAttribute("aria-label", "اسم السورة أو رقمها"); field.placeholder = "اسم السورة أو رقمها"; body.append(field);
   const stack = element("div"); stack.className = "stack picker"; body.append(stack);
   const clean = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").replace(/ٱ/g, "ا");
@@ -466,13 +493,13 @@ function centerEntry(entry) {
   });
 }
 function showPage() {
-  openPanel("الصفحات",null,true);
-  panel.classList.add("navigator");
+  locationTabs(showPage);
   const field = element("input");
   field.inputMode = "numeric"; field.enterKeyHint = "go"; field.maxLength = 3;
   field.placeholder = "رقم الصفحة من ١ إلى ٦٠٤"; field.setAttribute("aria-label","رقم الصفحة");
   field.pattern="[0-9٠-٩۰-۹]*";
-  const go = button("انتقال", () => {
+  body.append(field);
+  function submitPage() {
     const n = Number(field.value);
     if (n >= 1 && n <= 604) {
       field.blur();
@@ -480,8 +507,7 @@ function showPage() {
       reader.tabIndex=-1;
       reader.focus({preventScroll:true});
     } else notice("اختر صفحة من ١ إلى ٦٠٤");
-  },body,"primary");
-  body.insertBefore(field,go);
+  }
   const list = element("div"); list.className = "stack picker"; body.append(list);
   function filter() {
     field.value = field.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16)).replace(/\D/g,"").slice(0,3);
@@ -504,14 +530,13 @@ function showPage() {
   field.oninput=filter; field.onkeydown=e=>{
     if(e.key==="Enter"){
       e.preventDefault();
-      if(!e.repeat) go.click();
+      if(!e.repeat) submitPage();
     }
   };
   filter();
 }
 function showJuz() {
-  openPanel("الأجزاء",null,true);
-  panel.classList.add("navigator");
+  locationTabs(showJuz);
   const list = element("div"); list.className = "stack picker"; body.append(list);
   Quran.juz.forEach((key,i)=>{
     const label="الجزء "+arabic(i+1);
@@ -562,7 +587,7 @@ function showSettings() {
       for(const item of swatches.children)item.setAttribute("aria-pressed",item===sample);
     }},swatches);
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
-    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#e8f2f9",night:"#142924"})[theme];
+    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#e8f2f9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",night:"#142924"})[theme];
   }
   choice("طبعة المصحف", editions, state.edition, (value) => {
     const key = state.selection || pageMap()[state.page][0];
@@ -808,6 +833,7 @@ let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
 // size, keeping the glyphs proportional and distributing spare space in RTL.
 function layoutRows(svg) {
+  alignWaqf(svg);
   const rows = new Map();
   for (const node of svg.querySelectorAll(":scope > g[transform]")) {
     const list = node.transform.baseVal;
@@ -857,7 +883,7 @@ function fitPage(svg){
   const inset = state.zoomed ? (print ? 2 : 7) : 0;
   const width = 345 - 2*inset;
   const height = 550-2*inset;
-  const room = width * reader.clientHeight / reader.clientWidth - height;
+  const room = width * reader.clientHeight / Math.max(1,svg.clientWidth) - height;
   const extra = !print && state.spacing ? Math.max(0,Math.min(room-4,110)) : 0;
   if (!print) {
     if (!svg.dataset.laidOut) layoutRows(svg);
@@ -911,10 +937,9 @@ reader.addEventListener("pointerup",event=>{
   if(page!==state.page)jump(page);
 });
 get("index").onclick = showMenu;
-get("position").onclick=showIndex;
-get("juz").onclick=showJuz;
+get("locationPicker").onclick=showIndex;
+get("savedVerses").onclick=()=>showBookmarks();
 get("settings").onclick=showSettings;
-get("pageButton").onclick=showPage;
 get("awake").onclick=()=>{if(commit({awake:!state.awake}))refreshLabels();};
 get("pronounce").onclick=()=>{
   if(listener==="idle" && commit({pronunciation:!state.pronunciation})){
