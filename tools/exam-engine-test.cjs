@@ -15,6 +15,7 @@ let pages = Quran.v4;
 Object.assign(ctx, {
   ordinals, allKeys:keys, validKey:key=>ordinals.has(key), pageMap:()=>pages
 });
+run("exam-pages.js");
 run("exam-engine.js");
 const {build, words, score} = ctx.window.ExamEngine;
 assert.equal(keys.length, 6236);
@@ -60,6 +61,13 @@ function verify(selection) {
   for (const q of deck) {
     const first = q.tokens[0];
     assert.equal(first.key, q.key);
+    assert.equal(first.word,1,"question starts inside verse");
+    assert.equal(q.tokens.at(-1).word,wordCounts.get(q.endKey),"incomplete final ayah");
+    assert.ok(q.lines>0 && q.lines<=16);
+    if(q.lines>7.5 && q.key!==q.endKey){
+      for(const k of new Set(q.tokens.map(t=>t.key)))
+        assert.ok(build([k])[0].lines<=7.5,"oversize ayah should stand alone");
+    }
     assert.equal(q.tokens.at(-1).key, q.endKey);
     assert.equal(q.endKey.split(":")[0], q.key.split(":")[0], "crossed a surah");
     assert.equal(q.page, page.get(q.key), q.key);
@@ -79,21 +87,20 @@ function verify(selection) {
 }
 
 const full = verify(keys);
-const mean = positions.size/full.length;
-assert.ok(mean>40 && mean<46, mean);
-assert.ok(full.every(q=>q.tokens.length<=76));
-pages = Quran.madinah;
-verify(keys);
+for(const deck of [full, (pages=Quran.madinah,verify(keys))]){
+  const normal=deck.filter(q=>q.lines>=5 && q.lines<=7.5).length;
+  console.log({normal,short:deck.filter(q=>q.lines<5).length,long:deck.filter(q=>q.lines>7.5).length,total:deck.length});
+  assert.ok(normal>deck.length*.65);
+}
 assert.equal(verify([]).length, 0);
 assert.equal(verify(["0:0","2:287","115:1"]).length, 0);
 const debt = verify(["2:282"]);
-assert.equal(debt.length, 3);
-for (const q of debt) {
-  assert.ok(q.tokens.length>=30 && q.tokens.length<60);
-  if (q.tokens.at(-1).word < wordCounts.get("2:282")) {
-    assert.match(q.tokens.at(-1).text, /[ۖۗۘۚ]$/u, "cut without a pause");
-  }
-}
+assert.equal(debt.length,1);
+assert.equal(debt[0].tokens.length,128);
+assert.ok(debt[0].lines>14);
+assert.equal(verify(["112:1","112:2","112:3","112:4"]).length,1);
+assert.equal(verify(["2:282","2:283"])[0].tokens[0].word,1);
+assert.ok(score({total:126,hints:1})<100);
 // Seeded, repeatable selections with gaps, overlaps and unsorted inputs.
 let seed = 137;
 function random(n) {

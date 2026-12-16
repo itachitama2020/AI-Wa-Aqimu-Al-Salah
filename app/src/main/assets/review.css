@@ -8,7 +8,7 @@
 .review-modes{display:flex;gap:6px;flex-wrap:wrap;margin-block:8px}
 .review-modes button,.review-modes select{flex:1 1 max-content;min-width:0;width:auto;max-width:100%;padding:4px;font-size:.94rem}
 #panelBody .review-modes select{padding-inline:4px;flex-basis:4.3rem}
-#panelBody .review-modes select.chosen{flex-basis:100%}
+#panel #panelBody .review-modes select.chosen{flex-basis:100%;background:var(--accent);color:var(--card)}
 #panelBody .review-modes .chosen,.review-modes [aria-pressed=true]{background:var(--accent);color:var(--card);border-color:var(--accent)}
 #panelBody .review-modes select option{background:var(--card);color:var(--ink)}
 .review-options{min-width:0}

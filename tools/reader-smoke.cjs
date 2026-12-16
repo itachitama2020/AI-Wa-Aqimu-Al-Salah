@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|(words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|(words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative)));
  } catch {res.statusCode=404;res.end();}
@@ -209,19 +209,19 @@ const server=createServer(async (req,res)=>{
  check(state.page===firstPage,"exam changed page");closeScreen();
  groups[0].keys=["2:282"];
  showReviewGroups();await launch();
- const starts=new Set();
- for(let i=0;i<3;i++){
-   if(i)el(".exam-actions .primary").click();
-   const passage=ExamEngine.build(["2:282"]).find(q=>q.tokens.slice(0,q.prompt).map(t=>t.text).join(" ")+" …"===el(".exam-prompt").textContent);
-   check(passage&&!starts.has(passage.tokens[0].word),"long ayah unique");
-   starts.add(passage.tokens[0].word);
-   const start=ref(2,282,passage.tokens[0].word);
-   const end=passage.tokens.at(-1).word;
-   const word=end<128?ref(2,282,end+1):ref(2,283,1);
-   pos(2,282,end,{observed:[{span:{start,end:word},word,per:.07,confidence:.85}]});
- }
+ const [passage]=ExamEngine.build(["2:282"]);
+ check(passage.tokens.length===128 && args[1]===282 && args[2]===282,"entire ayah");
+ const word=ref(2,283,1);
+ pos(2,282,128,{observed:[{span:{start:ref(2,282,1),end:word},word,per:.07,confidence:.85}]});
  check(el(".exam-score")?.textContent===arabic(100)+"٪","clipped overshoot");
  closeScreen();
+ showReviewGroups();await launch();
+ let cancelled=false;
+ Host.finishListening=()=>listenState("stopping");
+ Host.cancelExam=()=>{cancelled=true;listenState("idle");};
+ el(".exam-mic").click();closeScreen();
+ check(cancelled && listener==="idle" && !exam.capturing(),"cancel on exit while draining");
+ Host.finishListening=oldFinish;delete Host.cancelExam;
  groups[0].keys=["36:3","36:4"];
  showReviewGroups();await launch();
  for(const raw of window.voiceFixture||[])engineEvent(raw);

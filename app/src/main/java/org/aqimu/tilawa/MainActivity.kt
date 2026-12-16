@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     private val recordings by lazy { Recordings(this, ui, ::message) }
     private var engine: Tilawa? = null
     private var stop: (suspend () -> Unit)? = null
+    private var abandonRecognition: (() -> Unit)? = null
+    private var examExited = false
     private var startJob: Job? = null
     private var finishJob: Job? = null
     private var started = false
@@ -87,7 +89,7 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css" -> "text/css"
-                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam.js" -> "application/javascript"
+                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
@@ -220,8 +222,16 @@ class MainActivity : Activity() {
                 }
             }
         }
-        @JavascriptInterface fun finishListening() {
+        @JavascriptInterface fun finishListening() = stopListening(false)
+        @JavascriptInterface fun cancelExam() = stopListening(true)
+
+        private fun stopListening(discard: Boolean) {
             runOnUiThread {
+                if (discard) {
+                    // Keep this hook through a pending pause or overload drain.
+                    examExited = true
+                    abandonRecognition?.invoke()
+                }
                 if (permissionAction != null) {
                     permissionAction = null
                     evaluate("listenState('idle')")
@@ -231,6 +241,7 @@ class MainActivity : Activity() {
     }
 
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+        examExited = false
         verseTools.stop()
         evaluate("listenState('loading')")
         message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
@@ -254,18 +265,23 @@ class MainActivity : Activity() {
                         }
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
-                        readerError("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
+                        if (!examExited) readerError("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
                         ui.launch { finishSession() }
                     }
                 }
                 try {
                     ensureActive()
                     val mic = recordings.listen(session) { finishSession() }
+                    abandonRecognition = {
+                        collect.cancel()
+                        mic.discardRecognition()
+                    }
                     stop = {
                         try {
                             mic.stop()
                             collect.join()
                         } finally {
+                            abandonRecognition = null
                             session.dispose()
                             collect.cancel()
                         }
@@ -282,7 +298,7 @@ class MainActivity : Activity() {
             } catch (failure: Exception) {
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 evaluate("listenState('idle')")
-                readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
+                if (!examExited) readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
             }
         }
     }
@@ -300,7 +316,7 @@ class MainActivity : Activity() {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
+                if (!examExited) readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
                 evaluate("listenState('idle')")
             }
@@ -348,7 +364,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != 1) return
+        if (code != 1 || permissionAction == null) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (started) runPermissionAction()
         } else {

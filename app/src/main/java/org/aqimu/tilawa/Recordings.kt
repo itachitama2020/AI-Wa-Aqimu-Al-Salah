@@ -75,13 +75,14 @@ internal class Recordings(
         private val recognition = Channel<ShortArray>(100)
         @Volatile private var running = true
         @Volatile private var saving = true
+        private var discarded = false
 
-        private fun interrupt() {
+        private fun interrupt(reason: String = "انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.") {
             ui.launch {
                 if (running) {
                     running = false
                     onFailure()
-                    message("انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.")
+                    message(reason)
                 }
             }
         }
@@ -91,7 +92,7 @@ internal class Recordings(
                 var samples = 0L
                 for (pcm in recognition) {
                     if (session.isEnded) {
-                        interrupt()
+                        interrupt("انتهت جلسة التعرّف. يمكنك استئناف التسميع.")
                         break
                     }
                     samples += pcm.size
@@ -100,7 +101,7 @@ internal class Recordings(
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                interrupt()
+                interrupt("توقّف التعرّف الصوتي. حاول استئناف التسميع.")
             }
         }
 
@@ -159,7 +160,7 @@ internal class Recordings(
                         audio.close(IllegalStateException("storage stalled"))
                     }
                     if (!recognition.trySend(data).isSuccess) {
-                        interrupt()
+                        interrupt("تأخّر التعرّف عن التلاوة. يُحفظ التسجيل ويمكنك استئناف التسميع.")
                         break
                     }
                 }
@@ -173,6 +174,15 @@ internal class Recordings(
             }
         }
 
+        // Called on the main thread only when the test has been abandoned.
+        // Keep the separate AAC queue intact, including its last partial block.
+        fun discardRecognition() {
+            discarded = true
+            running = false
+            recognition.cancel()
+            engine.cancel()
+        }
+
         suspend fun stop() {
             running = false
             reader.join()
@@ -181,7 +191,7 @@ internal class Recordings(
                 engine.cancel()
                 error("recognition timeout")
             }
-            if (!session.isEnded) session.end()
+            if (!discarded && !session.isEnded) session.end()
         }
     }
 

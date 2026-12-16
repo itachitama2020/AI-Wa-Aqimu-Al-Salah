@@ -36,49 +36,37 @@
     return result;
   }
 
-  // 77,433 reference words across 604 pages give about 43 words per third.
-  // Minimize total deviation, rather than leaving a tiny last question.
-  // Prefer complete ayahs, allowing marked pauses inside unusually long ones.
-  function segment(run, deck) {
-    const tokens = [], cuts = [0];
-    for (const verse of run) {
-      if (verse.length >= 55) {
-        for (let n=8; n<=verse.length-8; n++) {
-          if (/[ۖۗۘۚ]$/u.test(verse[n-1].text)) cuts.push(tokens.length+n);
-        }
-      }
-      tokens.push(...verse);
-      cuts.push(tokens.length);
-    }
-    const cost = [0], previous = [];
-    for (let j=1; j<cuts.length; j++) {
-      cost[j] = Infinity;
-      for (let i=j-1; i>=0; i--) {
-        const length = cuts[j]-cuts[i];
-        // Always admit the adjacent cut, even if a long verse has no pause.
-        if (length > 76 && i !== j-1) break;
-        const penalty = tokens[cuts[i]].word === 1 ? 0 : 100;
-        const candidate = cost[i] + (length-43)**2 + penalty;
-        if (candidate < cost[j]) {
-          previous[j] = i;
-          cost[j] = candidate;
+  // Fixed-point line lengths from print geometry. Partition an entire
+  // contiguous selection without gaps, never cutting a verse. Prefer a
+  // partition wholly inside 5–7½ lines whenever one exists. Otherwise
+  // minimize unavoidable departures from that interval, then balance.
+  function segment(run, deck, widths) {
+    const cost=[0],previous=[],balance=[0],lengths=[];
+    for(let end=1;end<=run.length;end++){
+      let lines=0;
+      cost[end]=balance[end]=Infinity;
+      for(let start=end-1;start>=0;start--){
+        const width=widths[ordinals.get(run[start][0].key)];
+        if(start<end-1 && (width>7500 || lines>7500))break;
+        lines+=width;
+        const delta=Math.max(5000-lines,0,lines-7500);
+        const candidate=cost[start]+delta*delta;
+        const spread=balance[start]+(lines-6250)**2;
+        if(candidate<cost[end] || (candidate===cost[end] && spread<balance[end])){
+          cost[end]=candidate;balance[end]=spread;previous[end]=start;lengths[end]=lines;
         }
       }
     }
-    for (let j=cuts.length-1; j>0; j=previous[j]) {
-      deck.push(tokens.slice(cuts[previous[j]],cuts[j]));
+    for(let end=run.length;end;end=previous[end]){
+      deck.push({tokens:run.slice(previous[end],end).flat(),lines:lengths[end]/1000});
     }
   }
 
   // Compare each possible verse opening in the *whole selection*, even when
-  // it lies inside another question. Also include mid-ayah question starts.
+  // it lies inside another question.
   // The longest shared prefix in a sorted list occurs with a neighbour.
-  function prompts(verses, deck) {
-    const candidates = [...verses];
-    for (const span of deck) {
-      if (span[0].word !== 1) candidates.push(span);
-    }
-    const openings = candidates.map(span => {
+  function prompts(verses) {
+    const openings = verses.map(span => {
       const parts = [];
       for (const item of span) {
         if (item.key !== span[0].key) break;
@@ -109,24 +97,25 @@
       for(const token of verse)token.page=pages.get(key);
       return verse;
     });
+    const widths=pageMap()===Quran.madinah?examLines.madinah:examLines.v4;
     const deck = [];
     let run = [];
     for (let i=0; i<verses.length; i++) {
       const first = verses[i][0];
       if (run.length && (first.key.endsWith(":1") ||
           ordinals.get(first.key) !== ordinals.get(selected[i-1])+1)) {
-        segment(run,deck);
+        segment(run,deck,widths);
         run = [];
       }
       run.push(verses[i]);
     }
-    segment(run,deck);
-    const index = prompts(verses,deck);
+    segment(run,deck,widths);
+    const index = prompts(verses);
     for (let i=deck.length-1; i>0; i--) {
       const j = Math.floor(Math.random()*(i+1));
       [deck[i],deck[j]] = [deck[j],deck[i]];
     }
-    return deck.map(tokens => {
+    return deck.map(({tokens,lines}) => {
       const {key,token} = tokens[0];
       const {parts,shared} = index.get(token);
       // Identical openings use the printed reference to disambiguate. Don't
@@ -135,7 +124,7 @@
       const needed = Math.max(2,shared+1);
       const ambiguous = shared > 0 && (needed > limit || shared >= parts.length);
       const prompt = Math.min(limit, ambiguous ? 2 : needed);
-      return {key, endKey:tokens[tokens.length-1].key, tokens, prompt, ambiguous, page:pages.get(key)};
+      return {key, lines, endKey:tokens[tokens.length-1].key, tokens, prompt, ambiguous, page:pages.get(key)};
     });
   }
 
@@ -144,7 +133,8 @@
   function score({total, errors=0, hints=0, unknown=false}) {
     if (unknown || !Number.isFinite(total) || total<=0) return 0;
     const lost = Math.max(0,errors) + Math.max(0,hints)/2;
-    return Math.max(0, Math.round(100 * (1 - lost/total)));
+    const value=100*(1-lost/total);
+    return Math.max(0,total>=100 ? Math.round(value*100)/100 : Math.round(value));
   }
 
   window.ExamEngine = {words,build,score};

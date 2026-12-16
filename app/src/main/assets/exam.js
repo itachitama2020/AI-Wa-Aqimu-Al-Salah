@@ -19,8 +19,9 @@
     hero.append(element("h3",title),element("p",text));return hero;
   }
   function reference(q){
-    const first=q.tokens[0];
-    return verseLabel(q.key)+(first.word>1?" · الكلمة "+arabic(first.word):"");
+    if(q.key===q.endKey)return verseLabel(q.key);
+    const [s,start]=q.key.split(":");
+    return Quran.chapters[s]+" · الآيات "+arabic(start)+" إلى "+arabic(q.endKey.split(":")[1]);
   }
   function prepare(group){
     if(listener!=="idle" && !capture)return;
@@ -137,9 +138,9 @@
     capture={s,a,intent:null,serial:++a.offset};
     a.status.textContent="جارٍ تهيئة الميكروفون…";
     update(a);syncLight();
-    // A partial ayah may begin far from its first word. Free location is
+    // On resume, listening may start inside a long ayah. Free location is
     // filtered against the exact token range below, never the entire mushaf.
-    const partial=a.q.tokens[0].word>1 || a.next>a.q.prompt+5;
+    const partial=a.next>a.q.prompt+5;
     const startAyah=Number(a.q.tokens[a.next].key.split(":")[1]);
     try{host.start(surah,partial?startAyah:first,last,state.pronunciation,partial);}
     catch(_){listenState("idle");message("تعذّر بدء التسميع. حاول مرة أخرى.");}
@@ -154,13 +155,14 @@
   function leave(){
     if(!session)return;
     const s=session;session=null;
-    if(capture && !capture.intent){
+    if(capture && capture.s===s){
       capture.intent="exit";
-      host.finishListening();
+      if(host.cancelExam)host.cancelExam();else host.finishListening();
     }
     if(s.pages.size)logVoice([...s.pages],[]);
   }
   function message(text){
+    if(capture && capture.s!==session)return true;
     const a=session?.attempt;
     if(!a?.status.isConnected)return false;
     if(a.status.textContent!==text)a.status.textContent=text;
