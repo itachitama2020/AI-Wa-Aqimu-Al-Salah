@@ -11,3 +11,18 @@ main .medallion path[fill="#000000"],main .medallion path[fill="#040000"]{fill:#
 main .ayah-mark path{fill:var(--ink)!important}
 main .ayah-mark-ornament path{fill:var(--accent)!important}
 main[data-theme=night] svg>g:not([data-word-verse])>path:only-child[fill="#000000"]{fill:var(--ink)}
+/* Keep the fill luminous and the outline dark even on light paper. */
+main [data-token].reciting {
+  filter:drop-shadow(0 0 100px #ffbf00) drop-shadow(0 0 180px #ffd740);
+}
+main[data-mode] [data-token].reciting path {
+  fill:#ffdf34!important;
+  stroke:#553000!important;
+  stroke-width:1.45px!important;
+  vector-effect:non-scaling-stroke;
+  paint-order:stroke fill;
+  stroke-linejoin:round;
+}
+main[data-theme=night] [data-token].reciting path {fill:#fff17b!important}
+main:not([data-mode=print]) .ayahPolygon{pointer-events:none}
+main [data-token]{pointer-events:bounding-box}

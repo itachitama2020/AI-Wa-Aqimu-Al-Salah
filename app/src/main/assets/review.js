@@ -120,7 +120,7 @@
     openPanel("مجموعات الحفظ والمراجعة",back,true);
     const {active,groups} = model();
     if (session) button("إنهاء المراجعة",()=>{
-      exitReview(); resetWords(state.selection || pageMap()[state.page][0]); panel.close(); render();
+      exitReview(); resetWords(state.selection || pageMap()[state.page][0]); closeScreen(); render();
     },row());
     button("＋ مجموعة جديدة",()=>editGroup(),row(),"primary");
     body.append(element("p",groups.length ?

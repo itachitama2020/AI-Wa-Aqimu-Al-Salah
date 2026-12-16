@@ -49,8 +49,6 @@ footer button{width:22%;max-width:88px}
 #status{grid-row:3;background:var(--panel);color:var(--ink);font-size:.88rem;text-align:center;max-height:20vh;overflow:auto;padding:4px}
 #status.status-empty{display:none}
 footer{grid-row:4}
-dialog{position:fixed;margin:auto auto 8px;width:min(calc(100% - 16px),590px);max-height:86vh;max-height:86dvh;overflow:auto;padding:0;border:1px solid var(--trim);border-radius:18px;background:var(--card);color:var(--ink)}
-dialog::backdrop{background:#06171488}
 .sheet{padding:14px}.sheet-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
 h2{font-size:1.2rem;margin:0;flex:1;overflow-wrap:anywhere}.sheet-heading button{font-size:1.3rem}h3{font-size:1rem;margin:15px 0 5px}
 .sheet p{line-height:1.65;margin:8px 0}
@@ -60,7 +58,21 @@ input,select,textarea{width:100%;background:var(--paper);color:var(--ink);border
 .page-map button{padding:0;min-height:48px;font-size:0.75rem}.page-map button[data-score=clean]{background:#c2e5c6;color:#153926}.page-map button[data-score=review]{background:#ffdeb2;color:#492c08}
 .verse{font-family:serif;font-size:22px}.entry{text-align:start;white-space:normal;overflow-wrap:anywhere}
 @media(min-width:640px){body{width:min(100%,640px);margin:auto}}
-dialog.full{inset:0;margin:0;max-width:none;width:100%;height:100%;max-height:none;border:0;border-radius:0;background:var(--panel)}
+body.in-settings{display:block;width:100%;max-width:none;background:var(--panel)}
+body.in-settings>:not(#panel){display:none}
+#panel[hidden]{display:none}
+#panel{height:100%;overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--ink)}
+#panel .sheet-heading{top:0;padding-block:10px;border-bottom:1px solid var(--trim);margin-bottom:12px;background:var(--panel)}
+#panel .sheet{padding-top:0}
+#panel .sheet-heading button{border:0;background:var(--card);color:var(--accent);font-size:1rem;border-radius:16px}
+#panel #closePanel{font-size:1.55rem}
+#panel .menu-links{border-radius:16px;overflow:hidden;border:1px solid var(--trim);background:var(--card);gap:0}
+#panel .menu-links button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border:0;border-radius:0}
+#panel .menu-links button+button{border-top:1px solid var(--trim)}
+#panel .menu-links button::after{content:"";width:8px;height:8px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(45deg);flex-shrink:0}
+#panel .sheet-heading button[hidden]{display:none}
+#panel.navigator .sheet-heading{margin-bottom:4px;padding-block:4px}
+#panel .entry:active{background:var(--pale);color:#173830}
 .full .sheet{max-width:680px;margin:auto}
 .sheet-heading{position:sticky;top:-14px;background:inherit;z-index:1;padding-block:6px}
 .sheet{background:inherit}
@@ -91,7 +103,8 @@ header button[aria-pressed=true] svg,footer button[aria-pressed=true] svg{stroke
 #awake[aria-pressed=true] circle{fill:#efad1c}
 #awake[aria-pressed=true]{color:#976200}
 body[data-ui=dark] #awake[aria-pressed=true]{color:#ffd05f}
-#pronounce[aria-pressed=true],#review[aria-pressed=true]{background:var(--pale);color:#145442}
+#pronounce[aria-pressed=true]{background:#be142b;color:white;opacity:1}
+#review[aria-pressed=true]{background:var(--pale);color:#145442}
 #hide[aria-pressed=true] .slash{display:none}
 button{-webkit-tap-highlight-color:transparent}
 button:focus:not(:focus-visible),main:focus{outline:none}
@@ -104,7 +117,7 @@ footer button,#mic{width:min(100%,68px)}
 .navigator #panelBody>:not(.picker){flex-shrink:0}
 .navigator .row{margin-block:4px}
 .navigator .sheet-heading{top:-6px}
-.navigator .picker button{content-visibility:auto;contain-intrinsic-size:auto 48px}
+
 main[data-weight=medium]{--thickness:.32px;--print-stroke:.09}
 main[data-weight=bold]{--thickness:.55px;--print-stroke:.17}
 main:not([data-weight=original]) [data-token]:not(.verse-mark) path{stroke:var(--ink);stroke-width:var(--thickness);vector-effect:non-scaling-stroke;paint-order:stroke;stroke-linejoin:round}
@@ -114,3 +127,7 @@ main [data-token][data-feedback=here] path{stroke:var(--here)!important}
 main [data-token][data-feedback=bad] path{stroke:var(--incorrect)!important}
 main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}
 .row[hidden],progress[hidden]{display:none}
+#panelTitle:focus{outline:none}
+.swatches{justify-content:center;margin-inline:auto}
+@media(max-width:426px){.swatches{max-width:244px}}
+@media(max-width:350px){#panel .sheet-heading{gap:6px} .sheet-heading button{padding-inline:6px}}

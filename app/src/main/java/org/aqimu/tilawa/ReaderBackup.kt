@@ -35,6 +35,11 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     }
 
     fun merge(current: JSONObject, imported: JSONObject): String {
+        if (imported.has("page")) {
+            current.remove("lastWord")
+            current.remove("hintFrom")
+            current.remove("shownThrough")
+        }
         for (key in imported.keys()) current.put(key, imported.get(key))
         return current.toString().also { require(it.toByteArray().size <= MAX_READER_BYTES) }
     }
@@ -55,7 +60,10 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "theme" -> choice(value, themes)
                 "edition" -> choice(value, editions)
                 "page" -> integer(value, 1L..604L)
-                "hide", "pronunciation" -> value as? Boolean
+                "hide", "pronunciation", "zoomed" -> value as? Boolean
+                "lastWord", "shownThrough", "hintFrom" -> (value as? String)?.takeIf {
+                    isVerse(it.substringBeforeLast(':')) && it.substringAfterLast(':').toIntOrNull() in 1..500
+                }
                 "selection" -> if (value === JSONObject.NULL) value else verse(value)
                 "marks" -> array(value, strict, ::verse)
                 "notes" -> record(value, strict) { id, text ->

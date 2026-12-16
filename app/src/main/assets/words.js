@@ -4,19 +4,63 @@
 // The last two reference tokens of 37:130 share one printed group.
 const practiceWords = {
   next: null, first: null, correct: new Set(), baseline: new Map(),
-  pending: new Map(), hints: new Set()
+  pending: new Map(), hints: new Set(), evidence: new Set()
 };
-function resetWords(key) {
+function refOf(token) {
+  if (!token) return null;
+  const [surah,ayah,word] = token.split(":").map(Number);
+  const ref = {surah,ayah,word};
+  return tokenOf(ref) === token ? ref : null;
+}
+function orderOf(token) {
+  if (!token) return -1;
+  const [s,a,n] = token.split(":");
+  return ordinals.get(s+":"+a)*1000 + Number(n);
+}
+function resetWords(key, restore = false) {
   const w = practiceWords;
   w.next = w.first = (validKey(key) ? key : pageMap()[state.page][0]) + ":1";
   w.correct.clear();
   w.baseline.clear();
   w.pending.clear();
-
+  w.evidence.clear();
   w.hints.clear();
   liveErrors.clear();
-  revealed.clear();
+  w.gap = null;
+  w.through = null;
   current = null;
+  const onPage = token => {
+    const ref = restore && refOf(token);
+    return ref && pageMap()[state.page].includes(keyFrom(ref)) ? ref : null;
+  };
+  current = onPage(state.lastWord);
+  if (current) w.next = following(tokenOf(current));
+  else delete state.lastWord;
+  if (onPage(state.shownThrough)) w.through = state.shownThrough;
+  else delete state.shownThrough;
+  if (w.through && !current && onPage(state.hintFrom)) {
+    let token = state.hintFrom;
+    while (token && orderOf(token) <= orderOf(w.through) && w.hints.size < 500) {
+      w.hints.add(token);
+      token = following(token);
+    }
+    w.next = following(w.through);
+  } else delete state.hintFrom;
+}
+
+// Visibility never grants recognition credit. A replay can move the gold
+// cursor backwards without shrinking the prefix the reader has already seen.
+function expose(token) {
+  const w = practiceWords;
+  if (orderOf(token) > orderOf(w.through)) w.through = token;
+  if (!reviewActive()) state.shownThrough = w.through;
+}
+function remember(word) {
+  const token = tokenOf(word);
+  current = word;
+  delete state.hintFrom;
+  if (!reviewActive()) state.lastWord = token;
+  expose(token);
 }
 function mapWords(content, directory) {
   svgGroups = new Map();
@@ -79,6 +123,7 @@ function shadeWord(node, score) {
 function paint() {
   const w = practiceWords;
   const focus = tokenOf(current);
+  const through = orderOf(w.through);
   const errors = new Map([...liveErrors.values()].map(err=>[err.key+":"+err.word,err]));
   for (const [key, groups] of svgGroups) {
     const marked = state.marks.includes(key) || Boolean(state.notes[key]);
@@ -87,7 +132,10 @@ function paint() {
       if (!token) continue;
       const compound = token === "37:130:3";
       const ids = compound ? [token, "37:130:4"] : [token];
-      const seen = reviewContains(key) && ids.every(id => reviewHint(id) || w.correct.has(id) || w.hints.has(id));
+      const active = ids.includes(focus);
+      const seen = reviewContains(key) && (active || ids.every(id =>
+        (focus && orderOf(id) <= through) || reviewHint(id) || w.correct.has(id) || w.hints.has(id)));
+      node.classList.toggle("reciting", active);
       const hidden = isHidden() && !seen;
       const score = ids.map(id => state.practice?.[id] || 0).find(Boolean) || 0;
       const mistake = ids.map(id=>errors.get(id)).find(Boolean);
@@ -110,10 +158,14 @@ function hint() {
     for (const node of wordGroups.get(key) || []) {
       const token = node.dataset.token;
       if (token === w.next || (token === "37:130:3" && w.next === "37:130:4")) ready = true;
-      if (!ready || !reviewContains(key) || reviewHint(token) || w.hints.has(token)) continue;
+      if (!ready || !reviewContains(key) || reviewHint(token) || w.hints.has(token) ||
+          orderOf(token) <= orderOf(w.through)) continue;
+      if (!current && !reviewActive()) state.hintFrom ||= token;
       w.hints.add(token);
       if (token === "37:130:3") w.hints.add("37:130:4");
+      expose(token === "37:130:3" ? "37:130:4" : token);
       paint();
+      save();
       get("hint").setAttribute("aria-label","تلميح الكلمة التالية");
       return;
     }
@@ -140,77 +192,91 @@ function rescore(token) {
 function engineEvent(raw) {
   const event = parse(raw);
   const w = practiceWords;
-  if(event.type==="position" && event.withdrawn?.length) {
-    for(const ref of event.withdrawn){
-      const token=tokenOf(ref);
-      if(!token || !w.correct.delete(token)) continue;
-      rescore(token);
-      if(token===tokenOf(current))current=null;
-      if(!w.free && !w.pending.size && !w.rewound)w.next=token;
-      w.rewound=true;
+  if (event.type === "position" && event.withdrawn?.length) {
+    for (const ref of event.withdrawn) {
+      const token = tokenOf(ref);
+      w.evidence.delete(token);
+      if (token && w.correct.delete(token)) rescore(token);
     }
-    w.rewound=false;
+    w.gap = null;
     paint();
   }
   if (event.type === "position" && w.free && event.state === "lost") {
     w.locating = true;
+    w.gap = null;
     return;
   }
   if (event.type === "position" && event.state === "locked" && event.observed?.length) {
     const best = event.observed[0];
     const token = tokenOf(best.word);
-    if (!token) return;
+    if (!token || event.hold || event.spanHold) return;
     const key = keyFrom(best.word);
-    if (!reviewContains(key) || event.hold || event.spanHold) return;
+    if (!reviewContains(key)) return;
     const relocation = event.relocated && tokenOf(event.relocated.from) !== tokenOf(event.relocated.to);
+    const spanStart = tokenOf(best.span?.start);
+    const exactSpan = best.per === 0 && spanStart && tokenOf(best.span?.end) === token &&
+      reviewContains(keyFrom(best.span.start));
     if (w.free && (w.locating || relocation)) {
-      // The engine, not the displayed page, supplies the starting point.
-      // Do not award earlier words when the first match starts mid-verse.
-      // A locked position has already passed the tracker’s confidence and ambiguity tests.
-      const start = tokenOf(best.span?.start);
-      w.first = w.next = best.per===0 && start && tokenOf(best.span?.end)===token &&
-        reviewContains(keyFrom(best.span.start)) ? start : token;
+      // Keep the visible prefix for a local retry, but never carry it to a
+      // different passage when the engine locks onto a new page.
+      if (!pageMap()[state.page].includes(key)) {
+        w.hints.clear();
+        w.through = null;
+      }
+      w.first = w.next = exactSpan ? spanStart : token;
       w.locating = false;
-      w.hints.clear();
-      current = null;
-
+      w.gap = null;
     }
-    if (!w.first) resetWords(state.selection || pageMap()[state.page][0]);
-    // Only perfect contiguous evidence can fill an initial lock spanning multiple words.
-    let cursor = w.next;
     const steps = [];
-    const start = tokenOf(best.span?.start);
-    if (cursor && best.per === 0 && (start === cursor || w.correct.has(start)) &&
-        tokenOf(best.span?.end) === token) {
+    const repeated = orderOf(token) <= orderOf(w.through);
+    let cursor = w.next;
+    if (repeated || (w.through && following(w.through) === token &&
+        orderOf(w.through) >= orderOf(cursor))) cursor = token;
+    if (exactSpan && cursor && (spanStart === cursor || w.correct.has(spanStart))) {
       while (cursor && cursor !== token && steps.length < 80) {
         steps.push(cursor);
         cursor = following(cursor);
       }
     }
-    if (cursor !== token) return;
-
+    if (cursor !== token) {
+      steps.length = 0;
+      const gap = w.gap;
+      if (gap && gap.expected === w.next && following(gap.heard) === token && !relocation) {
+        // Two consecutive matches beyond one missing observation are enough
+        // to resume. Do not mark the uncertain or omitted word correct.
+        steps.push(gap.heard);
+      } else if (cursor && following(cursor) === token && !relocation) {
+        w.gap = {expected:w.next, heard:token};
+        return;
+      } else return;
+    }
+    w.gap = null;
     steps.push(token);
     for (const step of steps) {
       const blockers = [...w.pending].filter(([,item]) => item.token === step);
-      if(blockers.length){
-        // Only new direct evidence for this exact word can recover a confirmed gap.
-        if(step!==token || best.per!==0 || blockers.some(([id])=>!liveErrors.has(id))) break;
-        for(const [id] of blockers){
+      // A direct, clean repetition can correct a single word without a run-up.
+      // A span that merely crosses a confirmed mistake cannot clear it.
+      w.evidence.add(step);
+      const retry = step === token && repeated && best.per === 0 && !event.relocated &&
+        (!best.span || spanStart === token) && blockers.every(([id]) =>
+          ["omission","omitted_word","substitution","wrong_word"].includes(liveErrors.get(id)?.kind));
+      if (blockers.length && retry) {
+        for (const [id] of blockers) {
           w.pending.delete(id);
           liveErrors.delete(id);
+          state.errors = state.errors.filter(e=>e.id!==id);
         }
-      }
+      } else if (blockers.length) continue;
       w.correct.add(step);
-      w.next = following(step);
       rescore(step);
     }
-    if (!w.correct.has(token)) { paint(); return; }
-    current = best.word;
+    w.next = following(token);
+    remember(best.word);
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
     if (state.page !== page) jump(page, key, true);
     else {
-      if(state.selection!==key){state.selection=key;refreshLabels();}
+      if (state.selection !== key) { state.selection = key; refreshLabels(); }
       paint();
     }
     return;
@@ -226,15 +292,7 @@ function engineEvent(raw) {
     const at = w.pending.get(id)?.at ?? (Number.isSafeInteger(event.timeMs) && event.timeMs >= 0
       ? event.timeMs : host?.audioTime?.() || 0);
     w.pending.set(id, {token, at});
-    if (w.correct.has(token)) {
-      w.next = token;
-      let rewind = token;
-      while (rewind && w.correct.delete(rewind)) {
-        rescore(rewind);
-        rewind = following(rewind);
-      }
-      current = null;
-    }
+    if (w.correct.delete(token)) rescore(token);
     if (event.state === "suspected") { paint(); return; }
     const kind = event.class || event.errorClass;
     const mistake = {id, key, word:event.location.word, at, recording:host?.recordingId?.() || "",
@@ -247,11 +305,13 @@ function engineEvent(raw) {
     w.pending.delete(id);
     liveErrors.delete(id);
     state.errors = state.errors.filter(error => error.id !== id);
-    if (event.state === "resolved" && token === w.next &&
+    if (event.state === "resolved" && w.evidence.has(token) &&
         ![...w.pending.values()].some(item => item.token === token)) {
       w.correct.add(token);
-      w.next = following(token);
-      current = event.location;
+      if (token === w.next) {
+        w.next = following(token);
+        remember(event.location);
+      }
     }
   } else return;
   rescore(token);

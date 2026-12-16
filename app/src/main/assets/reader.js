@@ -4,6 +4,10 @@ const get = (id) => document.getElementById(id);
 const reader = get("reader");
 const panel = get("panel");
 const body = get("panelBody");
+const screenHeading = panel.querySelector(".sheet-heading");
+if (window.ResizeObserver) new ResizeObserver(() => {
+  panel.style.scrollPaddingBlockStart = (screenHeading.offsetHeight+4)+"px";
+}).observe(screenHeading);
 const themes = {
   gold: "ذهبي دافئ", silver: "فضي بارد", ivory: "عاجي", sand: "رملي",
   sage: "أخضر هادئ", blue: "أزرق ضبابي", night: "أخضر ليلي"
@@ -38,6 +42,11 @@ function normalize(input) {
   if (owns(editions, input.edition)) result.edition = input.edition;
   result.page = pageNumber(input.page);
   result.hide = input.hide === true;
+  result.zoomed = input.zoomed === true;
+  for (const name of ["lastWord","shownThrough","hintFrom"]) {
+    if (typeof input[name] === "string" && /^\d{1,3}:\d{1,3}:\d{1,3}$/.test(input[name]))
+      result[name] = input[name];
+  }
   result.pronunciation = input.pronunciation === true;
   result.selection = validKey(input.selection) ? input.selection : null;
   if (Array.isArray(input.marks)) result.marks = [...new Set(input.marks.filter(validKey))];
@@ -90,7 +99,7 @@ let listener = "idle";
 let sessionId = "";
 let visited = new Set();
 let current = null;
-let revealed = new Set();
+
 let liveErrors = new Map();
 let svgGroups = new Map();
 let wordGroups = new Map();
@@ -105,12 +114,12 @@ const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
 
 function isHidden(){return state.hide || reviewActive();}
-function syncLight(){host?.keepAwake?.(state.awake && !panel.open && !document.hidden);}
+function syncLight(){host?.keepAwake?.(state.awake && panel.hidden && !document.hidden);}
 document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
-  if (!panel.open) return false;
+  if (panel.hidden) return false;
   if (panelBack) panelBack();
-  else panel.close();
+  else closeScreen();
   return true;
 }
 
@@ -140,14 +149,13 @@ function applyBackup(value) {
   stateReadable = true;
   state = normalize(parse(value));
   current = null;
-  revealed.clear();
   liveErrors.clear();
-  resetWords(state.selection || pageMap()[state.page][0]); cleanActivity(); panel.close();
+  resetWords(state.selection || pageMap()[state.page][0], true); cleanActivity(); closeScreen();
   render();
   notice("استُعيدت الإعدادات وبيانات القراءة.");
 }
 function notice(text) {
-  const banner = get(panel.open ? "panelStatus" : "status");
+  const banner = get(!panel.hidden ? "panelStatus" : "status");
   get("status").classList.add("status-empty");
   get("panelStatus").textContent = "";
   banner.textContent = text;
@@ -174,29 +182,51 @@ function button(text, action, parent = body, css = "") {
 function row() {
   const node = element("div"); node.className = "row"; body.append(node); return node;
 }
-function openPanel(title, back = null, full = false) {
+let readerFocus;
+function closeScreen() {
+  if (panel.hidden) return;
+  panel.hidden = true;
+  document.body.classList.remove("in-settings");
+  panelBack = null;
+  syncLight();
+  if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
+  // The page might have changed while a settings screen was visible.
+  requestAnimationFrame(() => fitPage(reader.querySelector("svg")));
+}
+function openPanel(title, back = null) {
+  if (panel.hidden) readerFocus = document.activeElement;
+  clearTimeout(tapTimer);
+  tapTimer = null;
+  panel.hidden = false;
   panel.classList.remove("navigator");
-  panel.classList.toggle("full", full);
-  document.body.classList.toggle("in-settings",full);
+  document.body.classList.add("in-settings");
   const heading = get("panelTitle");
   heading.textContent = title;
   panelBack = back;
   get("backPanel").hidden = !back;
   body.replaceChildren();
   get("panelStatus").textContent = "";
-  if (!panel.open) panel.showModal();
   syncLight();
   panel.scrollTop = 0;
-  heading.focus();
+  heading.focus({preventScroll:true});
 }
 function jump(page, key = null, keepReview = false) {
+  if (!keepReview && !reviewActive() && pageNumber(page) === state.page &&
+      (!key || key === keyFrom(current) || (!current && key === state.selection))) {
+    closeScreen();
+    if (reader.querySelector(".load")) render();
+    return;
+  }
   if(!keepReview && reviewActive())exitReview();
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
   state.selection = key;
-  if (listener === "idle" && (!keepReview || !practiceWords.free)) resetWords(key || pageMap()[state.page][0]);
-  if (panel.open && listener==="idle") panel.close();
-  save();
+  if (!keepReview || listener === "idle") {
+    resetWords(key || pageMap()[state.page][0]);
+    practiceWords.locating = !!practiceWords.free;
+  }
+  if (!keepReview || listener==="idle") closeScreen();
   render();
+  save();
 }
 function selectVerse(key) { jump(pageFor(key), key); }
 function refreshLabels() {
@@ -223,8 +253,8 @@ function refreshLabels() {
 async function render() {
   refreshLabels();
   const request = ++generation;
-  const directory = state.edition === "print" && !isHidden() && listener === "idle" ? "hafs" : "tajweed";
-  reader.dataset.mode = directory === "tajweed" && state.edition === "print" ? "mono" : state.edition;
+  const directory = state.edition === "print" && !isHidden() && listener === "idle" && !current ? "hafs" : "tajweed";
+  const mode = directory === "tajweed" && state.edition === "print" ? "mono" : state.edition;
   const file = "pages/" + directory + "/" + String(state.page).padStart(3, "0") + ".svg";
   try {
     const svgText = await readPage(file);
@@ -233,12 +263,15 @@ async function render() {
     if (svg.localName !== "svg") throw Error("asset");
     const content = document.importNode(svg, true);
     content.setAttribute("aria-hidden", "true");
+    content.dataset.page = String(state.page);
+    reader.dataset.mode = mode;
     reader.replaceChildren(content);
     svgGroups = new Map(); wordGroups = new Map();
-    if(directory==="tajweed")fixHeadings(content,state.page);
+    if(directory==="tajweed") fixHeadings(content,state.page);
     mapWords(content, directory);
-    paint();
     fitPage(content);
+    paint();
+    requestAnimationFrame(()=>{ if (content.isConnected) fitPage(content); });
   } catch (_) {
     if (request !== generation) return;
     const message = element("div");
@@ -279,7 +312,7 @@ function verseMenu(key, back = null) {
   openPanel(verseLabel(key), back);
   const verse = element("p", isHidden() ? "الكلمات مخفية" : Quran.verses[key]); verse.className = "verse"; body.append(verse);
   const options = row();
-  button("سمّع من هذه الآية", () => { panel.close(); start(key); }, options, "primary");
+  button("سمّع من هذه الآية", () => { closeScreen(); start(key); }, options, "primary");
   button(state.marks.includes(key) ? "إزالة الفاصل" : "حفظ فاصل", () => {
     const marks = state.marks.includes(key) ? state.marks.filter((mark) => mark !== key) : [...state.marks, key];
     if (commit({marks})) { paint(); verseMenu(key, back); }
@@ -293,7 +326,7 @@ function verseMenu(key, back = null) {
     if (note.value.trim()) notes[key] = note.value.trim();
     else delete notes[key];
     if (!commit({notes})) return;
-    paint(); panel.close(); notice("تم تحديث الملاحظة.");
+    paint(); closeScreen(); notice("تم تحديث الملاحظة.");
   }, actions);
   button("أضف إلى قائمة", () => listPicker(key, () => verseMenu(key, back)), actions);
   const errors = state.errors.filter((error) => error.key === key);
@@ -307,7 +340,7 @@ function listPicker(key, back) {
   for (const [name, verses] of Object.entries(state.lists)) {
     button(name, () => {
       if (!verses.includes(key) && !commit({lists: {...state.lists, [name]: [...verses, key]}})) return;
-      panel.close(); notice("أُضيفت الآية إلى القائمة.");
+      closeScreen(); notice("أُضيفت الآية إلى القائمة.");
     }, row());
   }
   const field = element("input"); field.setAttribute("aria-label", "اسم القائمة الجديدة"); field.placeholder = "اسم القائمة الجديدة"; field.maxLength = 50; body.append(field);
@@ -315,7 +348,7 @@ function listPicker(key, back) {
     const name = field.value.trim();
     if (!name || owns(state.lists, name)) return;
     if (!commit({lists: {...state.lists, [name]: [key]}})) return;
-    panel.close(); notice("تم إنشاء القائمة.");
+    closeScreen(); notice("تم إنشاء القائمة.");
   }, row(), "primary");
 }
 function showMarks() { showBookmarks(); }
@@ -393,8 +426,8 @@ function showPage() {
   }
   const controls=row();
   button("السابقة",()=>jump(state.page-1),controls).disabled=state.page===1;
-  button(zoomed?"الحجم الأصلي":"تكبير",()=>{
-    zoomed=!zoomed; fitPage(reader.querySelector("svg")); panel.close();
+  button(state.zoomed?"الحجم الأصلي":"تكبير",()=>{
+    commit({zoomed:!state.zoomed}); fitPage(reader.querySelector("svg")); closeScreen();
   },controls);
   button("التالية",()=>jump(state.page+1),controls).disabled=state.page===604;
   field.oninput=filter; field.onkeydown=e=>{
@@ -419,7 +452,7 @@ function showMenu(){
   openPanel("القائمة الرئيسية",null,true);
   button("العلامات المحفوظة",showBookmarks,row(),"entry");
   todayCard();
-  const list=element("div"); list.className="stack"; body.append(list);
+  const list=element("div"); list.className="stack menu-links"; body.append(list);
   for(const [name,action] of [["مجموعات الحفظ والمراجعة",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],
     ["سجل القراءة",showHistory],["التسجيلات الصوتية",showRecordings],["الإحصائيات والإنجازات",showActivity],
     ["متتبع الأخطاء",()=>showErrors()],["آيات الصفحة",showPageVerses],["تقدّم المصحف",showStats]]) button(name,action,list,"entry");
@@ -515,7 +548,7 @@ function showUpdates(){
   const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
   body.append(element("p","يستمر التنزيل اليدوي والتلقائي في الخلفية. بعد التحقق من الملف، اضغط على تثبيت التحديث ووافق في شاشة أندرويد."));
   function refreshDownload(){
-    if(!panel.open || !status.isConnected)return;
+    if(panel.hidden || !status.isConnected)return;
     const info=parse(host?.downloadState?.());
     const active=info.percent>=0;
     const text=active?(info.percent===100?"جارٍ التحقق من الملف…":"جارٍ التنزيل في الخلفية"):
@@ -627,8 +660,17 @@ function start(key, free = false) {
   }
   const [surah, ayah] = key.split(":").map(Number);
   const last = allKeys.filter((item) => item.startsWith(surah + ":")).length;
-  current = null; visited = new Set(); revealed = new Set(); liveErrors = new Map();
-  resetWords(key);
+  visited = new Set();
+  if (!free) resetWords(key);
+  else {
+    // Session evidence is temporary. The reading position and hints survive a pause.
+    liveErrors.clear();
+    practiceWords.pending.clear();
+    practiceWords.evidence.clear();
+    practiceWords.correct.clear();
+    practiceWords.baseline.clear();
+    practiceWords.gap = null;
+  }
   practiceWords.free = free;
   practiceWords.locating = free;
   sessionId = Date.now().toString(36);
@@ -637,11 +679,12 @@ function start(key, free = false) {
 }
 function listenState(value) {
   if (value === "idle" && (listener === "active" || listener === "stopping")) {
-    for (const page of visited) state.tested[page] = "clean";
+
     for (const error of liveErrors.values()) state.tested[pageFor(error.key)] = "review";
     if(visited.size) {
       const completed = [...visited].filter(page => pageMap()[page].every(key =>
         Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1)).every(token=>practiceWords.correct.has(token))));
+      for (const page of completed) state.tested[page] = "clean";
       logVoice([...visited],completed);
     }
     save();
@@ -656,43 +699,67 @@ function listenState(value) {
   mic.ariaLabel = ({idle: "ابدأ التسميع", loading: "إلغاء التحميل", active: "أوقف التسميع", stopping: "جارٍ الإيقاف"})[value];
   mic.disabled = value === "stopping";
 }
-let zoomed=false, tapTimer, tapPoint;
+let tapTimer, tapPoint;
+// The source enlarges the last short rows of many surahs. Use one em
+// size, keeping the glyphs proportional and distributing spare space in RTL.
+function layoutRows(svg) {
+  const rows = new Map();
+  for (const node of svg.querySelectorAll(":scope > g[transform]")) {
+    const list = node.transform.baseVal;
+    const y = list.getItem(0).matrix.f;
+    node.dataset.baseline = y;
+    node.dataset.baseTransform = node.getAttribute("transform");
+    if (node.dataset.heading || list.numberOfItems < 2) continue;
+    // Sajdah bars in the source are offset by the advance width a second
+    // time. Keep each bar above its word, inside the same word group.
+    for (const path of node.querySelectorAll('path[transform]:not([transform="translate(0 0)"])')) {
+      if (/^M-?\d+ \d+(?:H-?\d+V\d+H-?\d+|V\d+H-?\d+V\d+)Z/.test(path.getAttribute("d")))
+        path.setAttribute("transform","translate(0 0)");
+    }
+    if (!rows.has(y)) rows.set(y, []);
+    rows.get(y).push({node, box:node.getBBox(), x:list.getItem(0).matrix.e,
+      em:Math.abs(list.getItem(list.numberOfItems-1).matrix.a)});
+  }
+  for (const [y,row] of rows) {
+    const width = row.reduce((sum,item)=>sum+item.box.width,0);
+    if (!width) continue;
+    const spaces = row.length-1;
+    const size = .00702;
+    // Extremely wide bounding boxes can contain stray outline points far
+    // outside the ink (e.g. 17:69). Retain the original advances on those rows.
+    if (width*size > 350 && row.every(item => item.em >= size)) {
+      for (const item of row)
+        item.node.dataset.baseTransform = "translate("+item.x+" "+y+") scale("+size+" "+(-size)+")";
+      continue;
+    }
+    const gap = spaces ? Math.max(0,Math.min(6, (325-width*size)/spaces)) : 0;
+    let right = (345 + width*size + gap*spaces)/2;
+    for (const {node,box} of row) {
+      const x = right - (box.x + box.width)*size;
+      node.dataset.baseTransform = "translate("+x+" "+y+") scale("+size+" "+(-size)+")";
+      right -= box.width*size + gap;
+    }
+  }
+  svg.dataset.laidOut = "1";
+}
 function fitPage(svg){
-  if(!svg || svg.localName!=="svg")return;
-  if(!svg.dataset.original) svg.dataset.original=svg.getAttribute("viewBox");
-  svg.setAttribute("viewBox",svg.dataset.original);
-  const v=svg.viewBox.baseVal;
-  if(reader.dataset.mode!=="print"){
-    // Translate whole rows, keeping glyph contours, numbers and word hit areas together.
-    const room = reader.clientWidth ? v.width * reader.clientHeight/reader.clientWidth - v.height : 0;
-    const extra = state.spacing ? Math.max(0,Math.min(room-4,110)) : 0;
-    const ratio = extra/v.height;
-    for (const node of svg.querySelectorAll(":scope > g")){
-      if(!node.dataset.baseTransform){
-        node.dataset.baseTransform=node.getAttribute("transform");
-        node.dataset.baseline=node.transform.baseVal.getItem(0).matrix.f;
-      }
-      const shift=(Number(node.dataset.baseline)-275)*ratio;
+  if (!svg || !panel.hidden || !reader.clientWidth || !reader.clientHeight) return;
+  const print = reader.dataset.mode === "print";
+  // Keep a fixed frame per edition. Invisible verse hit areas and decorations
+  // near the margins must never change the zoom factor between pages.
+  const inset = state.zoomed ? (print ? 2 : 7) : 0;
+  const width = 345 - 2*inset;
+  const height = 550-2*inset;
+  const room = width * reader.clientHeight / reader.clientWidth - height;
+  const extra = !print && state.spacing ? Math.max(0,Math.min(room-4,110)) : 0;
+  if (!print) {
+    if (!svg.dataset.laidOut) layoutRows(svg);
+    for (const node of svg.querySelectorAll(":scope > g[data-baseline]")) {
+      const shift=(Number(node.dataset.baseline)-275)*extra/550;
       node.setAttribute("transform","translate(0 "+shift+") "+node.dataset.baseTransform);
     }
-    svg.setAttribute("viewBox",[0,-extra/2,345,550+extra].join(" "));
   }
-  if(!zoomed)return;
-  const nodes=[...svg.querySelectorAll(":scope > g")];
-  const inverse=svg.getScreenCTM()?.inverse();
-  if(!nodes.length||!inverse)return;
-  let x=v.x+v.width,y=v.y+v.height,right=v.x,bottom=v.y;
-  for(const n of nodes){
-    const b=n.getBBox(), m=inverse.multiply(n.getScreenCTM());
-    for(const i of [b.x,b.x+b.width])for(const j of [b.y,b.y+b.height]){
-      const p=new DOMPoint(i,j).matrixTransform(m);
-      x=Math.min(x,p.x);y=Math.min(y,p.y);right=Math.max(right,p.x);bottom=Math.max(bottom,p.y);
-    }
-  }
-  const pad=v.width*.008;
-  const dx=Math.max(0,Math.min(x-v.x,v.x+v.width-right)-pad);
-  const dy=Math.max(0,Math.min(y-v.y,v.y+v.height-bottom)-pad);
-  if(right>x && bottom>y) svg.setAttribute("viewBox",[v.x+dx,v.y+dy,v.width-2*dx,v.height-2*dy].join(" "));
+  svg.setAttribute("viewBox",[inset,inset-extra/2,width,height+extra].join(" "));
 }
 if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);
 else window.addEventListener("resize",()=>fitPage(reader.querySelector("svg")));
@@ -700,10 +767,10 @@ reader.onclick = event=>{
   if(suppressClick || event.target.closest("button"))return;
   const key=event.target.closest("[data-word-verse]")?.dataset.wordVerse;
   if(tapTimer && Math.hypot(event.clientX-tapPoint.x,event.clientY-tapPoint.y)<48){
-    clearTimeout(tapTimer);tapTimer=null;zoomed=!zoomed;fitPage(reader.querySelector("svg"));return;
+    clearTimeout(tapTimer);tapTimer=null;commit({zoomed:!state.zoomed});fitPage(reader.querySelector("svg"));return;
   }
   clearTimeout(tapTimer);tapPoint={x:event.clientX,y:event.clientY};
-  tapTimer=setTimeout(()=>{tapTimer=null;if(validKey(key) && !panel.open)verseMenu(key);},300);
+  tapTimer=setTimeout(()=>{tapTimer=null;if(validKey(key) && panel.hidden)verseMenu(key);},300);
 };
 reader.addEventListener("pointercancel",()=>{gesture=null;clearTimeout(tapTimer);tapTimer=null;});
 reader.addEventListener("pointerdown", (event) => { gesture = {x: event.clientX, y: event.clientY}; });
@@ -721,7 +788,6 @@ get("position").onclick=showIndex;
 get("juz").onclick=showJuz;
 get("settings").onclick=showSettings;
 get("pageButton").onclick=showPage;
-panel.addEventListener("close",()=>{document.body.classList.remove("in-settings");syncLight();});
 get("awake").onclick=()=>{if(commit({awake:!state.awake}))refreshLabels();};
 get("pronounce").onclick=()=>{
   if(listener==="idle" && commit({pronunciation:!state.pronunciation})){
@@ -731,14 +797,15 @@ get("pronounce").onclick=()=>{
 };
 get("hint").onclick = hint;
 get("backPanel").onclick = closeOpenPanel;
-get("closePanel").onclick = () => panel.close();
-panel.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  closeOpenPanel();
+get("closePanel").onclick = () => closeScreen();
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && closeOpenPanel()) event.preventDefault();
 });
 get("hide").onclick = () => { if(commit({hide:!isHidden()})){
-    if(reviewActive())exitReview();
-    if(listener==="idle")resetWords(state.selection||pageMap()[state.page][0]);
+    if(reviewActive()){
+      exitReview();
+      resetWords(state.selection||pageMap()[state.page][0]);
+    }
     if(state.edition==="print" && listener==="idle") {
       if(isHidden()) reader.replaceChildren();
       render();
@@ -750,7 +817,7 @@ get("mic").onclick = () => {
 };
 let lastBrowse=null, pageSince=Date.now();
 setInterval(() => {
-  if (!document.hidden && !panel.open && stateReadable) {
+  if (!document.hidden && panel.hidden && stateReadable) {
     if(listener==="idle" && !isHidden() && Date.now()-pageSince>=12000 && lastBrowse!==state.page){logBrowse(state.page);lastBrowse=state.page;}
     state.readingSeconds += 15;
     if (listener === "active") state.listeningSeconds += 15;
@@ -758,6 +825,6 @@ setInterval(() => {
   }
 }, 15000);
 setupReview();
-resetWords(state.selection||pageMap()[state.page][0]);
+resetWords(state.selection||pageMap()[state.page][0], true);
 render();
 if (!stateReadable) notice("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");

@@ -254,7 +254,7 @@
     else container.append(card);
     const now=new Date(), tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
     goalTimer=setTimeout(()=>{
-      if (panel.open && card.isConnected) {
+      if (!panel.hidden && card.isConnected) {
         todayCard(container,card);
       }
     },tomorrow.getTime()-now.getTime()+100);
