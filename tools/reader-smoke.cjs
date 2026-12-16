@@ -245,7 +245,7 @@ const server=createServer(async (req,res)=>{
  get("hide").click();
  showSettings();
  const palette=[...body.querySelectorAll(".swatches button")];
- check(palette.length===12,"paper selection");
+ check(palette.length===20,"paper selection");
  const oldTheme=state.theme;
  for (const sample of palette){
    sample.click();
@@ -263,7 +263,7 @@ const server=createServer(async (req,res)=>{
  const number=body.querySelector("input");
  number.value="٦٢";number.dispatchEvent(new Event("input"));
  number.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));await shown(62);
- check(reader.dataset.juz.includes("آية ٩٣"),"midpage juz start");
+ check(!reader.dataset.juz && !reader.dataset.hizb && getComputedStyle(reader).paddingRight===getComputedStyle(reader).paddingLeft && getComputedStyle(reader,"::before").content==="none","no edge labels or gutter");
  showPage();body.querySelector("input").value="٨";body.querySelector("input").dispatchEvent(new Event("input"));
  check(![...body.querySelectorAll("button")].some(b=>b.textContent==="انتقال"),"no extra go button");
  body.querySelector(".picker .entry").click();await shown(8);
@@ -304,6 +304,7 @@ const server=createServer(async (req,res)=>{
    await page.reload();
    await page.waitForSelector("[data-token]",{state:"attached"});
    const result=await page.evaluate(async()=>{
+ const marks={color:[],print:[]};
  const tight=[],sizes=new Map(),problems=[],print=[],bad=[];
  state.zoomed=true; state.spacing=true;
  for(let p=1;p<=604;p++){
@@ -313,12 +314,18 @@ const server=createServer(async (req,res)=>{
    const svg=reader.querySelector('svg');
    if(!svg || svg.dataset.page!==String(p)){problems.push([p,ed]);continue}
    const bounds=svg.viewBox.baseVal;
+   const stars=[...svg.querySelectorAll('path[data-rub]:not([data-rub="gold"]):not([data-rub="juz"])')];
+   for(const sign of stars){
+     marks[ed].push(sign.dataset.rub);
+     const box=sign.getBoundingClientRect();
+     if(!box.width || box.width>16 || !box.height || box.height>16 || getComputedStyle(sign).fill==="rgb(0, 0, 0)")problems.push([p,ed,"sign",box.width,box.height]);
+   }
    if(ed==="print"){
      const g=svg.querySelector("#content");
      if(!g){problems.push([p,ed]);continue}
      const box=g.getBBox(), m=svg.getScreenCTM().inverse().multiply(g.getScreenCTM());
      const left=box.x*m.a+m.e,right=left+box.width*m.a;
-     if(left<2||right>343)print.push([p,left,right]);
+     if(left<bounds.x||right>bounds.x+bounds.width)print.push([p,left,right]);
      continue
    }
    let last;
@@ -332,6 +339,12 @@ const server=createServer(async (req,res)=>{
     if(g.dataset.token) sizes.set(m.a.toFixed(6), (sizes.get(m.a.toFixed(6))||0)+1)
    }
   }
+ }
+ for(const [edition,all] of Object.entries(marks)){
+   for(const [name,expected] of Object.entries({crowned:30,hizb:30,quarter:60,half:60,three:60})){
+     const count=all.filter(k=>k===name).length;
+     if(count!==expected)problems.push([edition,name,count]);
+   }
  }
  return {tight:tight.slice(0,12),count:tight.length,problems:problems.slice(0,6),fails:problems.length,print:print.slice(0,5),printCount:print.length,examples:bad.slice(0,6),bad:bad.length,sizes:[...sizes].sort((a,b)=>b[1]-a[1]).slice(0,10)}
  });

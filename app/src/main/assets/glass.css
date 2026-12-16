@@ -227,3 +227,23 @@ main[data-theme=rose]{--paper:#fce8eb;--ink:#301720}
 main[data-theme=lilac]{--paper:#eeeaff;--ink:#211b33}
 main[data-theme=white]{--paper:#fff;--ink:#131816}
 main[data-theme=peach]{--paper:#ffeddd;--ink:#321e11}
+main[data-theme=mist]{--paper:#e2e9df;--ink:#211f18}
+main[data-theme=coffee]{--paper:#f4e9dc;--ink:#211f18}
+main[data-theme=latte]{--paper:#ead8c5;--ink:#211f18}
+main[data-theme=linen]{--paper:#f9f5ed;--ink:#211f18}
+main[data-theme=oat]{--paper:#eee7d1;--ink:#211f18}
+main[data-theme=clay]{--paper:#f2dfd5;--ink:#211f18}
+main[data-theme=stone]{--paper:#e7e4df;--ink:#211f18}
+main[data-theme=pistachio]{--paper:#f2f5e6;--ink:#211f18}
+/* Printed division signs retain their own colours during word feedback. */
+#reader{--rub-green:#008145;--rub-blue:#1466bc;--rub-orange:#bd5000;--rub-red:#bb2033;--rub-gold:#ae7100}
+#reader[data-theme=night]{--rub-green:#63e898;--rub-blue:#6cbcff;--rub-orange:#ffab5c;--rub-red:#ff8585;--rub-gold:#ffdb69}
+#reader [data-rub=quarter]{--rub:var(--rub-green)}
+#reader [data-rub=half]{--rub:var(--rub-blue)}
+#reader :is([data-rub=three],[data-rub=hizb]){--rub:var(--rub-orange)}
+#reader [data-rub=juz]{--rub:var(--rub-red)}
+#reader :is([data-rub=gold],[data-rub=crowned]){--rub:var(--rub-gold)}
+main#reader svg path[data-rub]{
+  fill:var(--rub)!important;stroke:var(--rub)!important;stroke-width:.36px!important;
+  vector-effect:non-scaling-stroke;visibility:visible;pointer-events:none;stroke-linejoin:round
+}

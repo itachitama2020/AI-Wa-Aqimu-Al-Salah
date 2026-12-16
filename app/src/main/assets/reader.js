@@ -10,7 +10,9 @@ if (window.ResizeObserver) new ResizeObserver(() => {
 }).observe(screenHeading);
 const themes = {
   gold: "ذهبي دافئ", silver: "فضي بارد", ivory: "عاجي", sand: "رملي",
-  sage: "أخضر هادئ", blue: "أزرق ضبابي", mint: "نعناعي", rose: "وردي", lilac: "بنفسجي فاتح", white: "أبيض", peach: "خوخي", night: "أخضر ليلي"
+  sage: "أخضر هادئ", blue: "أزرق ضبابي", mint: "نعناعي", rose: "وردي", lilac: "بنفسجي فاتح", white: "أبيض", peach: "خوخي",
+  mist: "صاجي فاتح", coffee: "قهوة فاتحة جدًا", latte: "قهوة بالحليب", linen: "كتاني", oat: "شوفان", clay: "طيني فاتح", stone: "حجري فاتح", pistachio: "فستقي شاحب",
+  night: "أخضر ليلي"
 };
 const editions = {
   print: "مصحف المدينة • حفص",
@@ -272,17 +274,6 @@ function refreshLabels() {
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
   get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),"فتح الفهرس"].join("، "));
-  // Page-edge labels follow the printed divisions even while a different
-  // verse is selected. Distinguish starts from continued sections.
-  const end = ordinals.get(keys[keys.length-1]);
-  for (const [id,name,starts] of [["juz","الجزء",Quran.juz],["hizb","الحزب",hizbStarts]]) {
-    const n=starts.filter(first=>ordinals.get(first)<=end).length;
-    const first=starts[n-1], index=keys.indexOf(first);
-    const label=name+" "+arabic(n);
-    reader.dataset[id]=index>0 ? "بداية "+label+" · آية "+arabic(first.split(":")[1])
-      : (index===0?"◆ ":"")+label;
-  }
-
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
   get("hint").disabled = !isHidden();
@@ -335,6 +326,7 @@ async function render() {
       content.dataset.page=String(page);
       if(directory==="tajweed")fixHeadings(content,page);
       mapWords(content,directory);
+      if(directory==="hafs")printStars(content,svgGroups);
       entry={content,svgGroups,wordGroups,paintRows};
       pendingPages.delete(file);
     }
@@ -587,7 +579,7 @@ function showSettings() {
       for(const item of swatches.children)item.setAttribute("aria-pressed",item===sample);
     }},swatches);
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
-    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#e8f2f9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",night:"#142924"})[theme];
+    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#e8f2f9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#f2f5e6",night:"#142924"})[theme];
   }
   choice("طبعة المصحف", editions, state.edition, (value) => {
     const key = state.selection || pageMap()[state.page][0];
@@ -834,6 +826,7 @@ let tapTimer, tapPoint;
 // size, keeping the glyphs proportional and distributing spare space in RTL.
 function layoutRows(svg) {
   alignWaqf(svg);
+  wordStars(svg);
   const rows = new Map();
   for (const node of svg.querySelectorAll(":scope > g[transform]")) {
     const list = node.transform.baseVal;
@@ -892,7 +885,10 @@ function fitPage(svg){
       node.setAttribute("transform","translate(0 "+shift+") "+node.dataset.baseTransform);
     }
   }
-  svg.setAttribute("viewBox",[inset,inset-extra/2,width,height+extra].join(" "));
+  // Hafs pages 1 and 2 use a displaced original frame for the opening spread.
+  if(!svg.dataset.origin)svg.dataset.origin=svg.viewBox.baseVal.x+" "+svg.viewBox.baseVal.y;
+  const [ox,oy]=print?svg.dataset.origin.split(" ").map(Number):[0,0];
+  svg.setAttribute("viewBox",[ox+inset,oy+inset-extra/2,width,height+extra].join(" "));
   svg.dataset.fit=signature;
 }
 if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);

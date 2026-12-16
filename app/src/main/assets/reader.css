@@ -151,12 +151,3 @@ header #locationPicker #pageButton{display:grid;place-items:center;width:48px;he
 .locationTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:0 8px}
 .locationTabs button{padding-inline:2px}
 .locationTabs button[aria-selected=true]{color:var(--card);background:var(--accent)}
-/* Reserve the same margin on every page, including when zoomed. */
-main#reader{position:relative;padding-right:17px}
-#reader::before,#reader::after{
-  position:absolute;right:0;pointer-events:none;writing-mode:vertical-rl;
-  font-size:12px;font-weight:700;line-height:16px;padding-block:0;padding-inline:9px;
-  border-radius:8px 0 0 8px;color:#fff;background:#146556;
-}
-#reader::before{content:attr(data-juz);top:5%}
-#reader::after{content:attr(data-hizb);top:52%;background:#835514}
