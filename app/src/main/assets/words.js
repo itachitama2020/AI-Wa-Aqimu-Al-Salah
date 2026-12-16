@@ -80,6 +80,7 @@ function mapWords(content, directory) {
   for (const [key, groups] of svgGroups) {
     const words = groups.slice(0, -1);
     wordGroups.set(key, words);
+    groups[groups.length - 1].dataset.verseNumber = key;
     groups[groups.length - 1].classList.add("medallion");
     groups[groups.length - 1].removeAttribute("data-word-verse");
     words.forEach((node, i) => node.dataset.token = key + ":" + (i + 1));
@@ -138,13 +139,14 @@ function paint() {
       node.classList.toggle("reciting", active);
       const hidden = isHidden() && !seen;
       const score = ids.map(id => state.practice?.[id] || 0).find(Boolean) || 0;
-      const mistake = ids.map(id=>errors.get(id)).find(Boolean);
+      const mistake = ids.map(id=>errors.get(id)).find(error=>error &&
+        (isOmission(error.kind) ? state.colorOmissions : state.colorReading));
       const color = mistake ? (isOmission(mistake.kind) ? "skip" : "bad")
         : ids.includes(focus) ? "here" : ids.every(id => w.correct.has(id)) ? "right" : "";
       if (node.dataset.feedback !== color) node.dataset.feedback = color;
       node.classList.toggle("word-hidden", hidden);
       node.classList.toggle("verse-mark", marked && !hidden);
-      shadeWord(node, score);
+      shadeWord(node, (score < 0 ? state.colorOmissions : state.colorReading) ? score : 0);
     }
   }
 }

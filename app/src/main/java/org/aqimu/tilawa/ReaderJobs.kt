@@ -169,6 +169,24 @@ class ReaderJobs : JobService() {
             require(size in 1..800000000L && digest.matches(Regex("sha256:[0-9a-f]{64}")))
             return Release(tag,"$ROOT/download/$tag/$FILE",size,digest)
         }
+        // Retire only a completed or superseded installation, not an interrupted one.
+        fun cleanupInstalled(c: Context) {
+            val settings = prefs(c)
+            val raw = settings.getString("ready", null)
+            val cached = raw?.let { runCatching { unpack(it) }.getOrNull() }
+            if (cached != null && !newer(c, cached.tag)) {
+                val apk = target(c, cached)
+                if ((!apk.exists() || apk.delete()) && settings.getString("ready", null) == raw)
+                    settings.edit().remove("ready").apply()
+            }
+            val version = installed(c).versionCode
+            folder(c).listFiles()?.forEach { file ->
+                val old = Regex("installed-([0-9]+)[.]apk").matchEntire(file.name)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                if (old != null && old < version) file.delete()
+            }
+        }
+
         internal fun ready(c: Context): Release? {
             val raw = prefs(c).getString("ready", null) ?: return null
             val r = runCatching { unpack(raw) }.getOrNull() ?: return null

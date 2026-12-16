@@ -9,6 +9,7 @@
 <script defer src="quran.js"></script>
 <link rel="stylesheet" href="words.css">
 <link rel="stylesheet" href="goals.css">
+<link rel="stylesheet" href="verse-tools.css">
 <link rel="stylesheet" href="review.css">
 <script defer src="hizb.js"></script>
 <script defer src="headings.js"></script>
@@ -16,6 +17,7 @@
 <script defer src="words.js"></script>
 <script defer src="reader.js"></script>
 <script defer src="activity.js"></script>
+<script defer src="verse-tools.js"></script>
 </head>
 <body>
 <header>
@@ -27,13 +29,15 @@
   <button id="settings" aria-label="الإعدادات">⚙</button>
 </header>
 <main id="reader" aria-label="صفحة المصحف"></main>
-<aside id="status" role="status" class="status-empty"></aside>
+<div id="pageRail" role="slider" tabindex="0" aria-label="رقم الصفحة" aria-orientation="vertical" aria-valuemin="1" aria-valuemax="604"><span></span><output hidden></output></div>
+<div id="verseLayer" hidden></div>
 <footer>
  <nav aria-label="أدوات التسميع">
   <button id="review" aria-label="مراجعة الحفظ" aria-description="اضغط مطولًا للمجموعات"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M16 5v7l2-1.5 2 1.5V5"/></svg></button>
-  <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/><path class="slash" d="M2 2L22 22"/></svg></button>
+  <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14Q7 5 14 5T26 14Q21 23 14 23T2 14Z"/><circle cx="14" cy="14" r="4"/><path class="slash" d="M4 3L24 25"/></svg></button>
+  <button id="stopVerse" hidden aria-label="إيقاف التلاوة">■</button>
   <button id="mic" aria-label="ابدأ التسميع"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5H19V19H5Z"/></svg></button>
-  <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><path d="M10 9L15 12L10 15Z" fill="currentColor"/></svg></button>
+  <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 40 28" aria-hidden="true"><path d="M14 14Q19 5 26 5T38 14Q33 23 26 23T14 14Z"/><circle cx="26" cy="14" r="4"/><path d="M10 8L2 14L10 20Z" fill="currentColor" stroke-width="1"/></svg></button>
   <button id="pronounce" aria-label="فحص النطق" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m4-8v12m4-15v15m4-12v6m4-4v3m-4 6 3 3 5-6"/></svg></button>
  </nav>
 </footer>

@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|(words|activity|reader|hizb|review|headings|goals)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|(words|activity|reader|hizb|review|headings|goals|verse-tools)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative)));
  } catch {res.statusCode=404;res.end();}
@@ -16,12 +16,54 @@ const server=createServer(async (req,res)=>{
 (async ()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({executablePath:process.env.CHROME_BIN || undefined});
- const page=await browser.newPage({viewport:{width:320,height:700}});
+ const page=await browser.newPage({hasTouch:true,viewport:{width:320,height:700}});
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ const touch=await page.context().newCDPSession(page);
+ const finger=async(type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+ const point=await page.locator('[data-token="1:1:1"]').boundingBox();
+ await finger('touchStart',point.x+point.width/2,point.y+point.height/2);
+ await page.waitForTimeout(580);await finger('touchEnd');
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator(".verse-wheel button").count(),9,"lifting finger dismissed tools");
+ await page.evaluate(async()=>{
+   const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+   const tool=label=>document.querySelector('.verse-wheel [aria-label="'+label+'"]').click();
+   const calls=[];
+   Host.verseAction=(action,raw)=>{
+     const data=JSON.parse(raw);
+     calls.push({action,...data});
+     if(action==="play")queueMicrotask(()=>verseReply(data.id,"ended",""));
+     if(action==="image")queueMicrotask(()=>verseReply(data.id,"shared",""));
+   };
+   check(!state.colorOmissions && !state.colorReading && !state.pronunciation,"defaults");
+   check(!normalize({pronunciation:true}).pronunciation,"legacy default");
+   check(get("pageRail").getBoundingClientRect().bottom<=reader.getBoundingClientRect().bottom+1,"rail overlaps buttons");
+   const more=()=>{
+     tool("تحديد آيات أخرى");
+     reader.querySelector('[data-token="1:3:1"]').dispatchEvent(new MouseEvent("click",{bubbles:true}));
+     document.querySelector(".selection-bar button").click();
+   };
+   more();tool("مشاركة صورة");await Promise.resolve();
+   const text=calls.find(c=>c.action==="image").text;
+   check(text.includes(verseLabel("1:1")) && text.includes(verseLabel("1:3")) && !text.includes(verseLabel("1:2")),"selection leak");
+   verseUI.open("1:1",140,250);tool("حفظ في قائمة");
+   document.querySelector(".verse-card input").value="تجربة";
+   document.querySelector(".verse-card textarea").value="ملاحظة";
+   document.querySelector(".verse-card .primary").click();
+   check(latest.notes["1:1"]==="ملاحظة" && latest.lists["تجربة"].join()==="1:1","save note");
+   commit({lists:{},notes:{}});
+   verseUI.open("1:1",140,250);more();tool("تشغيل وتكرار");
+   const fields=document.querySelectorAll(".verse-card select");
+   fields[1].value=fields[2].value="2";
+   document.querySelector(".verse-card .primary").click();
+   for(let i=0;i<60&&!get("stopVerse").hidden;i++)await new Promise(r=>setTimeout(r,10));
+   check(get("stopVerse").hidden && calls.filter(c=>c.action==="play").map(c=>c.key).join()==="1:1,1:1,1:3,1:3,1:1,1:1,1:3,1:3","repeat order");
+   delete Host.verseAction;
+ });
  await page.evaluate(async()=>{
  const check=(v,msg)=>{if(!v)throw Error(msg)};
  const wait=async()=>{for(let i=0;i<100;i++){if(reader.querySelector('[data-word-verse="112:1"]'))return;await new Promise(r=>setTimeout(r,30));}throw Error("page load")};
@@ -40,6 +82,11 @@ const server=createServer(async (req,res)=>{
  const error={type:"checker",id:"test",location:ref(112,1,3),class:"omission"};
  emit({...error,state:"suspected"});emit({...error,state:"confirmed"});
  check(visible().length===4 && liveErrors.size===1,"preserve prefix");
+ const missed=reader.querySelector('[data-token="112:1:3"]');
+ check(!missed.querySelector(".memory-shade") && missed.dataset.feedback!=="skip","hidden omission");
+ state.colorReading=true;paint();check(missed.dataset.feedback!=="skip","independent switches");
+ state.colorOmissions=true;paint();check(missed.dataset.feedback==="skip","enabled omission");
+ state.colorReading=state.colorOmissions=false;paint();
  emit({type:"position",state:"locked",observed:[{word:ref(112,1,3),per:0}]});
  check(current.word===3 && visible().length===4 && !liveErrors.size && !state.errors.length,"single retry");
  pos(112,1,4);pos(112,2,2);pos(112,3,1);
@@ -74,8 +121,8 @@ const server=createServer(async (req,res)=>{
  get("mic").click();get("hide").click();
  start("112:1");check(!args[4],"fixed");get("mic").click();
  notice("هذا اختبار");
- check(reader.getBoundingClientRect().bottom<=get("status").getBoundingClientRect().top+1,"message overlap");
- check(document.querySelectorAll('footer button').length===5,"five buttons");
+ check(!get("status"),"no bottom notification bar");
+ check([...document.querySelectorAll('footer button')].filter(b=>b.getClientRects().length).length===5,"five buttons");
  const shown=async p=>{
    for(let i=0;i<150;i++){
      if(panel.hidden && reader.querySelector("svg")?.dataset.page===String(p) && reader.clientHeight)return;

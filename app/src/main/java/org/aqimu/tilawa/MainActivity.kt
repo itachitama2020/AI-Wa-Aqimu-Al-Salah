@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private var keepReaderAwake = false
     private var closing = false
     private var pageLoaded = false
+    private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
     private var updateAction: Job? = null
 
     override fun onNewIntent(intent: Intent) {
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(18, 44, 39)
         window.navigationBarColor = window.statusBarColor
         backups = Backups(this, ui, ::message, ::loadState, state) { evaluate("lastBackup($it)") }
+        ui.launch(Dispatchers.IO) { ReaderJobs.cleanupInstalled(applicationContext) }
         ReaderJobs.schedule(this)
         web = WebView(this)
         web.settings.javaScriptEnabled = true
@@ -84,8 +86,8 @@ class MainActivity : Activity() {
                 val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
                 val type = when (path) {
                     "index.html" -> "text/html"
-                    "reader.css", "words.css", "review.css", "goals.css" -> "text/css"
-                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js" -> "application/javascript"
+                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css" -> "text/css"
+                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
@@ -119,6 +121,7 @@ class MainActivity : Activity() {
     private fun evaluate(expression: String) {
         if (!closing) web.evaluateJavascript(expression, null)
     }
+    private fun readerError(value: String) { evaluate("readerError(${JSONObject.quote(value)})") }
     private fun message(value: String) { evaluate("notice(${JSONObject.quote(value)})") }
     private fun loadState(value: String, done: () -> Unit) {
         if (closing) done()
@@ -129,6 +132,21 @@ class MainActivity : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface fun verseAction(action: String, data: String) {
+            if (data.length > 24000) return
+            runOnUiThread {
+                if (closing || !started) return@runOnUiThread
+                if (action == "play") {
+                    if (stop != null || permissionAction != null || startJob?.isCompleted == false ||
+                        finishJob?.isCompleted == false) {
+                        verseTools.handle("busy", data)
+                        return@runOnUiThread
+                    }
+                    recordings.stopPlayback()
+                }
+                verseTools.handle(action, data)
+            }
+        }
         @JavascriptInterface fun keepAwake(enabled: Boolean) {
             runOnUiThread {
                 if (closing) return@runOnUiThread
@@ -165,7 +183,7 @@ class MainActivity : Activity() {
                 if (!started || closing) return@runOnUiThread
                 if (stop != null || permissionAction != null || startJob?.isCompleted == false ||
                     finishJob?.isCompleted == false) message("أوقف التسميع أولًا.")
-                else recordings.action(action, id, at)
+                else { verseTools.stop(); recordings.action(action, id, at) }
             }
         }
         @JavascriptInterface fun initial(): String = backups.read()
@@ -185,7 +203,7 @@ class MainActivity : Activity() {
                 if (!started || closing || startJob?.isCompleted == false || stop != null ||
                     finishJob?.isCompleted == false || permissionAction != null) return@runOnUiThread
                 if (backups.inProgress) {
-                    message("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
+                    readerError("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
                     return@runOnUiThread
                 }
                 if (surah !in 1..114 || first !in 1..286 || last !in first..286) return@runOnUiThread
@@ -201,6 +219,7 @@ class MainActivity : Activity() {
     }
 
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+        verseTools.stop()
         evaluate("listenState('loading')")
         message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
         startJob = ui.launch {
@@ -223,7 +242,7 @@ class MainActivity : Activity() {
                         }
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
-                        message("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
+                        readerError("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
                         ui.launch { finishSession() }
                     }
                 }
@@ -251,7 +270,7 @@ class MainActivity : Activity() {
             } catch (failure: Exception) {
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 evaluate("listenState('idle')")
-                message("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
+                readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
             }
         }
     }
@@ -269,7 +288,7 @@ class MainActivity : Activity() {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                message("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
+                readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
                 evaluate("listenState('idle')")
             }
@@ -296,6 +315,8 @@ class MainActivity : Activity() {
         started = false
         web.keepScreenOn = false
         recordings.stopPlayback()
+        verseTools.stop()
+        verseTools.cancelImage()
         finishSession()
         super.onStop()
     }
@@ -320,7 +341,7 @@ class MainActivity : Activity() {
             if (started) runPermissionAction()
         } else {
             permissionAction = null
-            message("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
+            readerError("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
         }
     }
 

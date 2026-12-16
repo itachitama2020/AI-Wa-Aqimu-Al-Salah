@@ -2,4 +2,5 @@
     <cache-path name="backup" path="share-backup/" />
     <cache-path name="application" path="application/" />
     <files-path name="recordings" path="recordings/" />
+    <cache-path name="verse_cards" path="verse-cards/" />
 </paths>

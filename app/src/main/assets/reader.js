@@ -20,6 +20,7 @@ const editions = {
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
+  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy",
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
@@ -47,7 +48,10 @@ function normalize(input) {
     if (typeof input[name] === "string" && /^\d{1,3}:\d{1,3}:\d{1,3}$/.test(input[name]))
       result[name] = input[name];
   }
-  result.pronunciation = input.pronunciation === true;
+  result.pronunciation = input.speechDefaults === true && input.pronunciation === true;
+  result.colorReading = input.colorReading === true;
+  result.colorOmissions = input.colorOmissions === true;
+  if (["easy","short","words"].includes(input.commentary)) result.commentary=input.commentary;
   result.selection = validKey(input.selection) ? input.selection : null;
   if (Array.isArray(input.marks)) result.marks = [...new Set(input.marks.filter(validKey))];
   if (isRecord(input.notes)) {
@@ -117,6 +121,7 @@ function isHidden(){return state.hide || reviewActive();}
 function syncLight(){host?.keepAwake?.(state.awake && panel.hidden && !document.hidden);}
 document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
+  if (window.verseUI?.dismiss()) return true;
   if (panel.hidden) return false;
   if (panelBack) panelBack();
   else closeScreen();
@@ -125,7 +130,7 @@ function closeOpenPanel() {
 
 function save(value = state) {
   if (!stateReadable) {
-    notice("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
+    readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
     return false;
   }
   try {
@@ -134,7 +139,7 @@ function save(value = state) {
     else if (host.save(json) === false) throw Error("save");
     return true;
   } catch (_) {
-    notice("تعذر حفظ التغيير. حاول مرة أخرى.");
+    readerError("تعذر حفظ التغيير. حاول مرة أخرى.");
     return false;
   }
 }
@@ -154,17 +159,20 @@ function applyBackup(value) {
   render();
   notice("استُعيدت الإعدادات وبيانات القراءة.");
 }
+function readerError(text) {
+  if (!panel.hidden || !get("verseLayer").hidden) return notice(text);
+  openPanel("تعذّر إكمال العملية");
+  const reason=element("p",text);
+  reason.setAttribute("role","alert");body.append(reason);
+  button("العودة إلى المصحف",closeScreen,body,"primary");
+}
 function notice(text) {
-  const banner = get(!panel.hidden ? "panelStatus" : "status");
-  get("status").classList.add("status-empty");
-  get("panelStatus").textContent = "";
+  // Keep reader geometry and text completely free of notification bars.
+  if (panel.hidden) return;
+  const banner = get("panelStatus");
   banner.textContent = text;
-  banner.classList.remove("status-empty");
   clearTimeout(statusTimer);
-  statusTimer = setTimeout(() => {
-    banner.classList.add("status-empty");
-    banner.textContent = "";
-  }, 6500);
+  statusTimer = setTimeout(() => { banner.textContent = ""; },6500);
 }
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -191,9 +199,12 @@ function closeScreen() {
   syncLight();
   if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
   // The page might have changed while a settings screen was visible.
-  requestAnimationFrame(() => fitPage(reader.querySelector("svg")));
+  fitPage(reader.querySelector("svg"));
+  window.verseUI?.syncPage();
 }
 function openPanel(title, back = null) {
+  window.verseUI?.stop();
+  window.verseUI?.dismiss();
   if (panel.hidden) readerFocus = document.activeElement;
   clearTimeout(tapTimer);
   tapTimer = null;
@@ -211,6 +222,7 @@ function openPanel(title, back = null) {
   heading.focus({preventScroll:true});
 }
 function jump(page, key = null, keepReview = false) {
+  window.verseUI?.dismiss();
   if (!keepReview && !reviewActive() && pageNumber(page) === state.page &&
       (!key || key === keyFrom(current) || (!current && key === state.selection))) {
     closeScreen();
@@ -245,6 +257,7 @@ function refreshLabels() {
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
+  window.verseUI?.syncPage();
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
   get("hint").disabled = !isHidden();
@@ -253,6 +266,9 @@ function refreshLabels() {
 async function render() {
   refreshLabels();
   const request = ++generation;
+  reader.inert = true;
+  window.verseUI?.dismiss();
+  if (typeof tapTimer !== "undefined") {clearTimeout(tapTimer);tapTimer=null;}
   const directory = state.edition === "print" && !isHidden() && listener === "idle" && !current ? "hafs" : "tajweed";
   const mode = directory === "tajweed" && state.edition === "print" ? "mono" : state.edition;
   const file = "pages/" + directory + "/" + String(state.page).padStart(3, "0") + ".svg";
@@ -266,12 +282,13 @@ async function render() {
     content.dataset.page = String(state.page);
     reader.dataset.mode = mode;
     reader.replaceChildren(content);
+    reader.classList.remove("awaiting-mask");
     svgGroups = new Map(); wordGroups = new Map();
     if(directory==="tajweed") fixHeadings(content,state.page);
     mapWords(content, directory);
     fitPage(content);
     paint();
-    requestAnimationFrame(()=>{ if (content.isConnected) fitPage(content); });
+    window.verseUI?.syncPage();
   } catch (_) {
     if (request !== generation) return;
     const message = element("div");
@@ -280,6 +297,8 @@ async function render() {
     button("إعادة المحاولة", render, message);
     reader.replaceChildren(message);
     notice("تعذر عرض الصفحة.");
+  } finally {
+    if (request === generation) reader.inert = false;
   }
 }
 function readPage(path) {
@@ -312,6 +331,9 @@ function verseMenu(key, back = null) {
   openPanel(verseLabel(key), back);
   const verse = element("p", isHidden() ? "الكلمات مخفية" : Quran.verses[key]); verse.className = "verse"; body.append(verse);
   const options = row();
+  if(pageMap()[state.page].includes(key))button("أدوات الآية",()=>{
+    closeScreen();window.verseUI.open(key,innerWidth/2,innerHeight/2);
+  },options);
   button("سمّع من هذه الآية", () => { closeScreen(); start(key); }, options, "primary");
   button(state.marks.includes(key) ? "إزالة الفاصل" : "حفظ فاصل", () => {
     const marks = state.marks.includes(key) ? state.marks.filter((mark) => mark !== key) : [...state.marks, key];
@@ -356,7 +378,7 @@ function showList(name, keys) {
   openPanel(name, showMarks);
   for (const key of keys) {
     const line = row();
-    button(verseLabel(key), () => selectVerse(key), line);
+    button(verseLabel(key)+(state.notes[key]?" · "+state.notes[key]:""), () => selectVerse(key), line);
     const remove = button("إزالة", () => {
       const lists = {...state.lists, [name]: keys.filter((item) => item !== key)};
       if (commit({lists})) showList(name, lists[name]);
@@ -467,6 +489,21 @@ function choice(label, choices, selected, change) {
 }
 function showSettings() {
   openPanel("الإعدادات",null,true);
+  button("التفسير ومعاني الكلمات",()=>window.verseUI.library(),row(),"entry");
+  body.append(element("h3","التسميع"));
+  for (const [field,label] of [["colorOmissions","تلوين النسيان والتخطّي"],["colorReading","تلوين أخطاء القراءة"],["pronunciation","فحص النطق"]]){
+    const item=element("label",label);
+    item.className="feedback-option";
+    const toggle=element("input");
+    toggle.type="checkbox";
+    toggle.checked=state[field];
+    toggle.disabled=field==="pronunciation" && listener!=="idle";
+    toggle.onchange=()=>{
+      if(!commit({[field]:toggle.checked}))toggle.checked=state[field];
+      refreshLabels();paint();
+    };
+    item.append(toggle);body.append(item);
+  }
   choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(commit({ui}))refreshLabels();});
   body.append(element("h3","خلفية المصحف"));
   const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
@@ -658,6 +695,7 @@ function start(key, free = false) {
     if(!confirm("سيُحفظ آخر ١٠٠ تسجيل للتسميع على جهازك فقط. بدء التسميع؟"))return;
     host.service("audioNotice","seen");
   }
+  window.verseUI?.stop();
   const [surah, ayah] = key.split(":").map(Number);
   const last = allKeys.filter((item) => item.startsWith(surah + ":")).length;
   visited = new Set();
@@ -745,6 +783,8 @@ function layoutRows(svg) {
 function fitPage(svg){
   if (!svg || !panel.hidden || !reader.clientWidth || !reader.clientHeight) return;
   const print = reader.dataset.mode === "print";
+  const signature=[reader.clientWidth,reader.clientHeight,state.zoomed,state.spacing,print].join("/");
+  if (svg.dataset.fit === signature) return;
   // Keep a fixed frame per edition. Invisible verse hit areas and decorations
   // near the margins must never change the zoom factor between pages.
   const inset = state.zoomed ? (print ? 2 : 7) : 0;
@@ -760,16 +800,17 @@ function fitPage(svg){
     }
   }
   svg.setAttribute("viewBox",[inset,inset-extra/2,width,height+extra].join(" "));
+  svg.dataset.fit=signature;
 }
 if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);
 else window.addEventListener("resize",()=>fitPage(reader.querySelector("svg")));
 reader.onclick = event=>{
   if(suppressClick || event.target.closest("button"))return;
   const key=event.target.closest("[data-word-verse]")?.dataset.wordVerse;
-  if(tapTimer && Math.hypot(event.clientX-tapPoint.x,event.clientY-tapPoint.y)<48){
+  if(tapTimer && tapPoint.page===state.page && Math.hypot(event.clientX-tapPoint.x,event.clientY-tapPoint.y)<48){
     clearTimeout(tapTimer);tapTimer=null;commit({zoomed:!state.zoomed});fitPage(reader.querySelector("svg"));return;
   }
-  clearTimeout(tapTimer);tapPoint={x:event.clientX,y:event.clientY};
+  clearTimeout(tapTimer);tapPoint={x:event.clientX,y:event.clientY,page:state.page};
   tapTimer=setTimeout(()=>{tapTimer=null;if(validKey(key) && panel.hidden)verseMenu(key);},300);
 };
 reader.addEventListener("pointercancel",()=>{gesture=null;clearTimeout(tapTimer);tapTimer=null;});
@@ -792,7 +833,7 @@ get("awake").onclick=()=>{if(commit({awake:!state.awake}))refreshLabels();};
 get("pronounce").onclick=()=>{
   if(listener==="idle" && commit({pronunciation:!state.pronunciation})){
     refreshLabels();
-    notice(state.pronunciation?"فحص النطق مفعّل للجلسة التالية":"فحص النطق متوقف");
+
   }
 };
 get("hint").onclick = hint;
@@ -807,7 +848,7 @@ get("hide").onclick = () => { if(commit({hide:!isHidden()})){
       resetWords(state.selection||pageMap()[state.page][0]);
     }
     if(state.edition==="print" && listener==="idle") {
-      if(isHidden()) reader.replaceChildren();
+      if(isHidden())reader.classList.add("awaiting-mask");
       render();
     } else { refreshLabels();paint(); }
   } };
@@ -827,4 +868,4 @@ setInterval(() => {
 setupReview();
 resetWords(state.selection||pageMap()[state.page][0], true);
 render();
-if (!stateReadable) notice("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
+if (!stateReadable) readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
