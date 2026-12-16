@@ -280,6 +280,12 @@ const server=createServer(async (req,res)=>{
  showJuz();body.querySelectorAll(".picker button")[1].click();await shown(pageFor(Quran.juz[1]));
  check(state.selection===Quran.juz[1],"juz direct");
  showMenu();check(document.querySelector(".today-card")&&panel.classList.contains("full"),"goals");
+ showSettings();
+ const services=body.querySelectorAll(".settings-services button");
+ check(services.length===4,"separate settings actions");
+ for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
+ services[1].click();
+ check(body.querySelector("progress"),"direct updates");
  const download=(info)=>{
    Host.downloadState=()=>JSON.stringify(info);
    showUpdates();
@@ -295,7 +301,10 @@ const server=createServer(async (req,res)=>{
  download({percent:0,visible:true});
  download({percent:57,amount:"١٨٤ من ٣٢٣ م.ب.",visible:false});
  download({percent:100,visible:true});
- download({percent:-1,failed:true,visible:true});
+ download({percent:43,visible:true,retrying:"محاولة جديدة"});
+ check(body.textContent.includes("محاولة جديدة"),"retry status");
+ download({percent:-1,failed:true,visible:true,reason:"مساحة غير كافية"});
+ check(body.textContent.includes("مساحة غير كافية"),"failure details");
  download({percent:-1,ready:"v0.3.1",visible:true});
  check(body.querySelector(".primary").textContent.includes("تثبيت"),"primary install");
  showMenu();

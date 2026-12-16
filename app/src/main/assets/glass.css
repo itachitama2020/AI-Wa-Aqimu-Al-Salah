@@ -13,6 +13,8 @@
   --i-search:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%203a7%207%200%201%201%200%2014a7%207%200%201%201%200-14zm5%2012%206%206%22%2F%3E%3C%2Fsvg%3E");
   --i-star:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%201l3.2%203.2h4.6v4.6L23%2012l-3.2%203.2v4.6h-4.6L12%2023l-3.2-3.2H4.2v-4.6L1%2012l3.2-3.2V4.2h4.6z%20M12%207l5%205-5%205-5-5z%22%2F%3E%3C%2Fsvg%3E");
 }
+/* Off-screen rows stay searchable and scrollable in long indexes. */
+.navigator .picker>.entry{content-visibility:auto;contain-intrinsic-block-size:auto 26px}
 body[data-ui]{
  --shell:#f3eee3;--panel:#f8f5ed;--paper:#f7f2e6;--card:#fffef9;--ink:#15382e;
  --trim:#d1c8b7;--accent:#105744;--pale:#e0f0e6;--edge:#e2dccc;--muted:#496359;
@@ -246,4 +248,25 @@ main[data-theme=pistachio]{--paper:#f2f5e6;--ink:#211f18}
 main#reader svg path[data-rub]{
   fill:var(--rub)!important;stroke:var(--rub)!important;stroke-width:.36px!important;
   vector-effect:non-scaling-stroke;visibility:visible;pointer-events:none;stroke-linejoin:round
+}
+#panelBody .settings-services{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:6px
+}
+#panelBody .settings-services button{
+  display:grid;grid-template-columns:32px minmax(0,1fr) 12px;align-items:center;
+  gap:10px;text-align:start;min-height:56px;padding:8px 14px;
+  font-weight:600;line-height:1.5;color:var(--ink);background:var(--card);
+  border:1px solid var(--edge);border-radius:16px;box-shadow:var(--bloom)
+}
+#panelBody .settings-services button:active{background:var(--pale)}
+#panelBody .settings-services svg{
+  width:32px;height:32px;padding:5px;background:var(--pale);color:var(--accent);
+  border-radius:10px;stroke-width:1.8
+}
+#panelBody .settings-services button::after{
+  content:"";width:7px;height:7px;border:solid var(--muted);border-width:0 0 2px 2px;
+  transform:rotate(45deg)
+}
+@media(min-width:680px),(min-width:540px) and (max-height:380px){
+  #panelBody .settings-services{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

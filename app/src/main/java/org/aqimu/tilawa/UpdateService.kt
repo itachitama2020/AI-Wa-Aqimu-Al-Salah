@@ -61,12 +61,14 @@ internal object UpdateTransfer {
     val busy get() = claimed.get()
     @Volatile private var percent = -1
     @Volatile private var amount = ""
-    @Volatile private var failed = false
+    @Volatile private var failure = ""
+    @Volatile private var retrying = ""
 
     fun state(c: Context): String {
         val nm = c.getSystemService(NotificationManager::class.java)
-        return JSONObject().put("percent", percent).put("amount", amount).put("failed", failed)
-            .put("ready", ReaderJobs.ready(c)?.tag ?: "")
+        return JSONObject().put("percent", percent).put("amount", amount).put("failed", failure.isNotEmpty())
+            .put("reason",failure).put("retrying",retrying)
+            .put("ready", if (busy) "" else ReaderJobs.ready(c)?.tag ?: "")
             .put("visible", nm.areNotificationsEnabled() &&
                 nm.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
                 nm.getNotificationChannel("updates")?.importance != NotificationManager.IMPORTANCE_NONE)
@@ -95,7 +97,8 @@ internal object UpdateTransfer {
         if (!claimed.compareAndSet(false, true)) return
         val nm = c.getSystemService(NotificationManager::class.java)
         val service = c as? UpdateService
-        failed = false
+        failure = ""
+        retrying = ""
         amount = ""
         percent = 0
         try {
@@ -110,7 +113,10 @@ internal object UpdateTransfer {
             else if (nm.areNotificationsEnabled()) nm.notify(PROGRESS, builder.build())
             var last = 0L
             withContext(Dispatchers.IO) {
-                ReaderJobs.download(c, r) { bytes ->
+                ReaderJobs.download(c, r, { attempt, reason ->
+                    retrying = "$reason إعادة المحاولة $attempt من 3…"
+                }) { bytes ->
+                    if (bytes > 0) retrying = ""
                     val value = (bytes * 100 / r.size).toInt()
                     val now = SystemClock.elapsedRealtime()
                     if (value < 100 && now - last < 1000) return@download
@@ -121,23 +127,26 @@ internal object UpdateTransfer {
                     percent = value
                     val title = if (value == 100) "اكتمل التنزيل، جارٍ التحقق…"
                         else String.format(locale, "تنزيل التحديث %s · %d٪", r.tag, value)
-                    if (nm.areNotificationsEnabled()) nm.notify(PROGRESS,
-                        builder.setContentTitle(title).setContentText(amount).setProgress(100, value, false).build())
+                    runCatching {
+                        if (nm.areNotificationsEnabled()) nm.notify(PROGRESS,
+                            builder.setContentTitle(title).setContentText(amount).setProgress(100, value, false).build())
+                    }
                 }
             }
             currentCoroutineContext().ensureActive()
-            result(c, "التحديث ${r.tag} جاهز", "اضغط لفتح التحديثات وتثبيت النسخة.")
+            runCatching { result(c, "التحديث ${r.tag} جاهز", "اضغط لفتح التحديثات وتثبيت النسخة.") }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failed = true
-            result(c, "تعذر إكمال التحديث", "اضغط لفتح التحديثات ثم أعد المحاولة.")
+            failure = updateReason(e)
+            runCatching { result(c, "تعذر إكمال التحديث", failure) }
             throw e
         } finally {
             try {
                 if (service != null) service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
                 else nm.cancel(PROGRESS)
             } finally {
+                retrying = ""
                 percent = -1
                 claimed.set(false)
             }

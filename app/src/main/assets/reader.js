@@ -317,9 +317,8 @@ async function render() {
     if(!entry){
       // Ignore taps on the old text while still accepting a subsequent swipe.
       reader.classList.add("loading-page");
-      const svgText=await loadSource(file);
+      const svg=await loadSource(file);
       if(request!==generation)return;
-      const svg=new DOMParser().parseFromString(svgText,"image/svg+xml").documentElement;
       if(svg.localName!=="svg")throw Error("asset");
       const content=document.adoptNode(svg);
       content.setAttribute("aria-hidden","true");
@@ -357,8 +356,14 @@ function readPage(path) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("GET", path);
-    request.onload = () => request.responseText && (request.status === 0 || request.status === 200)
-      ? resolve(request.responseText) : reject(Error("page"));
+    // Preload and parse adjacent pages once, while the reader is idle.
+    request.responseType="document";
+    request.overrideMimeType("image/svg+xml");
+    request.onload = () => {
+      const svg=request.responseXML?.documentElement;
+      if(svg?.localName==="svg" && (request.status===0 || request.status===200))resolve(svg);
+      else reject(Error("page"));
+    };
     request.onerror = reject;
     request.send();
   });
@@ -555,7 +560,26 @@ function choice(label, choices, selected, change) {
 }
 function showSettings() {
   openPanel("الإعدادات",null,true);
-  button("التفسير ومعاني الكلمات",()=>window.verseUI.library(),row(),"entry");
+  const services=element("nav");
+  services.className="settings-services";
+  services.setAttribute("aria-label","خدمات التطبيق");
+  body.append(services);
+  const svgNS="http://www.w3.org/2000/svg";
+  for(const [label,open,d] of [
+    ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
+    ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
+    ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
+    ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"]
+  ]){
+    const item=button(label,open,services);
+    const icon=document.createElementNS(svgNS,"svg");
+    icon.setAttribute("viewBox","0 0 24 24");
+    icon.setAttribute("aria-hidden","true");
+    const line=document.createElementNS(svgNS,"path");
+    line.setAttribute("d",d);
+    icon.append(line);
+    item.prepend(icon);
+  }
   body.append(element("h3","التسميع"));
   for (const [field,label] of [["colorOmissions","تلوين النسيان والتخطّي"],["colorReading","تلوين أخطاء القراءة"],["pronunciation","فحص النطق"]]){
     const item=element("label",label);
@@ -593,9 +617,6 @@ function showSettings() {
     if(commit({spacing:mode==="auto"}))fitPage(reader.querySelector("svg"));
   });
   body.append(element("p","يُحفظ التباعد الأصلي في رسم حفص الموحّد. فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
-  button("النسخ الاحتياطي والاستعادة", showBackups, row(), "primary");
-  button("مشاركة التطبيق",showSharing,row());
-  button("التحديثات",showUpdates,row());
   body.append(element("p", "التسميع عبر Tilawa. نتائج النطق للمراجعة مع معلّم. يجري التعرف محليًا بعد تنزيل النموذج أول مرة."));
 }
 function backup(action) {
@@ -645,26 +666,27 @@ function showUpdates(){
   progress.setAttribute("aria-label","تنزيل تحديث التطبيق");
   body.append(status,progress);
   const install=button("تثبيت التحديث",()=>host?.service("install",""),row(),"primary");
-  const check=button("التحقق والتحديث الآن",()=>host?.service("check",""),row(),"primary");
+  const check=button("تحقّق ونزّل التحديث",()=>host?.service("check",""),row(),"primary");
   const note=element("p","بعض الإشعارات معطّلة. يمكنك متابعة التنزيل هنا.");
   body.append(note);
   const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
-  body.append(element("p","يستمر التنزيل اليدوي والتلقائي في الخلفية. بعد التحقق من الملف، اضغط على تثبيت التحديث ووافق في شاشة أندرويد."));
+  body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، اضغط على تثبيت التحديث ووافق في شاشة أندرويد."));
   function refreshDownload(){
     if(panel.hidden || !status.isConnected)return;
     const info=parse(host?.downloadState?.());
     const active=info.percent>=0;
-    const text=active?(info.percent===100?"جارٍ التحقق من الملف…":"جارٍ التنزيل في الخلفية"):
-      info.failed?"تعذر إكمال التحديث. تحقق من الاتصال والمساحة ثم أعد المحاولة.":
+    const text=active?info.retrying || (info.percent===100?"جارٍ التحقق من الملف…":"جارٍ التنزيل في الخلفية"):
+      info.failed?info.reason || "تعذّر إكمال التحديث. أعد المحاولة.":
       info.ready?"الإصدار "+info.ready+" جاهز للتثبيت.":"";
     if(phase.textContent!==text)phase.textContent=text;
-    amount.textContent=active?" "+arabic(info.percent)+"٪"+(info.amount?" · "+info.amount:""):"";
+    const detail=active?" "+arabic(info.percent)+"٪"+(info.amount?" · "+info.amount:""):"";
+    if(amount.textContent!==detail)amount.textContent=detail;
     status.hidden=!text;
     progress.hidden=!active;
     if(active)progress.value=info.percent;
     check.disabled=active;
     install.parentElement.hidden=active || !info.ready;
-    const label=info.failed && !active?"إعادة المحاولة":"التحقق والتحديث الآن";
+    const label=info.failed && !active?"إعادة المحاولة":"تحقّق ونزّل التحديث";
     if(check.textContent!==label)check.textContent=label;
     check.classList.toggle("primary",install.parentElement.hidden);
     if(info.ready)install.textContent="تثبيت التحديث "+info.ready;

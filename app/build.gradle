@@ -2,6 +2,36 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+
+// Keep the source SVGs available to desktop tools. Only the APK substitutes
+// their verified, lossless binary representation.
+def pageClasses = layout.buildDirectory.dir('pageTools')
+def packedPages = layout.buildDirectory.dir('packedPages')
+def readerAssets = layout.buildDirectory.dir('readerAssets')
+def compilePageTools = tasks.register('compilePageTools', JavaCompile) {
+    source files('../tools/PackPages.java', 'src/main/java/org/aqimu/tilawa/PageData.java')
+    classpath = files()
+    destinationDirectory.set(pageClasses)
+    options.release.set(17)
+}
+def packPages = tasks.register('packPages', JavaExec) {
+    dependsOn compilePageTools
+    classpath = files(pageClasses)
+    mainClass.set('PackPages')
+    def originals = file('src/main/assets/pages/tajweed')
+    args originals.absolutePath, packedPages.get().asFile.absolutePath
+    inputs.dir(originals)
+    inputs.files(pageClasses)
+    outputs.dir(packedPages)
+}
+def stageAssets = tasks.register('stageReaderAssets', Sync) {
+    dependsOn packPages
+    from('src/main/assets') { exclude 'pages/tajweed/**' }
+    from(packedPages) { into 'pages/tajweed' }
+    into(readerAssets)
+}
+android.sourceSets.main.assets.setSrcDirs([readerAssets])
+tasks.named('preBuild').configure { dependsOn stageAssets }
 android {
     namespace 'org.aqimu.tilawa'
     compileSdk 36
@@ -9,8 +39,8 @@ android {
         applicationId 'org.aqimu.tilawa'
         minSdk 26
         targetSdk 35
-        versionCode 13
-        versionName '0.7.1'
+        versionCode 14
+        versionName '0.7.2'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -35,6 +35,7 @@ class ReaderJobs : JobService() {
                         val mode = settings.getString("update","manual")
                         if (mode == "manual") return@withContext
                         val release = latest(this@ReaderJobs) ?: return@withContext
+                        if (ready(this@ReaderJobs)==release) return@withContext
                         ensureActive()
                         if (mode == "auto") UpdateTransfer.run(this@ReaderJobs, release)
                         else UpdateTransfer.available(this@ReaderJobs, release.tag)
@@ -136,28 +137,22 @@ class ReaderJobs : JobService() {
                             val release = withContext(Dispatchers.IO) { latest(a) }
                             if (UpdateTransfer.busy) return@launch
                             if (release==null) { say("لا يتوفر إصدار أحدث."); return@launch }
-                            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) return@launch
+                            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) {
+                                say("عُد إلى شاشة التحديثات واضغط التنزيل للمتابعة.")
+                                return@launch
+                            }
                             if (ready(a) == release) { say("التحديث جاهز للتثبيت."); return@launch }
-                            AlertDialog.Builder(a).setTitle("تحديث " + release.tag)
-                                .setMessage("تنزيل التحديث في الخلفية؟ الحجم " + release.size/1000000 + " ميغابايت.")
-                                .setPositiveButton("تنزيل") { _,_ ->
-                                    if (UpdateTransfer.busy) return@setPositiveButton
-                                    try {
-                                        a.startForegroundService(Intent(a,UpdateService::class.java)
-                                            .putExtra("release",release.pack()))
-                                        if (Build.VERSION.SDK_INT >= 33 &&
-                                            a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
-                                            a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)
-                                    } catch (_: Exception) {
-                                        say("تعذر بدء التنزيل. حاول مجددًا من شاشة التحديثات.")
-                                    }
-                                }
-                                .setNegativeButton("إلغاء",null).show()
+                            a.startForegroundService(Intent(a,UpdateService::class.java)
+                                .putExtra("release",release.pack()))
+                            say("بدأ تنزيل التحديث في الخلفية.")
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                                a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)
                         }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    say("تعذر إتمام العملية. تحقق من الاتصال والمساحة المتاحة.")
+                    say(if (key=="check") updateReason(e) else "تعذر إتمام العملية. تحقق من الاتصال والمساحة المتاحة.")
                 }
             }
         internal fun unpack(raw: String): Release {
@@ -207,7 +202,7 @@ class ReaderJobs : JobService() {
         private fun latest(c: Context): Release? {
             val conn = connection("https://api.github.com/repos/$REPO/releases/latest")
             val json = try {
-                if (conn.responseCode==404) return null
+                if (conn.responseCode != 200) throw httpFailure(conn.responseCode)
                 JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             } finally { conn.disconnect() }
             val tag = json.getString("tag_name")
@@ -235,33 +230,21 @@ class ReaderJobs : JobService() {
             return info.packageName==c.packageName && info.versionCode>app.versionCode &&
                 "v"+info.versionName==r.tag && !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(app.signatures)
         }
-        internal suspend fun download(c: Context, r: Release, progress: (Long) -> Unit) {
+        internal suspend fun download(c: Context, r: Release, retry: (Int,String) -> Unit, progress: (Long) -> Unit) {
             val target = target(c, r)
             if (!valid(c, target, r)) {
-                val temp = File(folder(c), "download.part")
-                val conn = connection(r.url)
-                try {
-                    conn.inputStream.use { input ->
-                        temp.outputStream().use { out ->
-                            val buf = ByteArray(65536)
-                            var total = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val n = input.read(buf)
-                                currentCoroutineContext().ensureActive()
-                                if (n < 0) break
-                                total += n
-                                check(total <= r.size)
-                                out.write(buf, 0, n)
-                                progress(total)
-                            }
-                        }
-                    }
-                    currentCoroutineContext().ensureActive()
-                    check(valid(c, temp, r))
-                    currentCoroutineContext().ensureActive()
-                    check(temp.renameTo(target))
-                } finally { conn.disconnect(); temp.delete() }
+                val temp = File(c.noBackupFilesDir, target.nameWithoutExtension + ".part.apk")
+                c.noBackupFilesDir.listFiles()?.filter { it!=temp &&
+                    it.name.matches(Regex("update-[0-9a-f]{64}[.]part[.]apk")) }?.forEach { it.delete() }
+                receiveUpdate(temp, r.size, { connection(r.url) }, progress, retry)
+                currentCoroutineContext().ensureActive()
+                progress(r.size)
+                if (!valid(c, temp, r)) {
+                    temp.delete()
+                    throw UpdateProblem("لم يطابق الملف بصمة الإصدار أو توقيع التطبيق. أعد التنزيل.")
+                }
+                currentCoroutineContext().ensureActive()
+                if (!temp.renameTo(target)) throw UpdateProblem("تعذر حفظ التحديث بعد التحقق. أعد المحاولة.")
             }
             prefs(c).edit().putString("ready", r.pack()).apply()
             folder(c).listFiles()?.filter { it != target && it.name.matches(Regex("update-[0-9a-f]{64}[.]apk")) }

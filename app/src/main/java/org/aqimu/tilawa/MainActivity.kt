@@ -94,7 +94,10 @@ class MainActivity : Activity() {
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
                 return try {
-                    WebResourceResponse(type, if (path.endsWith(".woff2")) null else "UTF-8", assets.open(path))
+                    val stream = if (path.startsWith("pages/tajweed/")) {
+                        assets.open("$path.bin").use { PageData.unpack(it).inputStream() }
+                    } else assets.open(path)
+                    WebResourceResponse(type, if (path.endsWith(".woff2")) null else "UTF-8", stream)
                 } catch (_: java.io.IOException) {
                     unavailableAsset()
                 }
