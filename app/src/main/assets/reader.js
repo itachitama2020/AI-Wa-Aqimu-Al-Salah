@@ -176,18 +176,22 @@ function closeOpenPanel() {
 
 // Navigation changes are cheap in memory. Batch the durable Android write
 // during successive swipes and flush it on background or before backup.
-let readerSaveTimer=null,unsaved=false;
-function queueReaderSave(){
+let readerSaveTimer=null,unsaved=false,pageSavePending=false;
+function queueReaderSave(pageChanged=false){
   unsaved=true;
-  // A single bounded checkpoint for continuous speech. Explicit saves,
-  // leaving the page, stopping and requesting a backup still flush immediately.
-  if(readerSaveTimer===null)readerSaveTimer=setTimeout(()=>save(),listener==="active"?3000:250);
+  // Promote a speech checkpoint on a page turn. Further swipes coalesce
+  // without extending the deadline or writing on every word.
+  if(pageChanged && !pageSavePending){
+    clearTimeout(readerSaveTimer);readerSaveTimer=null;
+    pageSavePending=true;
+  }
+  if(readerSaveTimer===null)readerSaveTimer=setTimeout(()=>save(),listener==="active" && !pageSavePending?3000:250);
 }
 function flushReaderSave(){return !unsaved || save();}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReaderSave();});
 window.addEventListener("pagehide",flushReaderSave);
 function save(value = state) {
-  clearTimeout(readerSaveTimer);readerSaveTimer=null;
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;pageSavePending=false;
   if (!stateReadable) {
     readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
     return false;
@@ -217,7 +221,7 @@ function applyBackup(value) {
     readerError("تعذّر قراءة بيانات النسخة المستعادة.");
     return;
   }
-  clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;pageSavePending=false;
   stateReadable = true;
   state = normalize(restored);
   pausedSession=null;
@@ -253,7 +257,9 @@ function button(text, action, parent = body, css = "") {
   const button = element("button", text);
   button.type = "button";
   button.className = css;
-  button.addEventListener("click", action);
+  button.addEventListener("click", function(event){
+    if(this.isConnected)action.call(this,event);
+  });
   parent.append(button);
   return button;
 }
@@ -261,7 +267,25 @@ function row() {
   const node = element("div"); node.className = "row"; body.append(node); return node;
 }
 let readerFocus,previewTimer;
+// A delayed WebView tap must belong to the same view in which it began.
+// Keyboard and accessibility activations do not have a physical pointer.
+let panelRevision=0,pressedView=null;
+document.addEventListener("pointerdown",event=>{
+  if(event.isPrimary)pressedView={revision:panelRevision,id:event.pointerId};
+},true);
+document.addEventListener("click",event=>{
+  const down=pressedView;
+  if(!down || !event.detail || event.pointerId===-1)return;
+  if(event.pointerId!=null && event.pointerId!==down.id)return;
+  pressedView=null;
+  if(down.revision!==panelRevision){
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+},true);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)panelRevision++;});
 function leavePanel(){
+  panelRevision++;
   // Detach the long index before a focused tab loses its navigator styles.
   if(panel.classList.contains("navigator"))body.querySelector(".picker")?.remove();
   window.cancelGoals?.();
@@ -354,7 +378,7 @@ function jump(page, key = null, keepReview = false, swipe = false) {
   }
   if (!keepReview || listener==="idle") closeScreen();
   render(keepRange);
-  queueReaderSave();
+  queueReaderSave(true);
 }
 function selectVerse(key) { jump(pageFor(key), key); }
 function refreshLabels() {
@@ -1054,9 +1078,10 @@ function showErrors() {
   }
 
 }
-let readerOrigin=null, pausedSession=null, stopIntent=null, activePassage=null;
+let pausedSession=null, stopIntent=null, activePassage=null;
 window.screenSleep=()=>{
-  if(readerOrigin && !stopIntent && !window.exam?.capturing())stopIntent="pause";
+  if(activePassage && !stopIntent && !window.exam?.capturing())stopIntent="pause";
+  flushReaderSave();
   clearWordLight();
   syncLight();
 };
@@ -1064,17 +1089,17 @@ window.stopRecitation=pause=>{
   if(!pause && pausedSession && listener==="idle" && !window.exam?.capturing()){
     // The recording and its activity were already closed at pause.
     host?.endPausedCue?.(state.sessionCue);
-    readerOrigin=pausedSession.origin;
+    activePassage=pausedSession;
     stopIntent="end";
     listenState("idle");
     return;
   }
-  if(!readerOrigin || stopIntent || !["active","loading"].includes(listener))return;
+  if(!activePassage || stopIntent || !["active","loading"].includes(listener))return;
   stopIntent=pause?"pause":"end";
   host.finishListening();
 };
 window.silencePause=id=>{
-  if(listener==="active" && readerOrigin && activePassage?.timeout &&
+  if(listener==="active" && activePassage?.timeout &&
       id && recordingPosition?.id===id)window.stopRecitation(true);
 };
 function start(key, free = false) {
@@ -1092,7 +1117,6 @@ function start(key, free = false) {
     resetWords(key);
   }
   const [surah, ayah] = key.split(":").map(Number);
-  readerOrigin=resume?.origin || {page:state.page,selection:state.selection};
   activePassage={key,free,timeout:state.silenceSeconds,hidden:isHidden() && resume?.hidden!==false};
   stopIntent=null;
   visited=new Set();
@@ -1116,7 +1140,6 @@ function listenState(value) {
   const testing=!!window.exam?.capturing();
   if(!testing && value!=="active")clearReplayView();
   if(!testing && value==="active")pausedSession=null;
-  let returned=false;
   if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
 
     for (const error of liveErrors.values()) state.tested[pageFor(error.key)] = "review";
@@ -1127,21 +1150,20 @@ function listenState(value) {
       logVoice([...visited],completed,activePassage?.hidden===true);
     }
   }
-  if(!testing && value==="idle" && readerOrigin){
+  if(!testing && value==="idle" && activePassage){
     // A pause ends the physical recording, not the reading position.
     // Preserve accepted words across segments so a page can still be completed.
     if(stopIntent==="pause" || (pausedSession && listener==="loading" && !stopIntent)){
-      pausedSession={...activePassage,origin:readerOrigin};
+      pausedSession=activePassage;
       practiceWords.gap=null;
       practiceWords.replay=null;
     }else{
       pausedSession=null;
-      returned=state.page!==readerOrigin.page;
-      state.page=readerOrigin.page;state.selection=readerOrigin.selection;
+      // End on the last actual page. Replay pages are display-only.
       resetWords(state.selection || pageMap()[state.page][0]);
     }
     pageSince=Date.now();lastBrowse=null;
-    readerOrigin=activePassage=stopIntent=null;
+    activePassage=stopIntent=null;
     save();
   }
   listener = value;
@@ -1152,7 +1174,7 @@ function listenState(value) {
   if(!testing){
     if(value==="active" && current && !pageMap()[state.page].includes(keyFrom(current))){
       jump(pageFor(keyFrom(current)),keyFrom(current),true);
-    }else if(returned || (state.edition==="print" && (value==="loading" || value==="idle")))render();
+    }else if(state.edition==="print" && (value==="loading" || value==="idle"))render();
     else {refreshLabels();paint();}
   }
   const mic = get("mic");

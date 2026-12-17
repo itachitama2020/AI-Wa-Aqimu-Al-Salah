@@ -4,6 +4,7 @@
 // page, disclosure cursor, or ordinary recitation evidence.
 (() => {
   let session=null, capture=null;
+  const visible=s=>!!s && s===session && !panel.hidden && s.root?.isConnected && s.root.parentNode===body;
   const node=(tag,css,text)=>{const el=element(tag,text);el.className=css;return el;};
   const percent=n=>arabic(n)+"٪";
   const coord=ref=>ref && [ref.surah,ref.ayah,ref.word].join(":");
@@ -12,6 +13,7 @@
     const title=get("panelTitle");
     title.textContent=text;panel.scrollTop=0;title.focus({preventScroll:true});
     const shell=node("div","exam");body.replaceChildren(shell);
+    session.root=shell;
     return shell;
   }
   function banner(title,text){
@@ -123,6 +125,7 @@
     a.prompt.scrollTop=a.prompt.scrollHeight;
   }
   function hintWord(){
+    if(!visible(session) || !session.attempt)return;
     const a=session.attempt;
     if(a.hints.size>=2 || capture?.intent || a.next>=a.q.tokens.length)return;
     a.hints.add(a.next);
@@ -130,7 +133,7 @@
     advance(a);
   }
   function record(){
-    if(capture || listener!=="idle" || document.hidden || !session?.attempt || !consent())return;
+    if(capture || listener!=="idle" || document.hidden || !visible(session) || !session.attempt || !consent())return;
     const s=session,a=s.attempt;
     if(a.next>=a.q.tokens.length)return settle(s,a,"complete");
     const [surah,first]=a.q.key.split(":").map(Number);
@@ -146,6 +149,7 @@
     catch(_){listenState("idle");message("تعذّر بدء التسميع. حاول مرة أخرى.");}
   }
   function stop(intent){
+    if(!visible(session) || !session.attempt || (capture && capture.s!==session))return;
     if(!capture)return settle(session,session.attempt,intent);
     if(capture.intent)return;
     capture.intent=intent;
@@ -153,6 +157,7 @@
     host.finishListening();
   }
   function leave(){
+    window.cancelReviewHold?.();
     if(!session)return;
     const s=session;session=null;
     if(capture && capture.s===s){
@@ -173,18 +178,18 @@
     if(!c)return;
     if(value==="idle"){
       capture=null;syncLight();
-      if(c.s===session)settle(c.s,c.a,c.intent || "pause");
-      else if(session?.attempt)update(session.attempt);
+      if(visible(c.s))settle(c.s,c.a,c.intent || "pause");
+      else if(visible(session) && session.attempt)update(session.attempt);
       return;
     }
-    if(c.s!==session)return;
+    if(!visible(c.s))return;
     if(value==="active")message("أستمع إليك…");
     if(value==="stopping" && !c.intent)message("جارٍ حفظ التسجيل…");
     update(c.a);
   }
   function event(e){
     const c=capture;
-    if(!c || c.s!==session)return;
+    if(!c || !visible(c.s))return;
     const {a}=c, {q}=a;
     const idx=ref=>a.index.get(coord(ref));
     if(e.type==="checker" && typeof e.id==="string"){
@@ -249,7 +254,7 @@
     if(i===a.q.tokens.length && !capture?.intent)stop("complete");
   }
   function settle(s,a,intent){
-    if(!s || s!==session || a!==s.attempt)return;
+    if(!visible(s) || a!==s.attempt)return;
     if(intent==="finish")return results();
     if((intent==="pause" || intent==="complete") && a.next<a.q.tokens.length){
       update(a);message("توقّف التسميع. يمكنك المتابعة من موضعك.");return;
@@ -294,7 +299,7 @@
     }
     root.append(passage);
     requestAnimationFrame(()=>{
-      if(!target?.isConnected)return;
+      if(!visible(s) || !target?.isConnected)return;
       passage.scrollTop+=target.getBoundingClientRect().top-passage.getBoundingClientRect().top-passage.clientHeight/3;
       if(innerHeight<=440)target.scrollIntoView({block:"center"});
     });

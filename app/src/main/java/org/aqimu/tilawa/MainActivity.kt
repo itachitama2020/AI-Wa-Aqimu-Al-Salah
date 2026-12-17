@@ -57,6 +57,9 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         if (UpdateTransfer.foreground === this) UpdateTransfer.foreground = null
+        // Android can pause before the WebView gets visibilitychange. Checkpoint
+        // a pending swipe/recitation without waiting for a suspended JS timer.
+        if (pageLoaded) evaluate("window.flushReaderSave?.()")
         // Screen-off can leave the activity paused before onStop arrives.
         if ((stop != null || startJob?.isActive == true) &&
             getSystemService(PowerManager::class.java)?.isInteractive == false)
@@ -419,8 +422,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Android activity back fallback for the local reader")
     override fun onBackPressed() {
-        web.evaluateJavascript("closeOpenPanel()") { handled ->
-            if (handled != "true") super.onBackPressed()
+        // A final back press can destroy the WebView. Wait for the synchronous
+        // save bridge before leaving, but keep normal panel back presses cheap.
+        web.evaluateJavascript("window.closeOpenPanel?.() || (window.flushReaderSave?.(), false)") { handled ->
+            if (handled != "true" && !closing && !isFinishing) super.onBackPressed()
         }
     }
 

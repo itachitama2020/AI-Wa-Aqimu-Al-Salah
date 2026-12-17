@@ -233,8 +233,10 @@ const server=createServer(async (req,res)=>{
  pos(113,1,1,{relocated:{from:ref(112,4,5),to:ref(113,1,1)}});
  check(current.surah===112 && current.word===5,"cross chapter relocation");
  pos(113,1,1,{observed:[{word:ref(113,1,1),per:0}]});check(current.surah===113 && current.word===1,"natural next chapter");
- get("endRecitation").click();await waitPage(1);
+ get("endRecitation").click();await waitPage(604);
+ check(state.page===604 && latest.page===604 && latest.selection==="113:1","final stop must retain actual page");
  check(!current && !state.lastWord && !state.shownThrough && !visible().length,"final clears position");
+ jump(1);await waitPage(1);
  get("hint").click();check(state.shownThrough==="1:1:1" && !state.lastWord,"off page hint");
  const firstPage=state.page;
  const groups=[{id:'test1',name:"اختبار",kind:'review',keys:["2:21","2:24"]}];

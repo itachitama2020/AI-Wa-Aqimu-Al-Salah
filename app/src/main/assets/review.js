@@ -5,17 +5,40 @@
   const order = (a,b) => ordinals.get(a) - ordinals.get(b);
   const types = {memorize:"حفظ جديد",review:"مراجعة"};
 
+  let pendingHold=null;
+  function cancelReviewHold(){pendingHold?.();}
   // A short touch never changes the page or starts a test. Suppress the
   // release click even when the new screen is already under the finger.
   function hold(control, action) {
-    let timer, origin;
-    const cancel=()=>{clearTimeout(timer);origin=null;};
     control.addEventListener("pointerdown",e=>{
-      if(!e.isPrimary || e.button!==0)return;
-      cancel();origin=e;
-      timer=setTimeout(()=>{
-        if(!control.isConnected || !control.getClientRects().length || document.hidden || control.disabled)return;
+      if(!e.isPrimary || e.button!==0 || document.hidden || control.disabled)return;
+      cancelReviewHold();
+      const readerControl=control===get("review");
+      if(readerControl!==panel.hidden)return;
+      const listeners=new AbortController();
+      const opts={capture:true,signal:listeners.signal};
+      function cancel(){
+        clearTimeout(timer);
+        listeners.abort();
+        if(pendingHold===cancel)pendingHold=null;
+      }
+      pendingHold=cancel;
+      // A second finger, a navigation or loss of capture invalidates the
+      // entire hold, even if the original button later reappears in place.
+      for(const name of ["pointerdown","pointerup","pointercancel","visibilitychange","keydown"])
+        document.addEventListener(name,cancel,opts);
+      for(const name of ["blur","pagehide"])window.addEventListener(name,cancel,{signal:listeners.signal});
+      for(const name of ["pointerleave","lostpointercapture","blur"])
+        control.addEventListener(name,cancel,{signal:listeners.signal});
+      document.addEventListener("pointermove",move=>{
+        if(move.pointerId===e.pointerId && Math.hypot(move.clientX-e.clientX,move.clientY-e.clientY)>12)cancel();
+      },opts);
+      const timer=setTimeout(()=>{
+        if(pendingHold!==cancel)return;
         cancel();
+        if(!control.isConnected || document.hidden || control.disabled || readerControl!==panel.hidden ||
+          control.closest("[inert],[hidden]") || !control.getClientRects().length)return;
+        if(e.isTrusted && !control.contains(document.elementFromPoint(e.clientX,e.clientY)))return;
         const consume=e=>{
           cleanup();
           if(e.detail){e.preventDefault();e.stopImmediatePropagation();}
@@ -31,10 +54,6 @@
         action();
       },550);
     });
-    control.addEventListener("pointermove",e=>{
-      if(origin && Math.hypot(e.clientX-origin.clientX,e.clientY-origin.clientY)>12)cancel();
-    });
-    for(const name of ["pointerup","pointercancel","pointerleave","blur"])control.addEventListener(name,cancel);
     control.addEventListener("contextmenu",e=>e.preventDefault());
   }
   function setupReview(){
@@ -275,5 +294,5 @@
     body.insertBefore(clear,tools);
     count();setMode(mode);
   }
-  Object.assign(window,{setupReview,showReviewGroups,addReviewGroup});
+  Object.assign(window,{setupReview,showReviewGroups,addReviewGroup,cancelReviewHold});
 })();
