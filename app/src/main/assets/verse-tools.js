@@ -387,6 +387,7 @@
     native("play",{key,source:p.source},(kind,text)=>{
       if(play!==p || kind==="playing")return;
       if(kind==="ended"){
+        window.creditListening?.(key);
         if(p.each && ++p.repeat>p.each){
           p.repeat=1;p.index++;
           if(p.index===p.keys.length){

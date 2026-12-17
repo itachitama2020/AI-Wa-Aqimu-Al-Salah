@@ -13,7 +13,12 @@ module.exports=async function reviewGoals(page){
      showMenu();tap("＋ إضافة خطة");check(fits(),"new goal");
      body.querySelector(".goal-suggestions button").click();check(fits(),"editor");
      tap("حفظ");const p=state.activity.plans[0];check(p.days===32 && p.repeat,"preset");
-     check(fits(),"menu");tap("⋯");tap("التفاصيل");check(fits(),"details");
+     check(fits(),"menu");
+     const ayah=body.querySelector(".goal-ayah .goal-open");
+     check(ayah && !body.querySelector(".goal-more"),"separate daily ayah");
+     ayah.click();check(state.selection===ayah.dataset.verse && state.page===pageFor(state.selection),"daily verse exact");
+     showMenu();tap("عرض الكل");check(!body.querySelector(".goal-ayah"),"goals only");
+     body.querySelector(".goal-view").click();check(fits(),"details");
      const hero=body.querySelector(".goal-overview");
      check([...getComputedStyle(hero).backgroundColor.matchAll(/\d+/g)].slice(0,3).every(n=>Number(n[0])<130),"goal contrast");
      tap("إضافة قراءة خارج التطبيق");tap("حفظ القراءة");
@@ -40,14 +45,51 @@ module.exports=async function reviewGoals(page){
      tap("حفظ");
      logVoice([604],[604],true);
      check(state.activity.plans[0].done[0]===604,"shared page");
-     showMenu();tap("⋯");tap("تعديل");
+     showMenu();tap("عرض الكل");body.querySelector('[aria-label="تعديل '+state.activity.plans[0].name+'"]').click();
      for(const x of body.querySelectorAll(".goal-bounds>div select"))x.value="114";
      const prompt=window.confirm;
      try {window.confirm=()=>true;tap("حفظ");} finally {window.confirm=prompt;}
      check(!state.activity.plans[0].done.length,"different verses on same page");
+     showMenu();tap("＋ إضافة خطة");
+     [...body.querySelectorAll(".goal-suggestions button")].find(b=>b.textContent.includes("النبوي")).click();
+     tap("حفظ");check(state.activity.plans[0].manzil,"prophetic weekly goal");
+     for(const [i,surah] of [1,5,10,17,26,37,50,1].entries()){
+       const date=new Date();date.setDate(date.getDate()-i);
+       state.activity.plans[0].startDay=[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+       showMenu();body.querySelector(".goal-manzil .goal-open").click();
+       check(state.selection===surah+":1","weekly boundaries "+i);
+     }
      closeScreen()
     });
   }
+  await require('./goal-unit-test.cjs')(page);
+  await page.evaluate(async()=>{
+    const check=(ok,label)=>{if(!ok)throw Error("advanced goal: "+label);};
+    const plan={id:"strict",kind:"تلاوة",name:"مثال",from:1,to:2,ranges:"p1-2",daily:1,days:127,done:[],strict:true,listen:true,noVoice:true};
+    state.activity={active:plan.id,plans:[plan],history:[],totals:{}};
+    const active=()=>state.activity.plans[0];
+    logVoice([1],[1],true);
+    check(!active().done.length,"disabled voice");
+    pageMap()[2].forEach(creditListening);
+    check(!active().done.length,"out of order");
+    pageMap()[1].slice(1).forEach(creditListening);
+    check(!active().done.length,"incomplete listening");
+    creditListening(pageMap()[1][0]);
+    check(active().done.join()==="1","listening complete");
+    pageMap()[2].forEach(creditListening);
+    check(active().done.join()==="1,2" && active().cycles?.length===1,"completed cycle");
+    showPlans();body.querySelector(".goal-tools").click();
+    const edit=body.querySelector('[aria-label="تعديل مثال"]');
+    check(edit.offsetHeight>0,"reveal edit");edit.click();
+    const preview=body.querySelectorAll("details.goal-options")[1];
+    preview.open=true;
+    await new Promise(r=>setTimeout(r,35));
+    check(preview.querySelectorAll("p").length===2,"sessions preview");
+    closeScreen();
+    state.activity={active:plan.id,plans:[{...plan,noVoice:false,autoCycle:true}],history:[],totals:{}};
+    logVoice([1,2],[1,2],true);
+    check(!active().done.length && active().cycles?.length===1,"restart");
+  });
  }finally{
    await page.evaluate(()=>document.documentElement.style.removeProperty("font-size"));
    if(viewport)await page.setViewportSize(viewport);

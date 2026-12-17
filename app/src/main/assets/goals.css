@@ -11,18 +11,20 @@
 .today-card .goal-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .today-card .goal-head h3{margin:10px 0}
 .today-card button{border:0;background:transparent;color:var(--accent);padding:4px}
-.today-card .goal-line{display:grid;grid-template-columns:minmax(0,1fr) 48px;align-items:center;touch-action:pan-y;border-top:1px solid var(--trim)}
-.today-card .goal-open{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;text-align:start;padding-block:10px;align-items:center}
-.today-card .goal-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
-.today-card .goal-score{
-  font-size:.85rem;max-width:34vw;background:#ffffff14;
-  border-radius:12px;padding:3px 7px;line-height:1.55;font-variant-numeric:tabular-nums;
+.today-card :is(.goal-line,.goal-ayah){margin-block:9px;min-width:0;touch-action:pan-y}
+.today-card .goal-open{
+  display:grid;grid-template-columns:40px minmax(0,1fr) 24px;grid-template-rows:auto auto 5px;
+  width:100%;padding:8px 0 0;overflow:hidden;gap:2px 7px;align-items:center;
+  text-align:start;background:#effffa12;border:1px solid #ffffff32;border-radius:14px;
 }
-.today-card [data-status=done] .goal-score{color:#063c32;background:#a8efd0}
-.today-card [data-status=rest] .goal-score{color:var(--pearl)}
-.today-card progress{grid-column:1/-1;height:6px;min-width:0;align-self:end}
-.today-card .goal-more{font-size:1.35rem}
-.today-card .goal-more[aria-expanded=true]{background:var(--paper)}
+.today-card .goal-open[aria-current=true]{border-color:#ffdf9b9c;background:#fff5c312}
+.today-card .goal-icon{grid-column:1;grid-row:1/3;font-size:.89rem;border-radius:50%;margin-inline-start:4px;display:grid;place-items:center;background:#0002;min-height:36px}
+.today-card .goal-chevron{grid-column:3;grid-row:1/3;direction:ltr;text-align:center;font-size:1.6rem}
+.today-card .goal-name{grid-column:2;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.today-card .goal-detail{grid-column:2;grid-row:2;color:var(--pearl);font-size:.81rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.65;padding-bottom:5px}
+.today-card progress{grid-column:1/-1;grid-row:3;height:5px;width:100%;min-width:0;align-self:end}
+.today-card [data-status=done] .goal-icon{color:#063c32;background:#a8efd0}
+.today-card .goal-ayah .goal-icon,.today-card .goal-manzil .goal-icon{font-size:1.3rem}
 .today-card .goal-actions:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;padding-block-end:8px}
 .today-card .goal-actions button{flex:1;background:var(--paper);font-size:.9rem}
 .today-card .goal-add{border-top:1px solid var(--trim);border-radius:0;width:100%}
@@ -33,7 +35,7 @@
 .today-card .goal-batch{color:inherit}
 
 
-.today-card .goal-detail{grid-column:1/-1;color:var(--pearl);font-size:.83rem;line-height:1.6;overflow-wrap:anywhere}
+
 #panelBody :where(.goal-overview,.goal-summary,.goal-bounds,.goal-suggestions button){
   min-width:0;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:16px;
   background:var(--card);padding:14px;margin-block:10px;color:var(--ink);line-height:1.65;
@@ -64,3 +66,16 @@
 .goal-week [data-level=partial] span{background:linear-gradient(0deg,#e2ac37 max(8%,var(--ratio)),var(--trim) 0)}
 .goal-week [data-level=miss] span{background:#cc6054}
 @media(max-width:370px){.goal-week{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.goal-options{margin:12px 0;border:1px solid var(--trim);border-radius:16px;background:var(--card);padding:4px 12px}
+.goal-options summary{cursor:pointer;padding:14px 0;font-weight:bold;color:var(--accent)}
+.goal-options label[hidden]{display:none}
+.goal-preview{border-inline-start:3px solid var(--accent);padding-inline-start:12px}
+.goal-preview p{margin:6px 0 12px;line-height:1.8}
+#panelBody .goal-suggestions:has(.goal-tools){position:relative}
+#panelBody .goal-suggestions .goal-view{padding-inline-end:56px;touch-action:pan-y}
+#panelBody .goal-suggestions button.goal-tools{
+  width:48px;height:48px;position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);
+  display:grid;place-content:center;margin:0;padding:0;font-size:1.4rem;background:transparent;color:var(--accent);border:none;
+}
+#panelBody .goal-suggestions .goal-tools[aria-expanded=true]{background:var(--gleam)}
+.goals-archive summary{padding-block:13px;cursor:pointer;color:var(--accent)}

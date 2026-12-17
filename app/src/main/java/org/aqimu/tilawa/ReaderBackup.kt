@@ -161,8 +161,8 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     private fun activity(value: Any): JSONObject? {
         val data = value as? JSONObject ?: return null
         val id = Regex("[a-zA-Z0-9]{0,40}")
-        val mode = setOf("browse", "voice", "manual")
-        val bucket = Regex("[0-9]{4}-(0[1-9]|1[0-2])[|](browse|voice|manual)[|][^|]{1,40}[|][a-zA-Z0-9]{0,40}")
+        val mode = setOf("browse", "voice", "manual", "listen")
+        val bucket = Regex("[0-9]{4}-(0[1-9]|1[0-2])[|](browse|voice|manual|listen)[|][^|]{1,40}[|][a-zA-Z0-9]{0,40}")
         fun entry(raw: Any, plan: Boolean): JSONObject {
             val item = raw as JSONObject
             val from = requireNotNull(integer(item.opt("from"), 1L..604L))
@@ -174,15 +174,32 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             require(id.matches(ref) && (!plan || ref.isNotEmpty()))
             return JSONObject().put(field, ref).put("kind", kind).put("from", from).put("to", to).apply {
                 if (plan) {
-                    if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..604L)))
-                    for (key in listOf("archived", "repeat", "memory", "browse", "anyAmount")) {
+                    // Older goals count pages. A page can hold several complete
+                    // surahs, so daily units are not bounded by the page span.
+                    val unit = if (item.has("unit")) item.get("unit") as String else "p"
+                    val limit = requireNotNull(goalLimits[unit])
+                    if (item.has("unit")) put("unit", unit)
+                    if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..limit.toLong())))
+                    if (item.has("partialUnits")) {
+                        // All 114 one-based surah IDs with dates, separators and no trailing comma.
+                        val progress = requireNotNull(boundedText(item.get("partialUnits"), 1601))
+                        validatePartialUnits(progress, limit)
+                        put("partialUnits", progress)
+                    }
+                    for (key in goalFlags) {
                         if (item.has(key)) put(key, item.get(key) as Boolean)
+                    }
+                    if (item.has("cycles")) {
+                        val cycles = item.get("cycles") as JSONArray
+                        require(cycles.length() <= 10)
+                        for (index in 0 until cycles.length()) requireGoalDay(cycles.get(index) as String)
+                        put("cycles", cycles)
                     }
                     if (item.has("days")) put("days", requireNotNull(integer(item.opt("days"), 0L..127L)))
                     for (key in listOf("startDay", "until")) {
                         if (!item.has(key)) continue
                         val day = requireNotNull(boundedText(item.get(key), 10))
-                        require(day.length == 10 && java.time.LocalDate.parse(day).toString() == day)
+                        requireGoalDay(day)
                         put(key, day)
                     }
                     if (item.has("ranges")) {
@@ -274,6 +291,21 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     }
 
     private companion object {
+        val goalLimits = mapOf("p" to 604, "s" to 114, "j" to 30, "h" to 60)
+        val goalFlags = listOf("archived", "repeat", "memory", "browse", "anyAmount", "manzil",
+            "strict", "noVoice", "noManual", "listen", "autoCycle")
+        fun requireGoalDay(day: String) {
+            require(day.length == 10 && java.time.LocalDate.parse(day).toString() == day)
+        }
+        fun validatePartialUnits(progress: String, limit: Int) {
+            if (progress.isEmpty()) return
+            val seen = mutableSetOf<Int>()
+            for (token in progress.splitToSequence(',')) {
+                val id = requireNotNull(token.substringBefore(':').toIntOrNull())
+                require(id in 1..limit && token.startsWith("$id:") && seen.add(id) && seen.size <= 114)
+                requireGoalDay(token.substringAfter(':'))
+            }
+        }
         val goalRange = Regex("[psjh][0-9]{1,3}-[0-9]{1,3}")
         val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night")
         val editions = setOf("print", "color", "mono")
