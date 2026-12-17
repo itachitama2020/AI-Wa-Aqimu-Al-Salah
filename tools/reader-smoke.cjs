@@ -331,10 +331,18 @@ const server=createServer(async (req,res)=>{
    check(state.page===321 && panel.hidden && !reader.querySelector("svg") && reader.getAttribute("aria-busy")==="true","stale distant page");
    jump(520);await shown(520);
    const late=pendingPages.get(pagePath(pageDirectory(),321));
-   release();await late;
+   release();await late?.request;
    check(reader.querySelector("svg")?.dataset.page==="520" && !reader.hasAttribute("aria-busy"),"late page replaced newer selection");
    jump(321);await shown(321);
    jump(604);await shown(604);
+   const aborted=[];
+   readPage=(file,signal)=>new Promise((_,reject)=>signal.addEventListener("abort",()=>{
+     aborted.push(file);reject(Error("cancelled"));
+   }));
+   for(const file of ["a","b","c","a","d"])loadSource(file);
+   check(pendingPages.size===3 && aborted.join(",")==="b","discard obsolete loads, keep recently requested page");
+   for(const entry of pendingPages.values())entry.controller.abort();
+   pendingPages.clear();
  } finally {readPage=originalRead;}
  showSettings();
  const palette=[...body.querySelectorAll(".swatches button")];

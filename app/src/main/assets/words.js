@@ -471,8 +471,7 @@ function engineEvent(raw) {
     }
     if(earlier && typeof rememberRecording==="function" && best.per===0 && !relocation)
       rememberRecording(key,key);
-    // Missing words remain individually retryable inside the acquired
-    // passage. No need to materialize a potentially large list of omissions.
+    // A skipped word remains individually retryable without moving the anchor.
     const missed=earlier && position>=orderOf(w.first) && !w.evidence.has(token);
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
@@ -483,6 +482,14 @@ function engineEvent(raw) {
     if (repeated || (w.through && following(w.through) === token)) cursor = token;
     if (!cursor) return;
     if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
+    // Bound each automatic gap, never the number of gaps. Only a precise
+    // contiguous span or a corroborated observation can prove earlier words.
+    // Neither a nearby page nor a replay endpoint is evidence for its middle.
+    const confirms=supportsPrevious || (local && continuous && gap.heard===token && clear);
+    if(cursor!==token){
+      const firstEvidence=confirms ? (gap.prior?.[0] || gap.heard) : exactRun ? spanStart : token;
+      if(orderOf(firstEvidence)>orderOf(cursor) && following(cursor)!==firstEvidence)return;
+    }
     const overlaps = w.replay && anchor && spanStart && tokenOf(best.span?.end)===token &&
       best.span.start.surah===current.surah && orderOf(spanStart)<=orderOf(anchor);
     // A slightly imperfect match can locate the endpoint of a resumed
@@ -496,10 +503,9 @@ function engineEvent(raw) {
     // explicit overlap with the unread text, never the gap before it.
     if (exactRun && orderOf(cursor)<position) {
       if(orderOf(spanStart)>orderOf(cursor)){
-        if(supportsPrevious && following(gap.heard)===spanStart){
-          if(gap.prior)steps.push(...gap.prior);
-          steps.push(gap.heard);
-        }
+        if(confirms && gap.prior)
+          steps.push(...gap.prior.filter(t=>orderOf(t)<orderOf(spanStart)));
+        if(supportsPrevious && following(gap.heard)===spanStart)steps.push(gap.heard);
         cursor=spanStart;
       }
       while (cursor && cursor !== token) {
@@ -509,12 +515,11 @@ function engineEvent(raw) {
     }
     if (cursor !== token) {
       if (steps.length || relocation || !usable || event.withdrawn?.length) return;
-      if (supportsPrevious || (local && continuous && gap.heard===token && clear)) {
+      if (confirms) {
         if (gap.prior) steps.push(...gap.prior);
         if (supportsPrevious) steps.push(gap.heard);
       } else if (!local || !clear) {
-        // A distant position or a less certain word needs its actual
-        // successor. Duplicate packets cannot corroborate a distant jump.
+        // Keep only a possible single omission for the following packet.
         w.gap={expected:w.next,heard:token};
         return;
       }

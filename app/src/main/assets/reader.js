@@ -176,22 +176,24 @@ function closeOpenPanel() {
 
 // Navigation changes are cheap in memory. Batch the durable Android write
 // during successive swipes and flush it on background or before backup.
-let readerSaveTimer=null,unsaved=false,pageSavePending=false;
+let readerSaveTimer=null,unsaved=false,pageSaveDeadline=0;
 function queueReaderSave(pageChanged=false){
   unsaved=true;
-  // Promote a speech checkpoint on a page turn. Further swipes coalesce
-  // without extending the deadline or writing on every word.
-  if(pageChanged && !pageSavePending){
-    clearTimeout(readerSaveTimer);readerSaveTimer=null;
-    pageSavePending=true;
+  // Coalesce swipes until quiet, with a bounded checkpoint for long runs.
+  if(pageChanged){
+    const now=performance.now();
+    if(!pageSaveDeadline)pageSaveDeadline=now+2000;
+    clearTimeout(readerSaveTimer);
+    readerSaveTimer=setTimeout(()=>save(),Math.max(0,Math.min(450,pageSaveDeadline-now)));
+  }else if(readerSaveTimer===null){
+    readerSaveTimer=setTimeout(()=>save(),listener==="active"?3000:250);
   }
-  if(readerSaveTimer===null)readerSaveTimer=setTimeout(()=>save(),listener==="active" && !pageSavePending?3000:250);
 }
 function flushReaderSave(){return !unsaved || save();}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReaderSave();});
 window.addEventListener("pagehide",flushReaderSave);
 function save(value = state) {
-  clearTimeout(readerSaveTimer);readerSaveTimer=null;pageSavePending=false;
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;pageSaveDeadline=0;
   if (!stateReadable) {
     readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");
     return false;
@@ -221,7 +223,7 @@ function applyBackup(value) {
     readerError("تعذّر قراءة بيانات النسخة المستعادة.");
     return;
   }
-  clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;pageSavePending=false;
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;pageSaveDeadline=0;
   stateReadable = true;
   state = normalize(restored);
   pausedSession=null;
@@ -417,11 +419,21 @@ function pagePath(directory,page){
   return "pages/"+directory+"/"+String(page).padStart(3,"0")+".svg";
 }
 function loadSource(file){
-  if(pendingPages.has(file))return pendingPages.get(file);
-  const request=readPage(file);
-  pendingPages.set(file,request);
-  request.catch(()=>{if(pendingPages.get(file)===request)pendingPages.delete(file);});
-  if(pendingPages.size>3)pendingPages.delete(pendingPages.keys().next().value);
+  if(pendingPages.has(file)){
+    const entry=pendingPages.get(file);
+    pendingPages.delete(file);pendingPages.set(file,entry);
+    return entry.request;
+  }
+  const controller=new AbortController();
+  const request=readPage(file,controller.signal);
+  const entry={request,controller};
+  pendingPages.set(file,entry);
+  request.catch(()=>{if(pendingPages.get(file)===entry)pendingPages.delete(file);});
+  if(pendingPages.size>3){
+    const [oldest,stale]=pendingPages.entries().next().value;
+    pendingPages.delete(oldest);
+    stale.controller.abort();
+  }
   return request;
 }
 function pageDirectory(){
@@ -495,9 +507,10 @@ async function render(keepRange=false) {
     }
   }
 }
-function readPage(path) {
+function readPage(path,signal) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
+    signal?.addEventListener("abort",()=>request.abort(),{once:true});
     request.open("GET", path);
     // Preload and parse adjacent pages once, while the reader is idle.
     request.responseType="document";

@@ -24,8 +24,28 @@ def packPages = tasks.register('packPages', JavaExec) {
     inputs.files(pageClasses)
     outputs.dir(packedPages)
 }
+// Derive the compact save validator from the same text as the reader.
+def verseCounts = layout.buildDirectory.file('verseIndex/verse-counts.txt')
+def indexVerses = tasks.register('indexVerses') {
+    def source = file('src/main/assets/quran.js')
+    inputs.file(source)
+    outputs.file(verseCounts)
+    doLast {
+        def json = source.getText('UTF-8').trim().replaceFirst('^const Quran = ', '').replaceFirst(';$', '')
+        def keys = new groovy.json.JsonSlurper().parseText(json).verses.keySet()
+        def counts = (1..114).collect { chapter ->
+            int n = 0
+            while (keys.contains(chapter.toString() + ':' + (n + 1))) n++
+            assert n > 0
+            n
+        }
+        assert counts.sum() == 6236 && keys.size() == 6236
+        verseCounts.get().asFile.setText(counts.join(','), 'UTF-8')
+    }
+}
 def stageAssets = tasks.register('stageReaderAssets', Sync) {
-    dependsOn packPages
+    dependsOn packPages, indexVerses
+    from(verseCounts)
     from('src/main/assets') { exclude 'pages/tajweed/**' }
     from(packedPages) { into 'pages/tajweed' }
     into(readerAssets)
@@ -39,8 +59,8 @@ android {
         applicationId 'org.aqimu.tilawa'
         minSdk 26
         targetSdk 35
-        versionCode 24
-        versionName '0.8.2'
+        versionCode 25
+        versionName '0.8.3'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

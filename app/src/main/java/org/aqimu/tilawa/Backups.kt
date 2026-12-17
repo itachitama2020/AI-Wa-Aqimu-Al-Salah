@@ -304,12 +304,17 @@ class Backups(
 }
 
 private fun readerArchive(context: Context): ReaderBackup {
-    val verses by lazy {
-        val source = context.assets.open("quran.js").bufferedReader().use { it.readText() }
-        JSONObject(source.trim().removePrefix("const Quran = ").removeSuffix(";"))
-            .getJSONObject("verses").keys().asSequence().toSet()
+    val counts by lazy {
+        context.assets.open("verse-counts.txt").bufferedReader().use { input ->
+            input.readText().split(',').map(String::toInt)
+        }
     }
-    return ReaderBackup { it in verses }
+    return ReaderBackup { key ->
+        val chapter = key.substringBefore(':').toIntOrNull()
+        val verse = key.substringAfter(':', "").toIntOrNull()
+        chapter != null && verse != null && chapter in 1..counts.size &&
+            verse in 1..counts[chapter - 1] && key == "$chapter:$verse"
+    }
 }
 
 private fun AuthorizationResult.drive(): PrivateDrive? {

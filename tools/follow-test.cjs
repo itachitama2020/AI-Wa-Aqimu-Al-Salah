@@ -11,8 +11,10 @@ module.exports=async page=>{
    throw Error("didn't render "+n+" actual "+displayPage());
   };
   let timeMs=0;
-  const speak=(key,n)=>{const [surah,ayah]=key.split(":").map(Number);
-    engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,observed:[{word:{surah,ayah,word:n},per:0}]}));
+  const speak=(key,n,from)=>{const [surah,ayah]=key.split(":").map(Number);
+    const word={surah,ayah,word:n};
+    const span=from===undefined?undefined:{start:{surah,ayah,word:from},end:word};
+    engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,observed:[{word,span,per:0}]}));
   };
   const color=t=>reader.querySelector('[data-token="'+t+'"]')?.dataset.feedback;
   for(const edition of ["color","mono","print"]){
@@ -43,6 +45,27 @@ module.exports=async page=>{
    check(state.page===49 && color("2:283:8")==="here","follow after swipe");
    jump(312);speak("2:283",8);await at(49);
    check(state.page===49 && state.lastWord==="2:283:8","return on repeated anchor");
+   // Missing one observation per gap is recoverable as often as needed.
+   // The skipped words are disclosed, never credited as directly heard.
+   const marker=n=>"2:283:"+n;
+   const anchored=n=>state.lastWord===marker(n) && current.word===n &&
+     color(marker(n))==="here" && practiceWords.next===marker(n+1) &&
+     reader.querySelector('[data-token="'+marker(n+1)+'"].word-hidden');
+   speak("2:283",9);speak("2:283",10);
+   for(const n of [12,14]){
+    speak("2:283",n);
+    check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&
+      reader.querySelector('[data-token="'+marker(n-1)+'"]:not(.word-hidden)'),"isolated gap "+n);
+   }
+   for(const [n,from] of [[17],[18],[19,17],[21,20]]){
+    speak("2:283",n,from);
+    check(anchored(14) && !practiceWords.correct.has(marker(n)) &&
+      !reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"two-word gap bridged "+n);
+   }
+   for(const n of [16,18,20,22,24,26,28,30]){
+    speak("2:283",n);
+    check(anchored(n) && !practiceWords.correct.has(marker(n-1)),"isolated gap recovery "+n);
+   }
    get("endRecitation").click();
    state.hide=false;state.replayMask=false;
    jump(2);await at(2);get("mic").click();await at(2);
@@ -62,7 +85,10 @@ module.exports=async page=>{
    speak("2:2",1);get("hide").click();get("hide").click();
    check(color("2:2:1")==="echo" && color("2:2:6")==="here","eye retained echo");
    speak("2:2",7);check(color("2:2:7")==="here","continue after toggle");
-   speak("2:5",wordCount("2:5"));await at(3);
+   for(const key of ["2:3","2:4","2:5"]){
+    for(let n=1;n<=wordCount(key);n++)speak(key,n);
+   }
+   await at(3);
    check(!reader.querySelector(".word-hidden") && state.page===3,"unmasked auto turn");
    get("endRecitation").click();
   }

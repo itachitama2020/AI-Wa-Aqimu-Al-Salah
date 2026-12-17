@@ -36,7 +36,8 @@ send(ref(10));
 send(ref(18),ref(1),{expected:ref(18)});verify(10);
 back(3);send(ref(4));send(ref(5));verify(10);
 engineEvent(JSON.stringify({type:"position",state:"lost"}));
-send(ref(14),ref(4),{relocated:{from:ref(5),to:ref(14)}});verify(14);
+send(ref(14),ref(4),{relocated:{from:ref(5),to:ref(14)}});verify(10);
+send(ref(14),ref(12),{},0);verify(14);
 assert(!practiceWords.correct.has("2:282:11"));
 back(3);send(ref(18),ref(3),{state:"ambiguous"});verify(14);
 send(ref(18),ref(3),{},.42);verify(14);
@@ -45,7 +46,10 @@ send(ref(57),ref(3),{expected:ref(58)});verify(14);
 send(ref(18),ref(3),{hold:true});verify(14);
 send(ref(18),ref(3),{expected:ref(45)});verify(14);
 send({surah:1,ayah:1,word:1});verify(14);
-send(ref(18),ref(3));verify(18);
+send(ref(18),ref(3));verify(14);
+send(ref(16),ref(16),{},0);verify(16);
+send(ref(18),ref(18),{},0);verify(18);
+assert(!practiceWords.correct.has("2:282:15") && !practiceWords.correct.has("2:282:17"));
 send(ref(20),ref(14));verify(18);
 back(14);send(ref(20),ref(14));verify(20);
 back(10);send(ref(21));verify(21);
@@ -57,6 +61,10 @@ const last=wordCount("2:282");
 resetWords("2:282");beginWordTracking(true);
 send(ref(last-1));back(last-5);
 send(ref(2,283),ref(last-4));
+verify(last-1);
+send(ref(1,283),ref(1,283),{},0);
+assert(!practiceWords.correct.has("2:282:"+last));
+send(ref(2,283));
 assert.equal(state.page,2);
 assert.equal(state.lastWord,"2:283:2");
 send(ref(last-2));assert.equal(state.page,2);
@@ -64,8 +72,9 @@ assert.equal(state.lastWord,"2:283:2");
 state.page=1;
 resetWords("2:282");beginWordTracking(false);
 send(ref(1));send(ref(2));send(ref(6),ref(1));verify(2);
-back(1);verify(2);send(ref(6),ref(1));verify(6);
-assert(!practiceWords.correct.has("2:282:4"));
+back(1);verify(2);send(ref(6),ref(1));verify(2);
+send(ref(6),ref(4),{},0);verify(6);
+assert(!practiceWords.correct.has("2:282:3") && practiceWords.correct.has("2:282:4"));
 resetWords("2:282");beginWordTracking(false);send(ref(1));send(ref(2));
 assert.equal(practiceWords.replay,null);
 practiceWords.hints.add("2:282:3");expose("2:282:3");
@@ -77,6 +86,18 @@ function anchor10(){
   resetWords("2:282");beginWordTracking(true);
   send(ref(10));verify(10);
 }
+// A user-requested hint allows the next word, never implicit credit for
+// the hint or automatic disclosure of a later unsupported phrase.
+anchor10();
+for(const n of [11,12]){
+  const t="2:282:"+n;
+  practiceWords.hints.add(t);expose(t);
+}
+send(ref(15),ref(15),{},0);verify(10);
+send(ref(16),ref(15),{},0);verify(10);
+assert.equal(state.shownThrough,"2:282:12");
+send(ref(13),ref(13),{},0);verify(13);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13"]);
 for(const interrupt of [()=>send(ref(70)),()=>send(ref(12),ref(12),{hold:true}),
     ()=>send(ref(12),ref(12),{state:"ambiguous"}),()=>send(ref(12),ref(12),{spanHold:true}),
     ()=>send(ref(12),ref(12),{state:"lost"})]){
@@ -97,9 +118,8 @@ send(ref(5),ref(5),{},0);verify(13);
 assert(!practiceWords.correct.has("2:282:5"));
 anchor10();send(ref(12));send(ref(13));verify(13);
 assert(!practiceWords.correct.has("2:282:11"));
-anchor10();send(ref(14),ref(13),{},0);verify(14);
-assert(!practiceWords.correct.has("2:282:12"));
-assert(practiceWords.correct.has("2:282:13"));
+anchor10();send(ref(14),ref(13),{},0);verify(10);
+assert.deepEqual([...practiceWords.correct],["2:282:10"]);
 // One strong word beyond a single omission moves the marker immediately.
 for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
   anchor10();send(ref(12),ref(12),{},per,confidence);verify(12);
@@ -108,32 +128,51 @@ for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
   send(ref(11),ref(11),{},0);verify(12);
   assert(practiceWords.correct.has("2:282:11"));
 }
-anchor10();send(ref(13),ref(13),{},0);verify(13);
-// No fixed number of omissions. Late retries are individual, not retroactive
-// credit for the entire passage. Large clean spans can also be accepted.
-anchor10();send(ref(122),ref(122),{},0);verify(122);
-assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:122"]);
-send(ref(66),ref(66),{},0);verify(122);
-assert(practiceWords.correct.has("2:282:66") && !practiceWords.correct.has("2:282:65"));
-anchor10();send(ref(125),ref(20),{},0);verify(125);
-assert.equal(practiceWords.correct.size,107);
-assert(!practiceWords.correct.has("2:282:19"));
-anchor10();back(3);send(ref(57),ref(3));verify(57);
-assert(!practiceWords.correct.has("2:282:56"));
-anchor10();send(ref(57));verify(10);send(ref(60),ref(58),{},0);verify(60);
-assert(practiceWords.correct.has("2:282:57") && !practiceWords.correct.has("2:282:56"));
-// A distant jump needs two consecutive words, not repeated recognition
-// packets or unsupported, unrelated chapter changes.
+// Isolated omissions can recur immediately, without a quota or a cooldown.
+anchor10();
+for(let n=12;n<=126;n+=2){
+  send(ref(n),ref(n),{timeMs:n},0);verify(n);
+  assert(practiceWords.correct.has("2:282:"+n));
+  assert(!practiceWords.correct.has("2:282:"+(n-1)));
+}
+assert.equal(practiceWords.correct.size,59);
+send(ref(65),ref(65),{},0);verify(126);
+assert(practiceWords.correct.has("2:282:65") && !practiceWords.correct.has("2:282:67"));
+// Two consecutive misses stop advancement, even after two strong packets,
+// an exact later chunk, a repeat, or a new gap after accepted single skips.
+for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9],[.08,.75]]){
+  anchor10();
+  send(ref(13),ref(13),{},per,confidence);verify(10);
+  send(ref(13),ref(13),{},0);verify(10);
+  send(ref(14),ref(14),{},0);verify(10);
+  send(ref(15),ref(13),{},0);verify(10);
+  assert.deepEqual([...practiceWords.correct],["2:282:10"]);
+  send(ref(12),ref(12),{},0);verify(12);
+  send(ref(14),ref(14),{},0);verify(14);
+  send(ref(17),ref(17),{},0);verify(14);
+}
+anchor10();send(ref(12));send(ref(15),ref(13),{},0);verify(15);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13","2:282:14","2:282:15"]);
+anchor10();send(ref(13));send(ref(16),ref(14),{},0);verify(10);
+anchor10();send(ref(12));send(ref(14));send(ref(15));verify(10);
+anchor10();send(ref(12));send(ref(12),ref(12),{},0);verify(12);
+send(ref(14));send(ref(15));verify(15);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:14","2:282:15"]);
+anchor10();send(ref(125),ref(20),{},0);verify(10);
+send(ref(125),ref(12),{},0);verify(125);
+assert.equal(practiceWords.correct.size,115);
+assert(!practiceWords.correct.has("2:282:11"));
+anchor10();back(3);send(ref(57),ref(3));verify(10);
+send(ref(13),ref(3),{relocated:{from:ref(3),to:ref(13)}},0);verify(10);
+send(ref(13),ref(3),{},0);verify(13);
+assert(practiceWords.correct.has("2:282:11") && practiceWords.correct.has("2:282:12"));
+// A distant packet cannot seed an exception, even on confirmation.
 const far=n=>ref(n,285);
 anchor10();send(far(2),far(2),{},0);verify(10);
 send(far(2),far(2),{},0);verify(10);
-send(far(3),far(3),{},0);
-assert.equal(state.lastWord,"2:285:3");
-assert.deepEqual([...practiceWords.correct],["2:282:10","2:285:2","2:285:3"]);
-state.page=1;anchor10();send(far(4),far(3),{},0);
-assert.equal(state.lastWord,"2:285:4");
-assert(!practiceWords.correct.has("2:285:2"));
-state.page=1;
+send(far(3),far(3),{},0);verify(10);
+send(far(4),far(3),{},0);verify(10);
+assert.deepEqual([...practiceWords.correct],["2:282:10"]);
 anchor10();send(ref(12),ref(12),{},.15,.79);verify(10);
 send(ref(13));verify(13);
 function atEnd(){
@@ -148,16 +187,25 @@ assert(practiceWords.correct.has("2:283:1"));
 atEnd();send(opener,opener,{},0);assert.equal(state.lastWord,"2:283:1");
 atEnd();send(second,second,{},0);assert.equal(state.lastWord,"2:283:2");
 assert(!practiceWords.correct.has("2:283:1"));
+atEnd();send(ref(4,283),ref(3,283),{},0);
+assert.equal(state.lastWord,"2:282:"+last);
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send(ref(last-1));send(second,second,{},0);verify(last-1);
+send(ref(4,283),second,{},0);verify(last-1);
+send(second,opener,{},0);assert.equal(state.lastWord,"2:283:2");
+assert(!practiceWords.correct.has("2:282:"+last) && practiceWords.correct.has("2:283:1"));
 atEnd();send(opener);send(second,second,{hold:true});send(second);
 assert.equal(current.ayah,282);
 state.page=1;resetWords("2:282");beginWordTracking(true);
 send(opener,opener,{},null,.47);assert.equal(state.lastWord,"2:283:1");
-for (const confirm of [1,2]) {
+for (const confirm of ["opening","second","overlap","following"]) {
   state.page=1;resetWords("2:282");beginWordTracking(true);
   send(ref(last-2));send(ref(last));send(opener);
   assert.equal(current.word,last-2);
-  send(ref(confirm,283),ref(confirm,283),{},0);
-  assert.equal(state.lastWord,"2:283:"+confirm);
+  const end=confirm==="opening"?1:confirm==="following"?4:2;
+  send(ref(end,283),confirm==="overlap"?opener:confirm==="following"?second:ref(end,283),{},0);
+  assert.equal(state.lastWord,"2:283:"+end);
+  for(let i=1;i<=end;i++)assert(practiceWords.correct.has("2:283:"+i));
   assert(practiceWords.correct.has("2:282:"+last));
   assert(!practiceWords.correct.has("2:282:"+(last-1)));
 }
@@ -178,11 +226,18 @@ assert.equal(practiceWords.echo,"2:286:1");
 send(far(1),far(1),{},0);
 assert.equal(practiceWords.echo,"2:286:1");
 state.page=1;resetWords("2:282");beginWordTracking(true);
-send(ref(1,286));send(chapter3(1),chapter3(1),{},0);
-assert.equal(state.lastWord,"2:286:1");
+const end286=wordCount("2:286");
+send(ref(end286-2,286));send(chapter3(1),chapter3(1),{},0);
+assert.equal(state.lastWord,"2:286:"+(end286-2));
+send({surah:3,ayah:2,word:1},undefined,{},0);
+assert.equal(state.lastWord,"2:286:"+(end286-2));
+send({surah:3,ayah:2,word:1},chapter3(1),{},0);
+assert.equal(state.lastWord,"2:286:"+(end286-2));
+send(ref(end286-1,286),undefined,{},0);
+send(chapter3(1),chapter3(1),{},0);
 send({surah:3,ayah:2,word:1},undefined,{},0);
 assert.equal(state.lastWord,"3:2:1");
-assert(!practiceWords.correct.has("2:286:2"));
+assert(!practiceWords.correct.has("2:286:"+end286));
 // Rendering and activity during replay are separate from the scoring anchor.
 state.page=1;
 anchor10();const baseSignals=signals;
