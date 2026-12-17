@@ -147,8 +147,17 @@
       const plan = p?.memory && !hidden ? "" : trackedPage(a,page);
       if(plan && p.ranges && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
         const keys=selectedKeys(p,page);
-        if(keys.length && keys.every(key=>Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1))
-          .every(token=>practiceWords.correct.has(token))))credit.add(page);
+        const complete=key=>{
+          for(let i=1;i<=wordCount(key);i++)if(!practiceWords.correct.has(key+":"+i))return false;
+          return wordCount(key)>0;
+        };
+        // Preserve completed chapters between separate recitations when they
+        // share the same physical page. Only completed pages go to storage.
+        if(bounds(p).map.get(page).length>1){
+          const seen=sharedProgress(p,true);
+          for(const key of keys)if(complete(key))seen.add(key);
+          if(keys.length && keys.every(key=>seen.has(key)))credit.add(page);
+        }else if(keys.length && keys.every(complete))credit.add(page);
       }
       const partial=!credit.has(page);
       if (last && last.plan===plan && last.partial===partial && page === last.to+1) last.to++;
@@ -266,6 +275,20 @@
     return pages;
   }
   const selectedPages=new WeakMap();
+  const sharedPages=new Map();
+  function sharedProgress(p,create=false){
+    const stamp=p.repeat?day(new Date()):"";
+    const saved=sharedPages.get(p.id);
+    if(saved && saved.ranges===p.ranges && saved.stamp===stamp && saved.memory===p.memory)return saved.seen;
+    if(!create)return null;
+    const seen=new Set();
+    sharedPages.set(p.id,{ranges:p.ranges,stamp,memory:p.memory,seen});
+    return seen;
+  }
+  function nextKey(p,page){
+    const keys=selectedKeys(p,page),seen=sharedProgress(p);
+    return keys.find(k=>!seen?.has(k)) || keys[0] || pageMap()[page][0];
+  }
   function bounds(p){
     let entry=selectedPages.get(p);
     if(!entry || entry.pages!==pageMap()){
@@ -314,14 +337,34 @@
     const available=remaining+count;
     const request=p.repeat?order.length:p.anyAmount?1:p.until?Math.ceil(available/Math.max(1,dueDays(p,date))):p.daily||1;
     const target=Math.min(request,available);
-    return {count,target,next,remaining,due:onDay(p,date),size:order.length};
+    const due=onDay(p,date),left=Math.max(0,target-count);
+    const pending=[];
+    if(due && left)for(const n of order){
+      if(!done.has(n))pending.push(n);
+      if(pending.length===left)break;
+    }
+    return {count,target,next,remaining,due,size:order.length,pending};
+  }
+  function dailyText(p,task){
+    const {next,due,pending}=task;
+    if(next===null)return p.repeat?"اكتمل وِرد اليوم":"أتممت هذا الهدف";
+    if(!due)return "راحة اليوم · "+schedule(p);
+    if(!pending.length)return "تم وِرد اليوم · متابعة اختيارية من ص "+arabic(next);
+    const start=verseLabel(nextKey(p,next));
+    if(p.anyAmount)return start+" · ص "+arabic(next)+" · أي مقدار";
+    const pages=pending.length===1?"ص "+arabic(next):
+      pending.every((n,i)=>n===next+i)?"ص "+arabic(next)+" إلى "+arabic(pending[pending.length-1]):
+      "ص "+pending.slice(0,3).map(arabic).join("، ")+(pending.length>3?"…":"");
+    const left=pending.length===1?"صفحة واحدة":pending.length===2?"صفحتان":
+      arabic(pending.length)+(pending.length<=10?" صفحات":" صفحة");
+    return start+" · "+pages+" · المتبقي اليوم "+left;
   }
   function continuePlan(id) {
     const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
     if(!p)return showMenu();
     if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع الحالية قبل الانتقال إلى هدف آخر.");
     const page=portion(p,p.repeat?completedToday(a).get(p.id):null).next ?? bounds(p).order[0];
-    const first=selectedKeys(p,page)[0] || pageMap()[page][0];
+    const first=nextKey(p,page);
     // Never start the microphone without an explicit tap on the reader.
     if(commit({activity:{...a,active:id},...(p.memory?{hide:true}:{})})){
       jump(page,first);
@@ -338,7 +381,9 @@
   function deletePlan(p, back) {
     if (!confirm("حذف «" + p.name + "» مع إبقاء السجل والإحصائيات؟")) return;
     const a = data();
-    if (store({...a,active:a.active===p.id ? "" : a.active,plans:a.plans.filter(x=>x.id!==p.id)})) back();
+    if (store({...a,active:a.active===p.id ? "" : a.active,plans:a.plans.filter(x=>x.id!==p.id)})){
+      sharedPages.delete(p.id);back();
+    }
   }
   function planBatches(parent,plans,append){
     pagedRows(plans,append,parent,24,"goal-batch");
@@ -371,10 +416,7 @@
     const hero=element("section");
     hero.className="goal-overview";
     hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
-    const next=task.next??bounds(p).order[0];
-    const keys=selectedKeys(p,next);
-    hero.append(element("p",task.next===null?(p.repeat?"اكتمل وِرد اليوم":"أتممت هذا الهدف"):
-      (task.due?"الوِرد التالي":"متابعة اختيارية")+" · ص "+arabic(next)+(keys[0]?" · "+verseLabel(keys[0]):"")));
+    hero.append(element("p",dailyText(p,task)));
     const meter=element("progress");
     meter.max=task.size;meter.value=task.size-task.remaining;meter.setAttribute("aria-label","إنجاز الهدف");
     hero.append(meter,element("small",arabic(meter.value)+" من "+arabic(meter.max)+" صفحة"));
@@ -436,7 +478,8 @@
       {name:"حفظ جزء عمّ",kind:"حفظ جديد",ranges:"j30-30",daily:1,memory:true},
       {name:"مراجعة البقرة",kind:"مراجعة الحفظ القديم",ranges:"s2-2",daily:4,memory:true},
       {name:"سورة الملك كل ليلة",kind:"تلاوة",ranges:"s67-67",repeat:true},
-      {name:"ختمة في ثلاثين يومًا",kind:"ختمة",ranges:"p1-604",until:day(new Date(new Date().setDate(new Date().getDate()+29)))}
+      {name:"ختمة في ثلاثين يومًا",kind:"ختمة",ranges:"p1-604",until:day(new Date(new Date().setDate(new Date().getDate()+29)))},
+      {name:"مراجعة جزء عمّ يوميًا",kind:"مراجعة الحفظ القديم",ranges:"j30-30",repeat:true,memory:true}
     ];
     for(const option of suggestions){
       const p={days:127,daily:1,...option};
@@ -449,11 +492,14 @@
     const wrap=element("div"), line=element("div"), actions=element("div");
     line.className="goal-line"; actions.className="goal-actions";
     wrap.append(line,actions); card.append(wrap);
-    const {count,target,next,due}=portion(p,allToday.get(p.id));
+    const task=portion(p,allToday.get(p.id));
+    const {count,target,next,due}=task;
     const total=next===null;
     const label=total ? (p.repeat?"تم اليوم":"تمت الخطة") : !due?"راحة":p.anyAmount?(count?"تم اليوم":"أي مقدار"):arabic(count)+" من "+arabic(target);
+    line.dataset.status=total || (due && count>=target)?"done":due?"active":"rest";
     const open=button("",()=>continuePlan(p.id),line,"goal-open");
-    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+"، "+(total ? "العودة للبداية" :
+    const summary=dailyText(p,task);
+    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+"، "+summary+"، "+(total ? "العودة للبداية" :
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     const name=element("span",p.name), score=element("bdi",label);
@@ -461,7 +507,7 @@
     const meter=element("progress");
     meter.max=target || 1; meter.value=total ? meter.max : Math.min(count,target);
     meter.setAttribute("aria-hidden","true");
-        const detail=element("small",p.kind+" · "+(total?"مكتمل":(due?"ص "+arabic(next):schedule(p))));
+    const detail=element("small",p.kind+" · "+summary);
     detail.className="goal-detail";
     open.append(name,score,detail,meter);
     const toggle=button("⋯",()=>expand(actions.hidden),line,"goal-more");
@@ -600,7 +646,7 @@
     title("الوِرد والجدول");
     const amount=field("المقدار",source.repeat?"repeat":source.until?"flex":source.anyAmount?"any":"fixed","select",[
       ["fixed","عدد ثابت من الصفحات"],["flex","إتمام النطاق بحلول تاريخ"],["repeat","تكرار النطاق كاملًا"],["any","أي مقدار"]]);
-    const daily=field("صفحات في الجلسة",source.daily || 1,"digits");
+    const daily=field("صفحات في اليوم",source.daily || 1,"digits");
     const until=field("تاريخ الإتمام",source.until || "","date");
     until.min=day(new Date());
     const timing=field("التكرار",source.days===0?"none":!source.days || source.days===127?"daily":"days",
@@ -649,7 +695,9 @@
         if(!dueDays(p,new Date()))return {error:"حدد يومًا للقراءة قبل انتهاء المهلة."};
       }else if(amount.value==="repeat")p.repeat=true;
       else p.anyAmount=true;
-      p.name=name.value.trim() || (p.kind+" · "+caption(spans[0])).slice(0,60);
+      const title=p.kind+" · "+caption(spans[0])+(spans.length>1?" وأخرى":"");
+      name.placeholder=title.slice(0,60);
+      p.name=name.value.trim() || name.placeholder;
       return p;
     }
     function preview(){
@@ -678,7 +726,10 @@
       });
       if(p.done.length<done.length && !confirm("سيُستبعد إنجاز الصفحات التي تغيّر محتواها أو خرجت من النطاق. متابعة؟"))return;
       const plans=old?a.plans.map(x=>x.id===p.id?p:x):[p,...a.plans];
-      if(store({...a,plans,active:old?a.active:p.id}))back();
+      if(store({...a,plans,active:old?a.active:p.id})){
+        if(old && (old.ranges!==p.ranges || old.memory!==p.memory || old.repeat!==p.repeat))sharedPages.delete(p.id);
+        back();
+      }
     },row(),"primary");
     if(old)button("حذف الخطة",()=>deletePlan(old,back),row());
   }

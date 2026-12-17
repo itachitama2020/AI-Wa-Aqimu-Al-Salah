@@ -14,7 +14,12 @@
 .today-card .goal-line{display:grid;grid-template-columns:minmax(0,1fr) 48px;align-items:center;touch-action:pan-y;border-top:1px solid var(--trim)}
 .today-card .goal-open{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;text-align:start;padding-block:10px;align-items:center}
 .today-card .goal-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
-.today-card .goal-score{font-size:.87rem;max-width:34vw}
+.today-card .goal-score{
+  font-size:.85rem;max-width:34vw;background:#ffffff14;
+  border-radius:12px;padding:3px 7px;line-height:1.55;font-variant-numeric:tabular-nums;
+}
+.today-card [data-status=done] .goal-score{color:#063c32;background:#a8efd0}
+.today-card [data-status=rest] .goal-score{color:var(--pearl)}
 .today-card progress{grid-column:1/-1;height:6px;min-width:0;align-self:end}
 .today-card .goal-more{font-size:1.35rem}
 .today-card .goal-more[aria-expanded=true]{background:var(--paper)}

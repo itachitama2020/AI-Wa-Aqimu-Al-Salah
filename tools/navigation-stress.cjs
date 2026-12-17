@@ -35,8 +35,8 @@ module.exports=async page=>{
       const main="القائمة الرئيسية", marks="العلامات المحفوظة", settings="الإعدادات", index="فهرس المصحف";
       const back=click("backPanel"),close=click("closePanel");
       const routes=[
-        ["menu",click("index"),main],["marks",()=>body.querySelector(".entry").click(),marks],
-        ["backMenu",back,main],["plans",()=>body.querySelectorAll(".menu-links button")[1].click(),"الخطط والختمات"],
+        ["menu",click("index"),main],["close",close],
+        ["menu",click("index"),main],["plans",()=>body.querySelectorAll(".menu-links button")[1].click(),"الخطط والختمات"],
         ["backMenu",closeOpenPanel,main],["history",()=>body.querySelectorAll(".menu-links button")[2].click(),"سجل القراءة"],
         ["backMenu",back,main],["close",close],["settings",click("settings"),settings],
         ["share",()=>body.querySelectorAll("nav button")[2].click(),"مشاركة التطبيق"],

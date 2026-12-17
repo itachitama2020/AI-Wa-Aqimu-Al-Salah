@@ -717,7 +717,6 @@ function showHizbIndex(){
 }
 function showMenu(){
   openPanel("القائمة الرئيسية",null,true);
-  button("العلامات المحفوظة",()=>showBookmarks(showMenu),row(),"entry");
   todayCard();
   const list=element("div"); list.className="stack menu-links"; body.append(list);
   for(const [name,action] of [["اختبار الحفظ ومجموعاتي",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],

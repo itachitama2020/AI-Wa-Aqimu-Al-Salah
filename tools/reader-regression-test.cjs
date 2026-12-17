@@ -11,8 +11,8 @@ module.exports=async function readerRegression(page){
    check(readerUnavailable() && get("backPanel").hidden,"direct bookmark origin");
    clickText("＋ قسم جديد");closeOpenPanel();closeOpenPanel();
    check(panel.hidden && document.activeElement===shortcut,"bookmark editor lost origin");
-   get("index").click();clickText("العلامات المحفوظة");closeOpenPanel();
-   check(get("panelTitle").textContent==="القائمة الرئيسية" && !panel.hidden,"menu bookmark origin");
+   get("index").click();
+   check(body.firstElementChild.matches(".today-card") && !body.textContent.includes("العلامات المحفوظة"),"no duplicate bookmarks");
    closeOpenPanel();
    let options=0;
    Host.options=()=>{options++;return "{}"};
