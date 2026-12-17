@@ -164,7 +164,7 @@ internal class Recordings(
 
         private val reader = ui.launch(Dispatchers.IO) {
             try {
-                val silence = if (silenceSeconds in 10..60) SilenceDetector(RATE, silenceSeconds) else null
+                val silence = SilenceDetector.create(RATE, silenceSeconds)
                 while (running && isActive) {
                     val block = ShortArray(RATE / 10)
                     var count = 0

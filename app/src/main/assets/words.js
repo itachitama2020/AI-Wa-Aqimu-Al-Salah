@@ -469,6 +469,7 @@ function engineEvent(raw) {
     w.next = following(token);
     if(typeof rememberRecording==="function")rememberRecording(exactSpan && !relocation && orderOf(spanStart)<=position ? keyFrom(best.span.start) : key,key);
     remember(best.word);
+    if(typeof readingAdvanced==='function')readingAdvanced();
     queueReaderSave();
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);

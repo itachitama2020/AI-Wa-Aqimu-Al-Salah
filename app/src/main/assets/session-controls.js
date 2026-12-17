@@ -14,51 +14,25 @@ window.sessionControls=(()=>{
     mic.classList.toggle("resume",status==="idle" && paused);
     if(status==="idle")mic.setAttribute("aria-label",paused?"استئناف التسميع":"ابدأ التسميع");
     pause.hidden=!active || state.stopMode==="end";
-    end.hidden=!active || state.stopMode==="pause";
-    group.parentElement.classList.toggle("two-actions",!pause.hidden && !end.hidden);
+    end.hidden=!active && !(paused && status==="idle" && !testing);
+    group.parentElement.classList.toggle("two-actions",!end.hidden && (!pause.hidden || !mic.hidden));
     if(focused && !group.contains(document.activeElement)){
       (active ? (pause.hidden?end:pause) : mic).focus({preventScroll:true});
     }
   }
   function settings(){
     body.append(element("h3","التحكم بالتسميع"));
-    const modes=element("div");
-    modes.id="stopMode";modes.className="mode-switch";
-    modes.setAttribute("role","group");
-    modes.setAttribute("aria-label","أزرار الإيقاف أثناء التسميع");
-    const keys=["pause","both","end"];
-    function draw(){
-      const index=keys.indexOf(state.stopMode || "both");
-      for(let i=0;i<3;i++)modes.children[i].setAttribute("aria-pressed",i===index);
-    }
-    function select(i){
-      const stopMode=keys[i];
-      if(!stopMode || state.stopMode===stopMode || !commit({stopMode}))return;
-      draw();
+    const option=element("label","إظهار زر الإيقاف المؤقت");
+    option.className="feedback-option";
+    const showPause=element("input");
+    showPause.type="checkbox";showPause.id="showPause";
+    showPause.checked=state.stopMode!=="end";
+    showPause.onchange=()=>{
+      if(!commit({stopMode:showPause.checked?"both":"end"}))showPause.checked=state.stopMode!=="end";
       if(listener==="active")update(listener,false,false);
-    }
-    ["مؤقت فقط","كلاهما","نهائي فقط"].forEach((text,i)=>button(text,()=>select(i),modes));
-    let start=null,drag=false;
-    modes.onpointerdown=e=>{
-      if(!e.isPrimary)return;
-      drag=false;start=e.clientX;
-      e.target.setPointerCapture(e.pointerId);
     };
-    modes.onpointercancel=()=>{start=null;};
-    modes.onpointerup=e=>{
-      if(!e.isPrimary || start===null)return;
-      const dx=e.clientX-start;
-      start=null;
-      if(Math.abs(dx)<24)return;
-      drag=true;
-      const index=keys.indexOf(state.stopMode || "both");
-      select(index-Math.sign(dx));
-    };
-    modes.addEventListener("click",e=>{
-      if(drag && e.detail){drag=false;e.stopPropagation();}
-    },true);
-    draw();
-    body.append(modes,element("p","التوقف المؤقت يحفظ موضعك للاستئناف. إنهاء التسميع يتيح البدء من أي موضع."));
+    option.append(showPause);
+    body.append(option,element("p","يبقى زر الإنهاء متاحًا دائمًا لبدء جلسة جديدة من أي موضع."));
     const auto=element("label","إيقاف مؤقت عند الصمت");
     auto.className="feedback-option";
     const enabled=element("input");
@@ -69,18 +43,21 @@ window.sessionControls=(()=>{
     delay.id="silenceDelay";
     const text=element("label");
     const slider=element("input");
-    slider.id="silenceSeconds";slider.type="range";slider.min="10";slider.max="60";slider.step="1";
+    slider.id="silenceSeconds";slider.type="range";slider.min="10";slider.max="300";slider.step="1";
     text.htmlFor=slider.id;
     delay.append(text,slider);
-    body.append(auto,delay);
+    const unlimited=element("p","بلا حد زمني للصمت. يتوقف التسميع مؤقتًا عند انطفاء الشاشة.");
+    body.append(auto,delay,unlimited);
     function preview(){
-      const seconds=arabic(slider.value)+" ثانية";
+      const duration=Number(slider.value);
+      const seconds=duration===300?"٥ دقائق":arabic(duration)+" ثانية";
       text.textContent="مدة الصمت · "+seconds;
       slider.setAttribute("aria-valuetext",seconds);
     }
     function sync(){
       enabled.checked=!!state.silenceSeconds;
       delay.hidden=!enabled.checked;
+      unlimited.hidden=enabled.checked;
       slider.value=String(state.silenceSeconds || 30);
       preview();
     }

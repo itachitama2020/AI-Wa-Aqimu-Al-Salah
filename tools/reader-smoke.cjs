@@ -76,6 +76,8 @@ const server=createServer(async (req,res)=>{
  }
  const touch=await page.context().newCDPSession(page);
  const finger=async(type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+ await page.locator("#mic").tap();
+ await page.locator("#pauseRecitation").tap();
  const review=await page.locator("#review").boundingBox();
  await finger('touchStart',review.x+24,review.y+24);await finger('touchEnd');await page.waitForTimeout(120);
  assert.equal(await page.isVisible("#panel"),false,"short review tap");
@@ -94,6 +96,8 @@ const server=createServer(async (req,res)=>{
  await page.locator(".exam-mic").tap();
  await page.locator("#closePanel").tap();
  assert.equal(await page.evaluate(()=>listener==="idle" && panel.hidden && !exam.capturing()),true,"exit cleanup");
+ assert.equal(await page.isVisible("#endRecitation"),true,"paused reader end missing after exam");
+ await page.locator("#endRecitation").tap();
  await finger('touchStart',review.x+24,review.y+24);await page.waitForTimeout(650);await finger('touchEnd');
  await page.waitForTimeout(120);
  assert.equal(await page.isVisible(".exam-mic"),true,"hold active group directly");

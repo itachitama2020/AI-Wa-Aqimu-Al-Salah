@@ -21,7 +21,7 @@ const editions = {
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
-  stopMode:"both", silenceSeconds:0,
+  stopMode:"both", silenceSeconds:30, silenceConfigured:true,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy",
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
@@ -37,8 +37,10 @@ function normalize(input) {
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
   if(["original","medium","bold","heavy"].includes(input.weight))result.weight=input.weight;
-  if(["pause","both","end"].includes(input.stopMode))result.stopMode=input.stopMode;
-  if(Number.isInteger(input.silenceSeconds) && input.silenceSeconds>=10 && input.silenceSeconds<=60)
+  if(input.stopMode==="end")result.stopMode="end";
+  // Older releases stored 0 even when the user never configured a timeout.
+  if(input.silenceConfigured===true && input.silenceSeconds===0)result.silenceSeconds=0;
+  if(Number.isInteger(input.silenceSeconds) && input.silenceSeconds>=10 && input.silenceSeconds<=300)
     result.silenceSeconds=input.silenceSeconds;
   result.awake=input.awake===true;
   result.spacing=input.spacing!==false;
@@ -140,9 +142,23 @@ const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
 
 function isHidden(){return state.hide;}
-let lightEnabled=false;
+let lightEnabled=false,wordLightTimer=null;
+function clearWordLight(){
+  if(wordLightTimer!==null)clearTimeout(wordLightTimer);
+  wordLightTimer=null;
+}
+function readingAdvanced(){
+  if(listener!=="active" || document.hidden || (!panel.hidden && !window.exam?.capturing()))return;
+  clearWordLight();
+  // A short hold spans natural breaths. Android controls the idle timeout.
+  wordLightTimer=setTimeout(()=>{wordLightTimer=null;syncLight();},5000);
+  syncLight();
+}
 function syncLight(){
-  const next=state.awake && (panel.hidden || !!window.exam?.capturing()) && !document.hidden;
+  const visible=!document.hidden && (panel.hidden || !!window.exam?.capturing());
+  if(!visible || listener!=="active")clearWordLight();
+  const manual=listener==="idle" && !pausedSession && panel.hidden && state.awake;
+  const next=visible && (manual || wordLightTimer!==null);
   if(lightEnabled===next)return;
   lightEnabled=next;
   host?.keepAwake?.(next);
@@ -339,7 +355,9 @@ function refreshLabels() {
   get("position").dataset.chapter=chapter;
   get("position").setAttribute("aria-label",Quran.chapters[chapter]);
   reader.dataset.weight=state.weight;
-  get("awake").setAttribute("aria-pressed",state.awake);
+  get("awake").disabled=listener!=="idle" || !!pausedSession;
+  get("awake").setAttribute("aria-label",get("awake").disabled?"إضاءة تلقائية مع تقدّم التلاوة":"إبقاء الشاشة مضاءة");
+  get("awake").setAttribute("aria-pressed",!get("awake").disabled && state.awake);
   get("pronounce").setAttribute("aria-pressed",state.pronunciation);
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
@@ -721,7 +739,11 @@ function showSettings() {
     icon.append(line);
     item.prepend(icon);
   }
-  body.append(element("h3","التسميع"));
+  const experiments=element("section");
+  experiments.className="speech-experiments";
+  experiments.setAttribute("aria-label","خيارات التسميع التجريبية");
+  experiments.append(element("h3","التسميع"));
+  body.append(experiments);
   for (const [field,label] of [["colorOmissions","تلوين النسيان والتخطّي"],["colorReading","تلوين أخطاء القراءة"],["pronunciation","فحص النطق"]]){
     const item=element("label",label);
     item.className="feedback-option";
@@ -733,18 +755,18 @@ function showSettings() {
       if(!commit({[field]:toggle.checked}))toggle.checked=state[field];
       refreshLabels();paint();
     };
-    item.append(toggle);body.append(item);
+    item.append(toggle);experiments.append(item);
   }
-  window.sessionControls.settings();
   const helpText=element("p","تلوين الأخطاء والنسيان وفحص النطق ميزات تجريبية لا تزال قيد التطوير.");
   helpText.id="speechHelp";helpText.hidden=true;
   const help=button("؟",()=>{
     helpText.hidden=!helpText.hidden;
     help.setAttribute("aria-expanded",!helpText.hidden);
-  },body,"speech-help");
+  },experiments,"speech-help");
   help.setAttribute("aria-label","عن التلوين وفحص النطق");
   help.setAttribute("aria-expanded","false");help.setAttribute("aria-controls",helpText.id);
-  body.append(helpText);
+  experiments.append(helpText);
+  window.sessionControls.settings();
   choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
   body.append(element("h3","خلفية المصحف"));
   const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
@@ -1012,7 +1034,19 @@ function showErrors() {
 
 }
 let readerOrigin=null, pausedSession=null, stopIntent=null, activePassage=null;
+window.screenSleep=()=>{
+  if(readerOrigin && !stopIntent && !window.exam?.capturing())stopIntent="pause";
+  clearWordLight();
+  syncLight();
+};
 window.stopRecitation=pause=>{
+  if(!pause && pausedSession && listener==="idle" && !window.exam?.capturing()){
+    // The recording and its activity were already closed at pause.
+    readerOrigin=pausedSession.origin;
+    stopIntent="end";
+    listenState("idle");
+    return;
+  }
   if(!readerOrigin || stopIntent || !["active","loading"].includes(listener))return;
   stopIntent=pause?"pause":"end";
   host.finishListening();
@@ -1087,6 +1121,7 @@ function listenState(value) {
     save();
   }
   listener = value;
+  syncLight();
   get("pronounce").disabled=value!=="idle";
   get("review").disabled=value!=="idle";
   if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
@@ -1100,7 +1135,7 @@ function listenState(value) {
   mic.classList.toggle("running",value!=="idle");
   mic.ariaLabel = ({idle: "ابدأ التسميع", loading: "إلغاء التحميل", active: "أوقف التسميع", stopping: "جارٍ الإيقاف"})[value];
   mic.disabled = value === "stopping";
-  window.sessionControls.update(value,!!pausedSession,testing);
+  window.sessionControls.update(value,!!pausedSession,testing && value!=="idle");
   if(testing)window.exam.listen(value);
 }
 let tapTimer, tapPoint;
@@ -1243,7 +1278,7 @@ get("hide").onclick = () => {
     queueReaderSave();
 };
 get("mic").onclick = () => {
-  if (listener !== "idle") window.stopRecitation(state.stopMode==="pause" && listener==="active");
+  if (listener !== "idle") window.stopRecitation(false);
   else start(state.selection || pageMap()[state.page][0],true);
 };
 let lastBrowse=null, pageSince=Date.now();

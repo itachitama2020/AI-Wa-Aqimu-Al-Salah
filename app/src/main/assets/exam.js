@@ -215,7 +215,9 @@
       if(from===undefined && ordinal(best.span.start)<lo && end!==undefined)from=0;
       if(end===undefined && from!==undefined && ordinal(best.word)>hi)end=q.tokens.length-1;
     }
-    if(e.state==="locked" && !e.hold && !e.spanHold && end>=q.prompt){
+    const before=a.next;
+    const locked=e.state==="locked" && !e.hold && !e.spanHold && end>=q.prompt;
+    if(locked){
       const begin=credible && from<=end ? Math.max(from,q.prompt) : end;
       rememberRecording(q.tokens[begin].key,q.tokens[end].key);
       // Position spans are provisional tracking evidence. Only a confirmed
@@ -228,6 +230,10 @@
       for(const i of a.seen)c.s.pages.add(q.tokens[i].page);
     }
     advance(a);
+    if(locked && a.next>before && a.next>(a.lightThrough??q.prompt) && a.seen.has(before)){
+      a.lightThrough=a.next;
+      readingAdvanced();
+    }
   }
   function advance(a){
     const bad=new Set(a.errors.values());

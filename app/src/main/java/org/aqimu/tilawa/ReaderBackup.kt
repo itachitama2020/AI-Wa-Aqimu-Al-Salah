@@ -39,6 +39,10 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
         // features. Keep local choices instead of resetting unrelated switches.
         if (imported.has("pronunciation") && !imported.has("speechDefaults"))
             current.remove("speechDefaults")
+        // A legacy zero was the old default. Never inherit the explicit-choice
+        // marker from the destination when importing that older timer value.
+        if (imported.has("silenceSeconds") && !imported.has("silenceConfigured"))
+            current.remove("silenceConfigured")
         if (imported.has("page")) {
             if (current.opt("page") != imported.opt("page")) current.remove("selection")
             current.remove("lastWord")
@@ -56,11 +60,11 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "ui" -> choice(value, setOf("light", "dark", "calm"))
                 "updateMode" -> choice(value, setOf("manual", "notify", "auto"))
                 "backupMode" -> choice(value, setOf("manual", "auto"))
-                "stopMode" -> choice(value, setOf("pause", "both", "end"))
-                "silenceSeconds" -> integer(value, 0L..60L)?.takeIf { it == 0L || it >= 10L }
+                "stopMode" -> if (value == "pause") "both" else choice(value, setOf("both", "end"))
+                "silenceSeconds" -> integer(value, 0L..300L)?.takeIf { it == 0L || it >= 10L }
                 "activity" -> activity(value)
                 "review" -> review(value)
-                "awake", "spacing" -> value as? Boolean
+                "awake", "spacing", "silenceConfigured" -> value as? Boolean
                 "weight" -> choice(value, setOf("original", "medium", "bold", "heavy"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)

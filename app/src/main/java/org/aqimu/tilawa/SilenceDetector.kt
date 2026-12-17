@@ -2,7 +2,12 @@ package org.aqimu.tilawa
 
 // Counts microphone samples, independent of recognition delays, confidence or
 // repeated words. Use short windows so even brief syllables reset the timer.
-internal class SilenceDetector(rate: Int, seconds: Int) {
+internal class SilenceDetector private constructor(rate: Int, seconds: Int) {
+    companion object {
+        val allowedSeconds = 10..300
+        fun create(rate: Int, seconds: Int): SilenceDetector? =
+            if (seconds in allowedSeconds) SilenceDetector(rate, seconds) else null
+    }
     private val window = rate / 50
     private val limit = rate * seconds
     private var quiet = 0

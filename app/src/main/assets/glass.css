@@ -327,8 +327,6 @@ body[data-ui=calm] .verse-card:is(.commentary-card,.playback-card){--card:#f3f4e
  min-height:48px;transition:background .14s,color .14s
 }
 #panelBody .mode-switch button[aria-pressed=true]{background:#09614e;color:#fff}
-#panelBody #stopMode{grid-template-columns:repeat(3,minmax(0,1fr))}
-#panelBody #stopMode button{padding:6px 3px;line-height:1.45}
 #panelBody #silenceSeconds{padding:0;border:0;background:transparent;box-shadow:none;accent-color:var(--accent);direction:rtl}
 #panelBody #silenceDelay{padding:8px 16px;border:1px solid var(--edge);border-radius:0 0 15px 15px}
 #sessionButtons{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}
@@ -342,7 +340,19 @@ footer nav.two-actions{grid-template-columns:repeat(2,minmax(48px,1fr)) minmax(1
 #mic.resume svg{display:none}
 #mic.resume::after{content:"";display:block;margin:auto;width:18px;height:19px;background:currentColor;clip-path:polygon(5% 0,100% 50%,5% 100%)}
 #panelBody .feedback-option[hidden]{display:none}
-#panelBody button.speech-help{width:48px;height:48px;border-radius:50%;font-size:22px;margin-block:6px}
+#panelBody .speech-experiments{
+ background:var(--card);border:1px solid var(--edge);border-radius:18px;
+ box-shadow:var(--bloom);padding:12px 0;margin-top:18px
+}
+#panelBody .speech-experiments h3{color:var(--accent);font-size:1.07rem;margin:0 16px 10px}
+#panelBody .speech-experiments .feedback-option{border-inline:none;border-bottom:1px solid var(--edge)}
+#panelBody .speech-experiments .speech-help{
+ display:block;width:48px;height:48px;padding:0;border-radius:50%;font-size:25px;font-weight:700;
+ margin:12px auto 0;color:#fff;background:linear-gradient(#0969d4,#004cae);
+ border:1px solid #76cdff;box-shadow:0 0 14px #0084ff88,inset 0 1px 3px #a7eaff85
+}
+#panelBody .speech-experiments .speech-help:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#panelBody .speech-experiments #speechHelp{margin:10px 16px 0;line-height:1.7;color:var(--ink)}
 #panelBody .download-action{display:flex;flex-direction:column;align-items:center;gap:3px;padding:12px}
 #panelBody .download-action svg{width:21px;height:21px}
 #lastBackup{font-weight:700}

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -55,6 +56,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         if (UpdateTransfer.foreground === this) UpdateTransfer.foreground = null
+        // Screen-off can leave the activity paused before onStop arrives.
+        if ((stop != null || startJob?.isActive == true) &&
+            getSystemService(PowerManager::class.java)?.isInteractive == false)
+            finishSession(background = true)
         super.onPause()
     }
 
@@ -259,7 +264,7 @@ class MainActivity : Activity() {
         // rejected starts, so an exam never inherits the reader's timeout.
         private var nextSilenceSeconds = 0
         @JavascriptInterface fun silenceTimeout(seconds: Int) {
-            nextSilenceSeconds = if (seconds in 10..60) seconds else 0
+            nextSilenceSeconds = if (seconds in SilenceDetector.allowedSeconds) seconds else 0
         }
 
         @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
@@ -376,13 +381,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun finishSession() {
+    private fun finishSession(background: Boolean = false) {
         if (finishJob?.isCompleted == false) return
         val startup = startJob
         val close = stop
         stop = null
         if (close == null && startup?.isCompleted != false) return
-        evaluate("listenState('stopping')")
+        // Stop capture natively even if Android suspends WebView timers. Deliver
+        // the pause intent before stopping in one ordered JS call on return.
+        evaluate(if (background) "window.screenSleep?.();listenState('stopping')"
+                 else "listenState('stopping')")
         finishJob = ui.launch {
             try {
                 if (close == null) startup?.cancelAndJoin() else close()
@@ -419,7 +427,7 @@ class MainActivity : Activity() {
         recordings.stopPlayback()
         verseTools.stop()
         verseTools.cancelImage()
-        finishSession()
+        finishSession(background = true)
         super.onStop()
     }
 
