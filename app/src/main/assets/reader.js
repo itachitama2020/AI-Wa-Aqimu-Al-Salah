@@ -118,11 +118,17 @@ let wordGroups = new Map();
 let gesture;
 let suppressClick = false;
 const allKeys = Object.keys(Quran.verses);
-const ordinals = new Map(allKeys.map((key, index) => [key, index]));
+const ordinals = new Map();
+for(let i=0;i<allKeys.length;i++)ordinals.set(allKeys[i],i);
+// The canonical verse order also gives both boundaries of each chapter.
 const chapterSizes=new Map();
-for(const key of allKeys){
-  const [chapter,verse]=key.split(":").map(Number);
-  chapterSizes.set(chapter,Math.max(chapterSizes.get(chapter)||0,verse));
+for(const id of Object.keys(Quran.chapters)){
+  const n=Number(id), end=ordinals.get((n+1)+":1") ?? allKeys.length;
+  chapterSizes.set(n,end-ordinals.get(n+":1"));
+}
+function chapterKeys(id){
+  const start=ordinals.get(id+":1");
+  return start===undefined?[]:allKeys.slice(start,start+chapterSizes.get(Number(id)));
 }
 const pageMap = (edition = state.edition) => edition === "print" ? Quran.madinah : Quran.v4;
 // Index each layout once. Preserve the first page for verses spanning a break.
@@ -443,10 +449,14 @@ function warmPages(directory,page){
   clearTimeout(warmTimer);
   if(!panel.hidden || document.hidden)return;
   warmTimer=setTimeout(()=>{
-    if(!panel.hidden || document.hidden || page!==displayPage())return;
-    const targets=[page+1,page-1].filter(p=>p>=1 && p<=604).map(p=>pagePath(directory,p));
-    if(state.edition==="print")targets.push(pagePath(directory==="hafs"?"tajweed":"hafs",page));
-    for(const file of targets)if(!readyPages.has(file))loadSource(file);
+    if(!panel.hidden || document.hidden || page!==displayPage() || directory!==pageDirectory())return;
+    // Warm adjacent pages only in the visible edition. The alternate SVG
+    // is needed only if the reader actually toggles masking or recitation.
+    for(const next of [page+1,page-1]){
+      if(next<1 || next>604)continue;
+      const file=pagePath(directory,next);
+      if(!readyPages.has(file))loadSource(file);
+    }
   },180);
 }
 async function render(keepRange=false) {

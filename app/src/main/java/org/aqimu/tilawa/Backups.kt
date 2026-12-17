@@ -74,6 +74,7 @@ class Backups(
             }
             Files.move(temporary.toPath(), readerFile.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            readerRevision = Any()
             // The legacy fallback can contain full error transcripts. Only retire
             // that key once the replacement state is durable.
             if (preferences.contains("data")) preferences.edit().remove("data").apply()
@@ -326,6 +327,11 @@ private fun AuthorizationResult.drive(): PrivateDrive? {
 }
 
 private val uploadLock = Any()
+// Every reader.json replacement (including restore) changes this identity.
+// Never retain the reader text or rely on clock/file timestamps for freshness.
+@Volatile private var readerRevision = Any()
+private class CheckedRevision(val revision: Any, val update: String, val fingerprint: String)
+private var checkedRevision: CheckedRevision? = null // uploadLock only
 
 private class CloudSnapshot(val reader: String, val update: String, val backup: String) {
     val fingerprint = SchedulePolicy.fingerprint(reader, update, backup)
@@ -342,10 +348,16 @@ internal suspend fun uploadScheduled(context: Context, owner: String) {
     synchronized(uploadLock) {
         task.ensureActive()
         if (owner != ReaderJobs.cloudOwner(context)) return
+        val revision = readerRevision
+        val update = ReaderJobs.updateMode(context)
+        val checked = checkedRevision
+        if (checked != null && checked.revision === revision && checked.update == update &&
+            ReaderJobs.alreadySaved(context, owner, checked.fingerprint)) return
         val file = File(context.filesDir, "reader.json")
         val raw = if (file.exists()) file.inputStream().use(::readLimited).toString(Charsets.UTF_8)
             else context.getSharedPreferences("reader", 0).getString("data", null) ?: return
-        val data = CloudSnapshot(raw, ReaderJobs.updateMode(context), "auto")
+        val data = CloudSnapshot(raw, update, "auto")
+        checkedRevision = CheckedRevision(revision, update, data.fingerprint)
         if (ReaderJobs.alreadySaved(context, owner, data.fingerprint)) return
         val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(DRIVE_SCOPE))).build()
         val auth = Identity.getAuthorizationClient(context).authorize(request)

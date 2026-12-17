@@ -132,12 +132,23 @@
     ring.style.left=Math.max(100,Math.min(innerWidth-100,x))+"px";
     ring.style.top=Math.max(top,Math.min(bottom,y))+"px";
   }
+  function savedCount(){
+    // A long press usually selects one verse. Do not copy the entire library.
+    if(selected.length===1){
+      const key=selected[0];
+      return hasBookmark(key) || Object.values(state.lists).some(keys=>keys.includes(key)) ? 1 : 0;
+    }
+    const missing=new Set(selected.filter(key=>!hasBookmark(key)));
+    for(const keys of Object.values(state.lists)){
+      if(!missing.size)break;
+      for(const key of keys)missing.delete(key);
+    }
+    return selected.length-missing.size;
+  }
   function wheel(){
     layer.replaceChildren();multiple=false;
     const ring=element("div");ring.className="verse-wheel";layer.append(ring);
     ring.setAttribute("role","dialog");ring.setAttribute("aria-label","أدوات الآية");
-    const saved=new Set(state.marks);
-    for(const keys of Object.values(state.lists))for(const key of keys)saved.add(key);
     positionWheel(ring,anchor.x,anchor.y<innerHeight/2?innerHeight:0);
     [
       ["حفظ في قائمة","save",()=>saveSheet(true)],
@@ -151,7 +162,7 @@
     ].forEach(([title,id,fn],i)=>{
       const btn=icon(title,id,fn,ring);
       if(id==="note")status(btn,selected.filter(key=>state.notes[key]?.trim()).length,"آيات بملاحظات");
-      if(id==="save")status(btn,selected.filter(key=>saved.has(key)).length,"آيات محفوظة");
+      if(id==="save")status(btn,savedCount(),"آيات محفوظة");
       const angle=i*Math.PI/4;
       btn.style.left=(50+36*Math.sin(angle))+"%";
       btn.style.top=(50-36*Math.cos(angle))+"%";

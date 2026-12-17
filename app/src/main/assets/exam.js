@@ -227,12 +227,13 @@
       rememberRecording(q.tokens[begin].key,q.tokens[end].key);
       // Position spans are provisional tracking evidence. Only a confirmed
       // checker event costs a word, even when the recognizer revises a span.
-      if(credible && from<=end){
-        for(let i=Math.max(from,q.prompt);i<=end;i++)a.seen.add(i);
-      }else a.seen.add(end);
+      for(let i=begin;i<=end;i++){
+        if(a.seen.has(i))continue;
+        a.seen.add(i);
+        c.s.pages.add(q.tokens[i].page);
+      }
       if(end>a.next && !a.seen.has(a.next))message("أعد الكلمة بعد آخر موضع ظاهر.");
       else message("أستمع إليك…");
-      for(const i of a.seen)c.s.pages.add(q.tokens[i].page);
     }
     advance(a);
     if(locked && !c.intent && end<a.next && a.seen.has(end)){
@@ -278,8 +279,7 @@
     passage.tabIndex=0;
     passage.setAttribute("aria-label",Quran.chapters[surah]);
     let target;
-    for(const k of allKeys){
-      if(!k.startsWith(surah+":"))continue;
+    for(const k of chapterKeys(surah)){
       const span=element("span",Quran.verses[k].trim()+" ﴿"+arabic(k.split(":")[1])+"﴾ ");
       if(k===key){
         const words=ExamEngine.words(k);

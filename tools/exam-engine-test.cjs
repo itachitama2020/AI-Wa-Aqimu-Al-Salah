@@ -57,7 +57,10 @@ function verify(selection) {
   const page = new Map();
   for (const [p,list] of Object.entries(pages)) for (const key of list) page.set(key, Number(p));
   const used = new Set();
+  let lookups=0;
+  ctx.pageFor=key=>{lookups++;return page.get(key);};
   const deck = build(selection);
+  assert.equal(lookups,selected.size,"look up only each selected verse once");
   for (const q of deck) {
     const first = q.tokens[0];
     assert.equal(first.key, q.key);

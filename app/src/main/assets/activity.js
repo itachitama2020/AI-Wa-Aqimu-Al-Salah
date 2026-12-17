@@ -101,7 +101,16 @@
   }
   function record(entries, completed = null) {
     const a = data(), totals = {...a.totals};
-    const plans = a.plans.map(p => ({...p, done: [...p.done]}));
+    // Recording changes progress only. Keep inactive plans and reuse the
+    // range index for the changed plan, without mutating committed progress.
+    const touched=new Set(entries.map(e=>e.plan));
+    const plans=a.plans.map(p=>{
+      if(!touched.has(p.id))return p;
+      const next={...p};
+      const index=selectedPages.get(p);
+      if(index)selectedPages.set(next,index);
+      return next;
+    });
     const added = [];
     for (const e of entries) {
       if (!valid(e.from) || !valid(e.to) || e.from > e.to) return false;
@@ -141,7 +150,7 @@
     for(const p of plans)if(hasUnit(p) && entries.some(e=>e.plan===p.id && (e.mode!=="browse" || p.browse)))
       creditUnits(p,day(new Date(entries[0].date)));
     for(const p of plans){
-      if(p.repeat || !p.done.length || !entries.some(e=>e.plan===p.id))continue;
+      if(p.repeat || !p.done.length || !touched.has(p.id))continue;
       const previous=a.plans.find(q=>q.id===p.id);
       if(p.done.length===previous.done.length || p.done.length!==bounds(p).order.length)continue;
       p.cycles=[...(p.cycles||[]),day(new Date(entries[0].date))].slice(-10);
@@ -186,8 +195,9 @@
       if(plan && p.ranges && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
         const keys=selectedKeys(p,page);
         const complete=key=>{
-          for(let i=1;i<=wordCount(key);i++)if(!practiceWords.correct.has(key+":"+i))return false;
-          return wordCount(key)>0;
+          const size=wordCount(key);
+          for(let i=1;i<=size;i++)if(!practiceWords.correct.has(key+":"+i))return false;
+          return size>0;
         };
         // Preserve completed chapters between separate recitations when they
         // share the same physical page. Only completed pages go to storage.
@@ -210,7 +220,7 @@
     title("علامات القراءة");
     const keysHere=pageMap()[state.page];
     const key = keysHere.includes(state.selection)?state.selection:keysHere[0];
-    if (!state.marks.includes(key)) button("حفظ موضعي · " + verseLabel(key), () => {
+    if (!hasBookmark(key)) button("حفظ موضعي · " + verseLabel(key), () => {
       if (commit({marks:[...state.marks,key]})) { paint(); reopen(); }
     }, row(), "primary");
     if (!state.marks.length) info("اضغط على آية لحفظ موضعها أو إضافة ملاحظة.");
@@ -245,9 +255,7 @@
       const keys = previous ? [...lists[previous]] : [];
       if (surah.value) {
         const existing = new Set(keys);
-        for (const key of allKeys) {
-          if (key.startsWith(surah.value+":") && !existing.has(key)) keys.push(key);
-        }
+        for (const key of chapterKeys(surah.value)) if(!existing.has(key))keys.push(key);
       }
       if (previous) delete lists[previous];
       if (commit({lists:{...lists,[id]:keys}})) back();

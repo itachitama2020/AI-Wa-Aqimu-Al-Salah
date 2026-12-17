@@ -41,6 +41,24 @@ const server=createServer(async (req,res)=>{
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./activity-review-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ await page.evaluate(()=>{
+   const chapters=Object.keys(Quran.chapters).flatMap(id=>chapterKeys(id));
+   if(chapters.length!==6236 || chapters.some((key,i)=>key!==allKeys[i]))throw Error("chapter index");
+   const plan=i=>({id:"p"+i,name:"خطة "+i,kind:"قراءة",from:1,to:604,daily:1,done:[],archived:false,browse:true,ranges:"j1-30",unit:"j"});
+   state.activity={active:"p0",plans:Array.from({length:5},(_,i)=>plan(i)),history:[],totals:{}};
+   showMenu();closeScreen();
+   const getIndex=ordinals.get.bind(ordinals);
+   let hits=0;
+   ordinals.get=k=>{hits++;return getIndex(k)};
+   try{
+     for(let i=1;i<=20;i++){logBrowse(i);showMenu();closeScreen();}
+     const [active,...others]=state.activity.plans;
+     if(hits>=allKeys.length || active.done.length!==20 || others.some(p=>p.done.length))
+       throw Error("goal index or progress regression: "+hits);
+     console.log("20 goal updates, ordinal reads",hits);
+   } finally {delete ordinals.get;}
+ });
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./verse-selection-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  const stress=await page.evaluate(async()=>{

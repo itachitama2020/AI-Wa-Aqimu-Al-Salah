@@ -62,39 +62,39 @@
     }
   }
 
-  // Compare each possible verse opening in the *whole selection*, even when
-  // it lies inside another question.
-  // The longest shared prefix in a sorted list occurs with a neighbour.
+  // Compare verse openings in the whole selection, even those inside a
+  // question. Once an opening is unique, its remaining words need no work.
   function prompts(verses) {
-    const openings = verses.map(span => {
-      const parts = [];
-      for (const item of span) {
-        if (item.key !== span[0].key) break;
-        parts.push(normalize(item.text));
+    const shared=new Map();
+    let groups=[verses];
+    for(let depth=0;groups.length;depth++){
+      const next=[];
+      for(const group of groups){
+        const buckets=new Map();
+        for(const verse of group){
+          if(depth>=verse.length)continue;
+          const part=normalize(verse[depth].text);
+          let bucket=buckets.get(part);
+          if(!bucket){bucket=[];buckets.set(part,bucket);}
+          bucket.push(verse);
+        }
+        for(const bucket of buckets.values()){
+          if(bucket.length<2)continue;
+          for(const verse of bucket)shared.set(verse[0].key,depth+1);
+          next.push(bucket);
+        }
       }
-      return {token:span[0].token, parts, signature:parts.join(" "), shared:0};
-    });
-    openings.sort((a,b) => a.signature < b.signature ? -1 : a.signature > b.signature ? 1 : 0);
-    for (let i=1; i<openings.length; i++) {
-      const a = openings[i-1], b = openings[i];
-      let n=0;
-      while (n<a.parts.length && n<b.parts.length && a.parts[n]===b.parts[n]) n++;
-      a.shared = Math.max(a.shared,n);
-      b.shared = n;
+      groups=next;
     }
-    return new Map(openings.map(entry => [entry.token,entry]));
+    return shared;
   }
 
   function build(keys) {
     const selected = [...new Set(keys)].filter(validKey).sort((a,b)=>ordinals.get(a)-ordinals.get(b));
     if (!selected.length) return [];
-    const pages = new Map();
-    for (const [page,list] of Object.entries(pageMap())) {
-      for (const key of list) pages.set(key, Number(page));
-    }
     const verses = selected.map(key=>{
-      const verse=words(key);
-      for(const token of verse)token.page=pages.get(key);
+      const verse=words(key),page=pageFor(key);
+      for(const token of verse)token.page=page;
       return verse;
     });
     const widths=pageMap()===Quran.madinah?examLines.madinah:examLines.v4;
@@ -116,15 +116,17 @@
       [deck[i],deck[j]] = [deck[j],deck[i]];
     }
     return deck.map(({tokens,lines}) => {
-      const {key,token} = tokens[0];
-      const {parts,shared} = index.get(token);
+      const {key} = tokens[0];
+      const shared=index.get(key)||0;
+      const boundary=tokens.findIndex(t=>t.key!==key);
+      const length=boundary===-1?tokens.length:boundary;
       // Identical openings use the printed reference to disambiguate. Don't
       // give away an entire answer to tell two similar beginnings apart.
-      const limit = Math.min(tokens.length-1, Math.max(2,parts.length));
+      const limit = Math.min(tokens.length-1, Math.max(2,length));
       const needed = Math.max(2,shared+1);
-      const ambiguous = shared > 0 && (needed > limit || shared >= parts.length);
+      const ambiguous = shared > 0 && (needed > limit || shared >= length);
       const prompt = Math.min(limit, ambiguous ? 2 : needed);
-      return {key, lines, endKey:tokens[tokens.length-1].key, tokens, prompt, ambiguous, page:pages.get(key)};
+      return {key, lines, endKey:tokens[tokens.length-1].key, tokens, prompt, ambiguous, page:tokens[0].page};
     });
   }
 

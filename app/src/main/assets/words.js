@@ -216,12 +216,20 @@ function mapWords(content, directory) {
     paintRows.push({key,row});
   }
 }
+// Count a verse outside the visible SVG only on first use. The reference
+// has 1–128 words per verse. Never cache page-specific SVG geometry here.
+let textWordCounts;
 function wordCount(key) {
   if (wordGroups.has(key)) return wordGroups.get(key).length + Number(key === "37:130");
+  const index=ordinals.get(key);
+  textWordCounts ??= new Uint8Array(allKeys.length);
+  if (textWordCounts[index]) return textWordCounts[index];
   const [chapter, verse] = key.split(":").map(Number);
-  return Quran.verses[key].trim().split(/\s+/u).filter(word => /\p{L}/u.test(word)).length
+  const count=Quran.verses[key].trim().split(/\s+/u).filter(word => /\p{L}/u.test(word)).length
     - (verse === 1 && chapter !== 1 && chapter !== 9 ? 4 : 0)
     + Number(["2:181", "8:6", "13:37"].includes(key));
+  textWordCounts[index]=count;
+  return count;
 }
 function tokenOf(word) {
   const key = keyFrom(word);
@@ -266,6 +274,16 @@ function shadeWord(node, score) {
   shade.setAttribute("fill", score < 0 ? "var(--skipped)" : "var(--incorrect)");
   shade.setAttribute("opacity", (isHidden() ? .17 : .055) + Math.abs(score) * (isHidden() ? .064 : .023));
 }
+// Commits and backup restores replace marks with a new array. Keep only
+// one index per live large list, and avoid allocating it for small lists.
+const bookmarkIndexes=new WeakMap();
+function hasBookmark(key){
+  const marks=state.marks;
+  if(marks.length<=64)return marks.includes(key);
+  let index=bookmarkIndexes.get(marks);
+  if(!index){index=new Set(marks);bookmarkIndexes.set(marks,index);}
+  return index.has(key);
+}
 let paintPending=false;
 function paint() {
   // Changes made while away from the reader need just one paint on return.
@@ -290,7 +308,7 @@ function paint() {
     return result;
   };
   for (const {key,row} of paintRows) {
-    const marked = state.marks.includes(key) || Boolean(state.notes[key]);
+    const marked = hasBookmark(key) || Boolean(state.notes[key]);
     for (const cell of row) {
       const {node,token,partner} = cell;
       const cursor = !!focus && (focus===token || focus===partner);

@@ -13,7 +13,9 @@ private const val BACKUP_FORMAT = "org.aqimu.tilawa.backup"
 
 internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     fun sanitize(reader: String, strict: Boolean = true): JSONObject {
-        require(reader.toByteArray().size <= MAX_READER_BYTES)
+        // A UTF-16 code unit takes at most three UTF-8 bytes. Avoid an extra
+        // full-size encoding on every ordinary page checkpoint.
+        require(reader.length <= MAX_READER_BYTES / 3 || reader.toByteArray().size <= MAX_READER_BYTES)
         return sanitize(objectFrom(reader), strict)
     }
 
@@ -263,30 +265,38 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     private fun objectFrom(text: String): JSONObject {
         JsonReader(StringReader(text)).use { reader ->
             require(reader.peek() == JsonToken.BEGIN_OBJECT)
-            readValue(reader)
+            val value = readValue(reader, 0) as JSONObject
             require(reader.peek() == JsonToken.END_DOCUMENT)
+            return value
         }
-        return JSONObject(text)
     }
 
-    private fun readValue(reader: JsonReader, depth: Int = 0) {
+    // Validate depth and duplicate keys while building the tree. A second,
+    // permissive JSONObject(text) parse would re-read the entire history.
+    private fun readValue(reader: JsonReader, depth: Int): Any {
         require(depth <= 12)
-        when (reader.peek()) {
-            JsonToken.BEGIN_OBJECT -> {
+        return when (reader.peek()) {
+            JsonToken.BEGIN_OBJECT -> JSONObject().apply {
                 reader.beginObject()
-                val keys = mutableSetOf<String>()
                 while (reader.hasNext()) {
-                    require(keys.add(reader.nextName()))
-                    readValue(reader, depth + 1)
+                    val key = reader.nextName()
+                    require(!has(key))
+                    put(key, readValue(reader, depth + 1))
                 }
                 reader.endObject()
             }
-            JsonToken.BEGIN_ARRAY -> {
+            JsonToken.BEGIN_ARRAY -> JSONArray().apply {
                 reader.beginArray()
-                while (reader.hasNext()) readValue(reader, depth + 1)
+                while (reader.hasNext()) put(readValue(reader, depth + 1))
                 reader.endArray()
             }
-            else -> reader.skipValue()
+            JsonToken.STRING -> reader.nextString()
+            JsonToken.NUMBER -> reader.nextString().let { number ->
+                number.toLongOrNull() ?: number.toDouble().also { require(it.isFinite()) }
+            }
+            JsonToken.BOOLEAN -> reader.nextBoolean()
+            JsonToken.NULL -> { reader.nextNull(); JSONObject.NULL }
+            else -> throw IllegalArgumentException("Unexpected JSON token")
         }
     }
 

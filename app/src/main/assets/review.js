@@ -146,19 +146,6 @@
     if(original)edit();else chooseScope();
   }
 
-  // Avoid scanning all 6,236 verses once per chapter on each tab switch.
-  let chapters;
-  function chapter(s){
-    if(!chapters){
-      chapters=new Map();
-      for(const key of allKeys){
-        const id=key.split(":")[0];
-        if(!chapters.has(id))chapters.set(id,[]);
-        chapters.get(id).push(key);
-      }
-    }
-    return chapters.get(String(s)) || [];
-  }
   function pick(draft,accept,back) {
     const selected = new Set(draft.selected);
     openPanel("نطاق الحفظ",back);
@@ -217,7 +204,7 @@
         const ayah=selector(label.replace("سورة","آية"),[]);
         const update=()=>{
           ayah.replaceChildren();
-          for(const id of chapter(surah.value))ayah.add(new Option(arabic(id.split(":")[1]),id));
+          for(const id of chapterKeys(surah.value))ayah.add(new Option(arabic(id.split(":")[1]),id));
         };
         surah.onchange=update;
         update();ayah.value=start;
@@ -256,7 +243,7 @@
       }
       if(mode==="surah"){
         grid.classList.add("review-names");
-        for(const [id,name] of Object.entries(Quran.chapters))tile(name,chapter(id));
+        for(const [id,name] of Object.entries(Quran.chapters))tile(name,chapterKeys(id));
       }else if(mode==="juz" || mode==="hizb"){
         const starts = mode==="juz" ? Quran.juz : hizbStarts;
         starts.forEach((key,i)=>{
@@ -271,7 +258,7 @@
           (state.selection || pageMap()[state.page][0]).split(":")[0]);
         s.onchange=()=>{
           grid.replaceChildren();
-          for(const key of chapter(s.value))tile(arabic(key.split(":")[1]),[key],verseLabel(key));
+          for(const key of chapterKeys(s.value))tile(arabic(key.split(":")[1]),[key],verseLabel(key));
         };
         s.onchange();
       }else{
