@@ -64,6 +64,8 @@ const server=createServer(async (req,res)=>{
  assert.equal(await page.isVisible("#panel"),false,"swipe opened menu");
  const point=await page.locator('[data-token="1:1:1"]').boundingBox();
  await finger('touchStart',point.x+point.width/2,point.y+point.height/2);
+ await finger('touchEnd');await page.waitForTimeout(70);
+ await finger('touchStart',point.x+point.width/2,point.y+point.height/2);
  await page.waitForTimeout(580);await finger('touchEnd');
  await page.waitForTimeout(100);
  assert.equal(await page.locator(".verse-wheel button").count(),9,"lifting finger dismissed tools");
@@ -100,6 +102,18 @@ const server=createServer(async (req,res)=>{
    document.querySelector(".verse-card .primary").click();
    for(let i=0;i<60&&!get("stopVerse").hidden;i++)await new Promise(r=>setTimeout(r,10));
    check(get("stopVerse").hidden && calls.filter(c=>c.action==="play").map(c=>c.key).join()==="1:1,1:1,1:3,1:3,1:1,1:1,1:3,1:3","repeat order");
+   Host.verseAction=(action,raw)=>{
+     const {key,id}=JSON.parse(raw);
+     if(action==="download")verseReply(id,"download","");
+     if(action==="read")verseReply(id,"read","شرح "+key);
+   };
+   for(const y of [90,650]){
+     verseUI.open("1:3",140,y);tool("التفسير");
+     document.querySelector(".commentary-card .primary")?.click();
+     const card=document.querySelector(".commentary-card");
+     check(card.getBoundingClientRect().top<20 && card.textContent.includes("شرح 1:3"),"tafsir placement and verse");
+     verseUI.dismiss();
+   }
    delete Host.verseAction;
  });
  await page.evaluate(async()=>{
@@ -243,6 +257,25 @@ const server=createServer(async (req,res)=>{
  selectVerse("114:1");await shown(604);get("hint").click();
  check(visible().join()==="114:1:1","single hint at selected surah "+visible());
  get("hide").click();
+ // Delay a distant page. Never show the old verses under its new number,
+ // and never let a late response override a newer choice.
+ const originalRead=readPage;
+ let release;
+ readPage=async file=>{
+   if(file.endsWith("/321.svg"))await new Promise(resolve=>{release=resolve});
+   return originalRead(file);
+ };
+ try {
+   showPage();
+   body.querySelectorAll(".picker button")[320].click();
+   check(state.page===321 && panel.hidden && !reader.querySelector("svg") && reader.getAttribute("aria-busy")==="true","stale distant page");
+   jump(520);await shown(520);
+   const late=pendingPages.get(pagePath(pageDirectory(),321));
+   release();await late;
+   check(reader.querySelector("svg")?.dataset.page==="520" && !reader.hasAttribute("aria-busy"),"late page replaced newer selection");
+   jump(321);await shown(321);
+   jump(604);await shown(604);
+ } finally {readPage=originalRead;}
  showSettings();
  const palette=[...body.querySelectorAll(".swatches button")];
  check(palette.length===20,"paper selection");
@@ -309,6 +342,41 @@ const server=createServer(async (req,res)=>{
  check(body.querySelector(".primary").textContent.includes("تثبيت"),"primary install");
  showMenu();
  });
+ if(process.argv.includes("--touch")){
+   await page.reload();
+   await page.setViewportSize({width:412,height:915});
+   await page.waitForSelector("[data-token]",{state:"attached"});
+   const holdAtGap=async (edition,hide,number)=> {
+      await page.evaluate(async ([edition,hide,number])=>{
+        Host.verseAction=(act,raw)=>window.copied=JSON.parse(raw).text;verseUI.dismiss();state.zoomed=true;state.page=number;state.hide=hide;state.edition=edition;await render();
+      },[edition,hide,number]);
+      const [x,y,key,rows]=await page.evaluate(()=>{
+        if(reader.dataset.mode==="print"){
+          const el=reader.querySelector('path.ayahPolygon'); const p=el.getBoundingClientRect();
+          return [p.x+p.width/2,p.y+12,el.dataset.wordVerse,0]
+        }
+        for(const [key,els] of svgGroups){
+          for(let i=1;i<els.length;i++){
+            const a=els[i-1],b=els[i];
+            if(a.dataset.baseline!==b.dataset.baseline)continue;
+            const r=a.getBoundingClientRect(),l=b.getBoundingClientRect();
+            if(r.left-l.right<1)continue;
+            return [(r.left+l.right)/2,(l.y+l.height/2+r.y+r.height/2)/2,key,new Set(els.map(g=>g.dataset.baseline)).size]
+          }
+        }
+        throw Error("gap");
+      });
+      await finger("touchStart",x,y);await finger("touchMove",x+8,y+4);
+      await page.waitForTimeout(560);await finger("touchEnd");await page.waitForTimeout(70);
+
+      assert.equal(await page.locator(".verse-wheel button").count(),9);
+      if(rows)assert.equal(await page.locator(".selection-bands rect").count(),rows);
+      else assert.equal(await page.locator('path.verse-selected').count(),1);
+      await page.locator('.verse-wheel [aria-label="نسخ النص"]').tap();
+      await page.evaluate(key=>{if(!window.copied.includes(verseLabel(key)))throw Error("wrong verse "+key)},key);
+   };
+   for(const n of [604,289,5,2])for(const [ed,hide] of [["color",false],["mono",true],["print",false]])await holdAtGap(ed,hide,n);
+ }
  if(process.argv.includes("--all-pages")){
    await page.reload();
    await page.waitForSelector("[data-token]",{state:"attached"});

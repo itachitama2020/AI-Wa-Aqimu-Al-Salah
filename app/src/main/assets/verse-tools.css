@@ -28,10 +28,9 @@
 .verse-card .explanation{white-space:pre-line;line-height:1.95;font-size:1.13rem;margin:.6em 0;overflow-wrap:anywhere}
 .selection-bar{top:4px;width:auto;padding:4px;gap:6px}
 .selection-bar button{white-space:nowrap}
-#reader .verse-selected path{filter:none}
-#reader g.verse-selected{filter:drop-shadow(0 0 240px #8170ef)}
 #reader path.verse-selected{fill:#6756cd;fill-opacity:.23}
-#reader .selection-ink{fill:#8267ec;opacity:.25;pointer-events:none}
+#reader .selection-bands{fill:#8267ec;opacity:.25;pointer-events:none}
+#reader[data-theme=night] .selection-bands{fill:#b9b4ff;opacity:.35}
 #stopVerse{background:#a5112c;color:white;font-size:18px;border:none}
 #stopVerse:not([hidden])+#mic{display:none}
 #stopVerse[hidden],#verseLayer[hidden]{display:none}

@@ -31,19 +31,59 @@
   native("list",{},(kind,ids)=>{
     if(kind==="list")for(const name of ids.split(","))if(owns(names,name))available.add(name);
   });
-  function mark(){
-    for(const [key,groups] of svgGroups){
-      for(const g of groups){
-        const active=selected.includes(key);
-        g.classList.toggle("verse-selected",active);
-        g.querySelector(".selection-ink")?.remove();
-        if(!active || !g.dataset.token)continue;
-        const box=g.getBBox(),rect=document.createElementNS(g.namespaceURI,"rect");
-        for(const field of ["x","y","width","height"])rect.setAttribute(field,box[field]);
-        rect.setAttribute("rx","280");
-        rect.setAttribute("class","selection-ink");g.prepend(rect);
+  // Work in page coordinates so selection follows zoom without allocating a
+  // target per word. Do the geometry pass only on a hold or selection edit.
+  function lineRuns(svg){
+    const rows=new Map(), inverse=svg.getScreenCTM().inverse();
+    for(const [key,groups] of svgGroups)for(const group of groups){
+      const baseline=group.dataset.baseline;
+      if(!baseline)continue;
+      const box=group.getBBox(), matrix=inverse.multiply(group.getScreenCTM());
+      const x=box.x*matrix.a+matrix.e, y=box.y*matrix.d+matrix.f;
+      if(!rows.has(baseline))rows.set(baseline,{runs:[],top:Infinity,bottom:-Infinity});
+      const row=rows.get(baseline);
+      row.top=Math.min(row.top,y+matrix.d*box.height);
+      row.bottom=Math.max(row.bottom,y);
+      let run=row.runs.at(-1);
+      if(run?.key!==key){
+        run={key,left:Infinity,right:-Infinity};row.runs.push(run);
       }
+      run.left=Math.min(run.left,x);
+      run.right=Math.max(run.right,x+matrix.a*box.width);
     }
+    const lines=Array.from(rows.values()).sort((a,b)=>a.top-b.top);
+    return lines.flatMap((row,i)=>{
+      const before=lines[i-1],after=lines[i+1];
+      const top=before?Math.max(row.top-4,(before.bottom+row.top)/2):row.top-3;
+      const bottom=after?Math.min(row.bottom+4,(row.bottom+after.top)/2):row.bottom+3;
+      return row.runs.map(({key,left,right},j)=>{
+        const prev=row.runs[j-1],next=row.runs[j+1];
+        return {key,top,bottom,left:next?(next.right+left)/2:left-2,
+          right:prev?(prev.left+right)/2:right+2};
+      });
+    });
+  }
+  function mark(){
+    const svg=reader.querySelector("svg");
+    if(!svg)return;
+    svg.querySelector(".selection-bands")?.remove();
+    if(reader.dataset.mode==="print"){
+      // The print already has exact per-verse polygons, including partial lines.
+      for(const [key,[polygon]] of svgGroups)polygon.classList.toggle("verse-selected",selected.includes(key));
+      return;
+    }
+    if(!selected.length)return;
+    const bands=document.createElementNS(svg.namespaceURI,"g");
+    bands.setAttribute("class","selection-bands");
+    for(const {key,left,right,top,bottom} of lineRuns(svg)){
+      if(!selected.includes(key))continue;
+      const rect=document.createElementNS(svg.namespaceURI,"rect");
+      rect.setAttribute("x",left);rect.setAttribute("y",top);
+      rect.setAttribute("width",right-left);rect.setAttribute("height",bottom-top);
+      rect.setAttribute("rx",1.4);
+      bands.append(rect);
+    }
+    svg.prepend(bands);
   }
   let pendingImage=null;
   function dismiss(){
@@ -72,7 +112,7 @@
     ring.setAttribute("role","dialog");ring.setAttribute("aria-label","أدوات الآية");
     const x=Math.max(100,Math.min(innerWidth-100,anchor.x));
     const y=Math.max(104,Math.min(innerHeight-104,anchor.y));
-    ring.style.left=x+"px";ring.style.top=y+"px";
+    ring.style.left=`clamp(100px, ${x}px, 100vw - 100px)`;ring.style.top=`clamp(104px, ${y}px, 100vh - 104px)`;
     [
       ["حفظ في قائمة","save",()=>saveSheet(true)],
       ["تشغيل وتكرار","play",playSheet],
@@ -90,11 +130,12 @@
     });
     const exit=icon("إغلاق","close",dismiss,ring);exit.classList.add("hub");ring.prepend(exit);exit.focus({preventScroll:true});
   }
-  function card(title) {
+  function card(title,style="") {
     layer.replaceChildren();
     const box=element("section");box.className="verse-card";
     box.setAttribute("role","dialog");box.setAttribute("aria-label",title);
-    box.classList.toggle("lower",anchor.y<innerHeight*.46);
+    if(style)box.classList.add(style);
+    else box.classList.toggle("lower",(anchor?.y??innerHeight)<innerHeight*.46);
     const head=element("div");head.className="verse-card-title";
     head.append(element("h3",title));
     icon("إغلاق","close",dismiss,head);box.append(head);
@@ -208,27 +249,43 @@
       entries.set(source,btn);
     }
   }
-  function commentary(key){
-    const box=card("تفسير الآية");
-    const source=state.commentary;
+  const passages=new Map();
+  function commentary(key,source=available.has(state.commentary)?state.commentary:
+    available.values().next().value || state.commentary){
+    const box=card("تفسير الآية","commentary-card");
     const select=element("select");select.setAttribute("aria-label","كتاب التفسير");
-    for(const [id,label] of Object.entries(names))select.add(new Option(label,id));
+    for(const [id,label] of Object.entries(names))select.add(new Option(label+(available.has(id)?"":" · تنزيل"),id));
     select.value=source;
-    select.onchange=()=>{if(commit({commentary:select.value}))commentary(key);};
-    box.append(select);
+    select.onchange=()=>{
+      if(available.has(select.value))commit({commentary:select.value});
+      commentary(key,select.value);
+    };
+    box.querySelector("h3").replaceWith(select);
     if(selected.length>1){
       const verse=element("select");verse.setAttribute("aria-label","الآية");
       for(const id of selected)verse.add(new Option(verseLabel(id),id));
-      verse.value=key;verse.onchange=()=>commentary(verse.value);box.append(verse);
+      verse.value=key;verse.onchange=()=>commentary(verse.value,source);box.append(verse);
     }else box.append(element("small",verseLabel(key)));
     const content=element("p");content.className="explanation";content.setAttribute("role","status");box.append(content);
     if(!available.has(source)){
-      const btn=button("تنزيل الكتاب",()=>download(source,btn,()=>commentary(key)),box,"primary");
+      const btn=button("تنزيل الكتاب وفتح التفسير",()=>download(source,btn,()=>{
+        commit({commentary:source});
+        commentary(key,source);
+      }),box,"primary");
     }else{
-      content.textContent="جارٍ فتح التفسير…";
-      native("read",{source,key},(kind,text)=>{
-        if(content.isConnected)content.textContent=text || "لا يوجد شرح لهذه الآية في هذا الكتاب. اختر كتابًا آخر.";
-      });
+      const id=source+"/"+key;
+      if(passages.has(id))content.textContent=passages.get(id);
+      else{
+        const wait=setTimeout(()=>{if(content.isConnected)content.textContent="جارٍ فتح التفسير…";},150);
+        native("read",{source,key},(kind,text)=>{
+          clearTimeout(wait);
+          if(kind==="read" && text){
+            passages.set(id,text);
+            if(passages.size>12)passages.delete(passages.keys().next().value);
+          }
+          if(content.isConnected)content.textContent=text || "لا يوجد شرح لهذه الآية في هذا الكتاب. اختر كتابًا آخر.";
+        });
+      }
     }
     box.append(element("small","الموسوعة القرآنية · quranpedia.net"));
   }
@@ -241,29 +298,36 @@
   stopButton.onclick=stop;
   document.addEventListener("visibilitychange",()=>{if(document.hidden){stop();if(pendingImage!==null)dismiss();}});
   function playSheet(){
-    const box=card("تشغيل التحديد");
+    const box=card("تلاوة الآيات","playback-card");
     if(listener!=="idle"){box.append(element("p","أوقف التسميع قبل تشغيل التلاوة."));return;}
+    const scope=element("p",selected.length===1?verseLabel(selected[0]):"عدد الآيات المحدّدة · "+arabic(selected.length));
+    scope.className="playback-scope";box.append(scope);
+    const fields=element("div");fields.className="playback-fields";box.append(fields);
     function field(title,choices){
-      const label=element("label",title), select=element("select");label.append(select);box.append(label);
+      const label=element("label",title), select=element("select");label.append(select);fields.append(label);
       for(const [value,name] of choices)select.add(new Option(name,String(value)));
       return select;
     }
     const source=field("القارئ", [["afasy","مشاري العفاسي"],["husary","محمود خليل الحصري"]]);
     const count=field("تكرار التحديد",[[1,"مرة واحدة"],[2,"مرتان"],[3,"٣ مرات"],[5,"٥ مرات"],[-1,"عدد مخصّص"],[0,"بلا نهاية"]]);
     const custom=element("input");custom.type="number";custom.required=true;custom.inputMode="numeric";custom.min="1";custom.max="9999";custom.value="10";
-    custom.hidden=true;custom.setAttribute("aria-label","عدد مرات التكرار");box.append(custom);
-    count.onchange=()=>{custom.hidden=count.value!=="-1";};
+    custom.hidden=true;custom.setAttribute("aria-label","عدد مرات التكرار");count.parentElement.after(custom);
+    count.onchange=()=>{custom.hidden=count.value!=="-1";if(!custom.hidden){custom.focus();custom.select();}};
     const each=field("تكرار كل آية", [1,2,3,4,5,0].map(n=>[n,n?arabic(n):"بلا نهاية"]));
-    if(selected.length>1)box.append(element("small","عند تكرار كل آية بلا نهاية يستمر تشغيل الآية الأولى حتى الإيقاف."));
+    if(selected.length>1){
+      const hint=element("small","سيستمر تشغيل الآية الأولى حتى الإيقاف.");
+      hint.hidden=true;box.append(hint);each.onchange=()=>{hint.hidden=each.value!=="0";};
+    }
     const delay=field("الفاصل بالثواني",Array.from({length:11},(_,i)=>[i,arabic(i)]));
     box.append(element("small","التلاوة عبر الإنترنت · EveryAyah.com"));
-    button("تشغيل",()=>{
+    const start=button("تشغيل",()=>{
       const rounds=count.value==="-1"?Number(custom.value):Number(count.value);
       if(count.value==="-1" && (!Number.isInteger(rounds)||rounds<1||rounds>9999)){custom.focus();custom.reportValidity();return;}
       stop();
       play={keys:selected.slice(),index:0,rounds,round:1,each:Number(each.value),repeat:1,delay:Number(delay.value),source:source.value};
       dismiss();stopButton.hidden=false;playOne(play);
     },box,"primary");
+    start.insertAdjacentHTML("afterbegin",'<svg aria-hidden="true" viewBox="0 0 24 24">'+icons.play+'</svg>');
   }
   function playOne(p){
     if(play!==p)return;
@@ -289,26 +353,57 @@
       }
     });
   }
-  function keyAt(target){return target.closest("[data-word-verse]")?.dataset.wordVerse || target.closest("[data-verse-number]")?.dataset.verseNumber;}
-  reader.addEventListener("contextmenu",e=>e.preventDefault());
-  reader.addEventListener("pointerdown",e=>{
-    if (!e.isPrimary || !layer.hidden) return;
-    const key=keyAt(e.target);
+  function keyAt(target,x,y){
+    const direct=target.closest("[data-word-verse]")?.dataset.wordVerse ||
+      target.closest("[data-verse-number]")?.dataset.verseNumber;
+    if(direct)return direct;
+    const svg=reader.querySelector("svg");
+    if(!svg || !svg.getScreenCTM())return;
+    const inverse=svg.getScreenCTM().inverse();
+    const point=new DOMPoint(x,y).matrixTransform(inverse);
+    if(reader.dataset.mode==="print"){
+      // Include the narrow unpainted seams between the print polygons.
+      for(const dy of [0,-2,2])for(const dx of [0,-2,2]){
+        const p=new DOMPoint(point.x+dx,point.y+dy);
+        for(const [key,[polygon]] of svgGroups)if(polygon.isPointInFill(p))return key;
+      }
+      return;
+    }
+    let best,distance=12*inverse.a;
+    for(const run of lineRuns(svg)){
+      const dx=Math.max(0,run.left-point.x,point.x-run.right);
+      const dy=Math.max(0,run.top-point.y,point.y-run.bottom);
+      const d=Math.hypot(dx,dy);
+      if(d<distance){distance=d;best=run.key;}
+    }
+    return best;
+  }
+  function cancelHold(){held=null;clearTimeout(timer);}
+  function showHeld(){
+    if(!held)return;
+    const {target,x,y}=held;
+    cancelHold();
+    if(!target.isConnected || !layer.hidden || reader.classList.contains("loading-page"))return;
+    const key=keyAt(target,x,y);
     if(!validKey(key))return;
-    held={x:e.clientX,y:e.clientY};
-    timer=setTimeout(()=>{
-      if(!held)return;
-      clearTimeout(tapTimer);tapTimer=null;gesture=null;
-      open(key,held.x,held.y);
-      held=null;
-    },460);
+    cancelPageGesture();
+    skipClick=true;
+    open(key,x,y);
+  }
+  reader.addEventListener("contextmenu",e=>{
+    e.preventDefault();
+    if(held && e.pointerType==="touch")showHeld();
+  });
+  reader.addEventListener("pointerdown",e=>{
+    cancelHold();
+    if(!e.isPrimary || e.button!==0 || !layer.hidden || e.target.closest("button"))return;
+    held={target:e.target,x:e.clientX,y:e.clientY,id:e.pointerId};
+    timer=setTimeout(showHeld,420);
   },true);
   reader.addEventListener("pointermove",e=>{
-    if(held && Math.hypot(e.clientX-held.x,e.clientY-held.y)>10){held=null;clearTimeout(timer);}
+    if(held && e.pointerId===held.id && Math.hypot(e.clientX-held.x,e.clientY-held.y)>15)cancelHold();
   });
-  for(const type of ["pointerup","pointercancel"])document.addEventListener(type,()=>{
-    held=null;clearTimeout(timer);
-  },true);
+  for(const type of ["pointerup","pointercancel"])document.addEventListener(type,cancelHold,true);
   // When a long press ends, consume its synthetic click. A later tap on
   // another word can extend the selection without entering the verse editor.
   let skipClick=false;
@@ -330,7 +425,7 @@
     if(layer.hidden)return;
     e.stopImmediatePropagation();
     if(!multiple){dismiss();return;}
-    const key=keyAt(e.target);
+    const key=keyAt(e.target,e.clientX,e.clientY);
     if(validKey(key)){
       toggleVerse(key);
       if(!selected.length){dismiss();return;}
@@ -346,5 +441,5 @@
       e.preventDefault();controls[e.shiftKey?controls.length-1:0]?.focus();
     }
   });
-  window.verseUI={open,dismiss,stop,library};
+  window.verseUI={open,dismiss,stop,library,refreshSelection(){if(selected.length)mark();}};
 })();

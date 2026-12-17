@@ -27,6 +27,7 @@ function resetWords(key, restore = false) {
   w.hints.clear();
   liveErrors.clear();
   w.gap = null;
+  w.replay = null;
   w.through = null;
   current = null;
   // The visible page after stopping can differ from the recitation anchor.
@@ -62,6 +63,7 @@ function beginWordTracking(free) {
   w.free = free;
   w.locating = free && !anchor && !w.through;
   w.gap = null;
+  w.replay = null;
   if (anchor) w.next = following(anchor);
   else if (w.through) w.next = following(w.through);
 }
@@ -316,7 +318,16 @@ function engineEvent(raw) {
           (token!==opening && !(exactSpan && spanStart===opening))) return;
     }
     const repeated = position <= orderOf(w.through);
-    const earlier = position <= orderOf(tokenOf(current));
+    const anchor = tokenOf(current);
+    const earlier = position <= orderOf(anchor);
+    // Tilawa can re-lock on a repeated phrase and then report a span
+    // straddling the saved word, with no event for the next word alone.
+    // Track the replay privately. It must never change the reading boundary.
+    if (earlier && (w.free || position>=orderOf(w.first))) {
+      if (token!==anchor && (best.per===0 || (Number.isFinite(best.per) &&
+          best.per>=0 && best.per<=.15 && best.confidence>=.6))) w.replay = token;
+      w.gap = null;
+    }
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
         [...w.pending.values()].some(item=>item.token===token))) return;
@@ -326,6 +337,19 @@ function engineEvent(raw) {
     if (repeated || (w.through && following(w.through) === token)) cursor = token;
     if (!cursor) return;
     if (cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
+    const overlaps = w.replay && anchor && spanStart && tokenOf(best.span?.end)===token &&
+      best.span.start.surah===current.surah && orderOf(spanStart)<=orderOf(anchor);
+    // A slightly imperfect match can locate the endpoint of a resumed
+    // phrase. Do not score intermediate words as correct on this evidence.
+    // Rolling windows routinely start before the cursor, even without a replay.
+    const resumed = overlaps && !earlier && (w.free || orderOf(spanStart)>=orderOf(w.first)) &&
+      (!event.expected || tokenOf(event.expected)===token || tokenOf(event.expected)===w.next) &&
+      (exactSpan || (Number.isFinite(best.per) && best.per>=0 && best.per<=.15 && best.confidence>=.6));
+    if (resumed && cursor!==token && (!exactSpan || relocation)) {
+      let probe = cursor;
+      for (let i=0;i<8 && probe && probe!==token;i++) probe=following(probe);
+      if (probe===token) cursor=token;
+    }
     if (!relocation && exactSpan && orderOf(spanStart)<=orderOf(cursor) &&
         orderOf(cursor)<position && best.span.start.surah===best.word.surah) {
       while (cursor && cursor !== token && steps.length < 80) {
@@ -372,6 +396,7 @@ function engineEvent(raw) {
       queueReaderSave();
       return;
     }
+    w.replay = null;
     w.next = following(token);
     remember(best.word);
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);

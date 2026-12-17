@@ -123,7 +123,7 @@ class Backups(
                 }
                 val uri = FileProvider.getUriForFile(activity, activity.packageName + ".backup", file)
                 val send = Intent(Intent.ACTION_SEND).setType("application/json")
-                    .putExtra(Intent.EXTRA_SUBJECT, "نسخة احتياطية · AI وَأَقِيمُوا الصَّلَاةَ")
+                    .putExtra(Intent.EXTRA_SUBJECT, "نسخة احتياطية · وَرَتِّلِ الْقُرْآنَ AI")
                     .putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 activity.startActivity(Intent.createChooser(send, "إرسال ملف النسخة"))

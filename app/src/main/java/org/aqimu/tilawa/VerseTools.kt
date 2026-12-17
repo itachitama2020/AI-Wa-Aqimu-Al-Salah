@@ -237,6 +237,8 @@ internal class VerseTools(
         private val downloadLock = Mutex()
         private val lock = Mutex()
         private val verse = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
+        private val lineBreak = Regex("<br\\s*/?>")
+        private val htmlTag = Regex("<[^>]+>")
         internal fun indexBook(id: String, raw: String): JSONObject {
             val doc = JSONObject(raw)
             val words = id == "words"
@@ -263,7 +265,7 @@ internal class VerseTools(
                         }
                     }
                 } else row.getJSONArray("content").getJSONObject(0).getString("text")
-                val value = content.replace(Regex("<br\\s*/?>"),"\n").replace(Regex("<[^>]+>"),"").trim()
+                val value = content.replace(lineBreak,"\n").replace(htmlTag,"").trim()
                 require(value.length <= 32000 && (words || value.isNotEmpty()))
                 index.put(key,value)
             }

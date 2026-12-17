@@ -213,8 +213,8 @@ function closeScreen() {
   syncLight();
   if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
   // The page might have changed while a settings screen was visible.
-  fitPage(reader.querySelector("svg"));
-
+  const displayed=reader.querySelector("svg");
+  if(displayed?.dataset.page===String(state.page))fitPage(displayed);
 }
 function openPanel(title, back = null) {
   window.exam?.leave();
@@ -243,7 +243,7 @@ function jump(page, key = null, keepReview = false) {
   if (!keepReview && !resetPaused && pageNumber(page) === state.page &&
       (!key || key === keyFrom(current) || (!current && key === state.selection))) {
     closeScreen();
-    if (reader.querySelector(".load")) render();
+    if (reader.querySelector("svg")?.dataset.page!==String(state.page)) render();
     return;
   }
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
@@ -294,6 +294,9 @@ function loadSource(file){
   if(pendingPages.size>3)pendingPages.delete(pendingPages.keys().next().value);
   return request;
 }
+function pageDirectory(){
+  return state.edition==="print" && !isHidden() && listener==="idle"?"hafs":"tajweed";
+}
 function warmPages(directory,page){
   clearTimeout(warmTimer);
   warmTimer=setTimeout(()=>{
@@ -309,14 +312,19 @@ async function render() {
   clearTimeout(warmTimer);
   clearTimeout(tapTimer);tapTimer=null;
   window.verseUI?.dismiss();
-  const directory=state.edition==="print" && !isHidden() && listener==="idle"?"hafs":"tajweed";
+  const directory=pageDirectory();
   const mode=directory==="tajweed" && state.edition==="print"?"mono":state.edition;
   const file=pagePath(directory,page);
   try{
     let entry=readyPages.get(file);
     if(!entry){
-      // Ignore taps on the old text while still accepting a subsequent swipe.
+      // Never pair a new page number with the previous page's text.
       reader.classList.add("loading-page");
+      if(reader.firstElementChild?.dataset.page!==String(page)){
+        reader.replaceChildren();
+        svgGroups=new Map();wordGroups=new Map();paintRows=[];
+      }
+      reader.setAttribute("aria-busy","true");
       const svg=await loadSource(file);
       if(request!==generation)return;
       if(svg.localName!=="svg")throw Error("asset");
@@ -349,7 +357,10 @@ async function render() {
     button("إعادة المحاولة",render,message);
     reader.replaceChildren(message);
   }finally{
-    if(request===generation)reader.classList.remove("loading-page");
+    if(request===generation){
+      reader.classList.remove("loading-page");
+      reader.removeAttribute("aria-busy");
+    }
   }
 }
 function readPage(path) {
@@ -364,7 +375,8 @@ function readPage(path) {
       if(svg?.localName==="svg" && (request.status===0 || request.status===200))resolve(svg);
       else reject(Error("page"));
     };
-    request.onerror = reject;
+    request.timeout=8000;
+    request.ontimeout=request.onabort=request.onerror=reject;
     request.send();
   });
 }
@@ -496,6 +508,7 @@ function showPage() {
   field.placeholder = "رقم الصفحة من ١ إلى ٦٠٤"; field.setAttribute("aria-label","رقم الصفحة");
   field.pattern="[0-9٠-٩۰-۹]*";
   body.append(field);
+  let previewTimer;
   function submitPage() {
     const n = Number(field.value);
     if (n >= 1 && n <= 604) {
@@ -517,6 +530,13 @@ function showPage() {
       if (!q && p===state.page) centerEntry(entry);
     }
     if (q) list.scrollTop = 0;
+    clearTimeout(previewTimer);
+    const target=Number(q);
+    if(target>=1 && target<=604)previewTimer=setTimeout(()=>{
+      if(!field.isConnected || panel.hidden || field.value!==q)return;
+      const file=pagePath(pageDirectory(),target);
+      if(!readyPages.has(file))loadSource(file);
+    },100);
   }
   const controls=row();
   button("السابقة",()=>jump(state.page-1),controls).disabled=state.page===1;
@@ -912,6 +932,7 @@ function fitPage(svg){
   const [ox,oy]=print?svg.dataset.origin.split(" ").map(Number):[0,0];
   svg.setAttribute("viewBox",[ox+inset,oy+inset-extra/2,width,height+extra].join(" "));
   svg.dataset.fit=signature;
+  window.verseUI?.refreshSelection();
 }
 if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);
 else window.addEventListener("resize",()=>fitPage(reader.querySelector("svg")));
@@ -931,6 +952,8 @@ reader.addEventListener("pointercancel",cancelPageGesture);
 reader.addEventListener("pointerdown",event=>{
   if(!event.isPrimary || event.button!==0){cancelPageGesture();return;}
   if(event.target.closest("button"))return;
+  // A second contact may be a hold. Defer the previous tap action while preserving double tap.
+  clearTimeout(tapTimer);
   gesture={x:event.clientX,y:event.clientY,id:event.pointerId,at:event.timeStamp};
 });
 reader.addEventListener("pointermove",event=>{
