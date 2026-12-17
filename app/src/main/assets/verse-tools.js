@@ -544,5 +544,5 @@
     const ring=layer.querySelector(".verse-wheel");
     if(ring)positionWheel(ring,ring.offsetLeft,ring.offsetTop);
   });
-  window.verseUI={open,dismiss,stop,library,pageTurn,refreshSelection(){if(selected.length)mark();}};
+  window.verseUI={open,playSheet,dismiss,stop,library,pageTurn,refreshSelection(){if(selected.length)mark();}};
 })();

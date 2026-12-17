@@ -65,6 +65,16 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "stopMode" -> if (value == "pause") "both" else choice(value, setOf("both", "end"))
                 "silenceSeconds" -> integer(value, 0L..300L)?.takeIf { it == 0L || it >= 10L }
                 "activity" -> activity(value)
+                "examSettings" -> {
+                    val input = value as JSONObject
+                    JSONObject().apply {
+                        if (input.has("mode")) put("mode", requireNotNull(choice(input.get("mode"), setOf("questions","minutes","unlimited"))))
+                        for ((field, range) in mapOf("questions" to 1L..99L, "minutes" to 1L..60L, "lines" to 2L..15L)) {
+                            if (input.has(field)) put(field, requireNotNull(integer(input.get(field), range)))
+                        }
+                        for (field in listOf("extend","sound","vibration")) if (input.has(field)) put(field, input.get(field) as Boolean)
+                    }
+                }
                 "review" -> review(value)
                 "sessionCue" -> choice(value, setOf("vibrate", "sound"))
                 "awake", "spacing", "silenceConfigured", "replayMask" -> value as? Boolean
@@ -156,7 +166,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             JSONObject().put("id",id).put("name",name).put("kind",kind).put("keys",keys)
         } ?: return null
         val active = source.get("active") as String
-        require(active.isEmpty() || active in ids)
+        require(active.isEmpty() || active == "memory" || active in ids)
         return JSONObject().put("active",active).put("groups",groups)
     }
 
@@ -181,6 +191,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                     val unit = if (item.has("unit")) item.get("unit") as String else "p"
                     val limit = requireNotNull(goalLimits[unit])
                     if (item.has("unit")) put("unit", unit)
+                    if (item.has("dailyMinutes")) put("dailyMinutes",requireNotNull(integer(item.opt("dailyMinutes"),1L..1440L)))
                     if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..limit.toLong())))
                     if (item.has("partialUnits")) {
                         // All 114 one-based surah IDs with dates, separators and no trailing comma.
@@ -204,6 +215,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                         requireGoalDay(day)
                         put(key, day)
                     }
+                    if (item.has("rounding")) put("rounding", requireNotNull(choice(item.get("rounding"), setOf("up","down","nearest"))))
                     if (item.has("ranges")) {
                         val ranges = requireNotNull(boundedText(item.get("ranges"), 512))
                         require(ranges.split(',').all { goalRange.matches(it) })
@@ -212,6 +224,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                     put("name", requireNotNull(boundedText(item.get("name"), 60)))
                     put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
                 } else {
+                    if (item.has("minutes")) put("minutes", requireNotNull(integer(item.get("minutes"),1L..1440L)))
                     if (item.has("count")) put("count", requireNotNull(integer(item.opt("count"), 1L..9_007_199_254_740_991L)))
                     if (item.has("partial")) put("partial", item.get("partial") as Boolean)
                     put("date", requireNotNull(integer(item.opt("date"), 0L..253402300799999L)))

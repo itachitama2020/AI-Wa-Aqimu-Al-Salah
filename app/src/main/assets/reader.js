@@ -35,6 +35,7 @@ const pageNumber = (value) => Math.max(1, Math.min(604, Math.trunc(Number(value)
 function normalize(input) {
   const result = defaults();
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
+  if(isRecord(input.examSettings))result.examSettings=input.examSettings;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
   if(["original","medium","bold","heavy"].includes(input.weight))result.weight=input.weight;
   if(input.stopMode==="end")result.stopMode="end";
@@ -1164,7 +1165,7 @@ function start(key, free = false) {
   try{
     host.sessionCue?.(state.sessionCue);
     host.silenceTimeout?.(activePassage.timeout);
-    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free);
+    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free,false,false);
   }catch(_){
     if(listener==="loading")listenState("idle");
     readerError("تعذّر بدء التسميع. حاول مجددًا.");
@@ -1192,7 +1193,7 @@ function listenState(value) {
       const completed = [...visited].filter(page => pageMap()[page].every(key =>
         Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1)).every(token=>practiceWords.correct.has(token))));
       for (const page of completed) state.tested[page] = "clean";
-      logVoice([...visited],completed,activePassage?.hidden===true);
+      logVoice([...visited],completed,activePassage?.hidden===true,host?.audioTime?.() || 0);
     }
   }
   if(!testing && value==="idle" && activePassage){

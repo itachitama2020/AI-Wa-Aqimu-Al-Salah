@@ -311,3 +311,35 @@ body[data-ui=dark] .exam-omission {color:#e1baff}
   .exam-hero,.exam-card {padding:22px 24px}
   .exam .exam-prompt {font-size:1.85rem}
 }
+.exam-countdown{display:grid;place-content:center;min-height:60dvh;font-size:6rem;color:var(--accent)}
+.exam-options{display:grid;gap:14px;max-width:36rem;margin:auto;text-align:center}
+.exam-options label{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.exam-options label input[type=checkbox]{width:24px;height:24px;accent-color:var(--accent)}
+.exam-options input[type=range]{width:100%;accent-color:var(--accent)}
+.exam-choices{display:flex;gap:4px}
+#panel .exam-choices button{flex:1;min-width:0;padding:8px 2px}
+#panel .exam-choices button[aria-pressed=true]{color:#fff;background:#11604e}
+.exam-reference[hidden],.exam-options [hidden]{display:none}
+.exam:has(.exam-quiz){grid-template-rows:auto 1fr auto auto auto;min-height:calc(100dvh - 115px)}
+.exam:has(.exam-quiz) .exam-card{touch-action:pan-y;grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;border-radius:24px;padding:12px;gap:6px}
+.exam-card-header,.exam-stats{display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.exam-stats{justify-content:center;text-align:center;font-weight:700}
+#panel .exam-card-header button{min-width:42px;min-height:42px;background:transparent;color:var(--accent);border:0;padding:4px}
+.exam-card-header svg,.exam-mic svg{width:27px;height:27px}
+.exam-reference{flex:1;min-width:40%}
+.exam-lines{background:repeating-linear-gradient(to bottom,currentColor 0 2px,transparent 2px .68em);opacity:.18;max-height:15dvh;margin-inline:8%}
+.exam-card[data-result=correct]{background:color-mix(in srgb,#00b67a 25%,var(--panel))}
+.exam-card[data-result=wrong]{background:color-mix(in srgb,#e34648 24%,var(--panel))}
+#panel .exam-dock.exam-quiz{grid-template-columns:repeat(3,minmax(0,1fr))}
+#panel .exam-quiz .exam-double,#panel .exam-quiz .exam-help{font-size:2.2rem}
+.exam-stepper:not([hidden]){display:flex;justify-content:center;align-items:center;gap:16px;direction:ltr}
+#panel .exam-stepper button{width:44px;height:44px;padding:0;border-radius:50%;font-size:1.5rem}
+#panel .exam-stepper input{width:5em;text-align:center;font-size:1.4rem;background:transparent;border:0}
+#panel .exam-options .primary{border-radius:99px;min-height:50px}
+#panel .exam-options label{padding:8px 12px;border-radius:14px;background:var(--panel)}
+#panel .exam-options label[hidden]{display:none}
+#panel .exam-options label input[type=checkbox]{appearance:none;min-width:44px;width:44px;min-height:25px;height:25px;border-radius:20px;background:#aaa;padding:2px;margin:0}
+#panel .exam-options label input[type=checkbox]:checked{background:#12956c}
+#panel .exam-options label input[type=checkbox]::before{content:"";display:block;height:19px;width:19px;background:white;border-radius:50%}
+#panel .exam-options label input[type=checkbox]:checked::before{margin-inline-start:auto}
+#panel .exam-error-toggle{text-align:start;border:0;padding:4px 8px;min-height:42px}

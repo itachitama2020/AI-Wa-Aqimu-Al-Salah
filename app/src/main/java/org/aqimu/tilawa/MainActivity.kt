@@ -292,7 +292,15 @@ class MainActivity : Activity() {
             nextSilenceSeconds = if (seconds in SilenceDetector.allowedSeconds) seconds else 0
         }
 
-        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+        @JavascriptInterface fun examCue(sound: Boolean, vibration: Boolean) {
+            ui.launch {
+                if (started && !closing) {
+                    if (sound) cues.play(true)
+                    if (vibration) cues.play(false)
+                }
+            }
+        }
+        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, temporary: Boolean, exam: Boolean) {
             val sound = nextSound
             nextSound = false
             val silenceSeconds = nextSilenceSeconds
@@ -325,9 +333,9 @@ class MainActivity : Activity() {
                     return@runOnUiThread
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    begin(surah, first, last, pronunciation, free, silenceSeconds, sound)
+                    begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam)
                 } else {
-                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam) }
                     try {
                         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                     } catch (_: RuntimeException) {
@@ -380,7 +388,7 @@ class MainActivity : Activity() {
         ui.launch { runCatching { withTimeoutOrNull(5_000L) { active.dispose() } } }
     }
 
-    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean) {
+    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean, temporary: Boolean, exam: Boolean) {
         if (!started || closing || !screenInteractive()) {
             evaluate("listenState('idle')")
             return
@@ -421,7 +429,7 @@ class MainActivity : Activity() {
                 try {
                     ensureActive()
                     check(started && !closing && screenInteractive())
-                    val mic = recordings.listen(session, silenceSeconds, { cues.play(sound) }, { id ->
+                    val mic = recordings.listen(session, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
                         if (stop != null && !examExited && recordings.currentId == id)
                             evaluate("window.silencePause?.(${JSONObject.quote(id)})")
                     }) { finishSession() }
@@ -431,7 +439,7 @@ class MainActivity : Activity() {
                     }
                     stop = {
                         try {
-                            mic.stop { if (!closing) cues.play(sound) }
+                            mic.stop { if (!closing && !exam) cues.play(sound) }
                             // A stalled event stream must not leave the mic button disabled forever.
                             if (withTimeoutOrNull(2_000L) { collect.join() } == null)
                                 error("event drain timeout")

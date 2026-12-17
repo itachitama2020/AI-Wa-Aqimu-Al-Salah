@@ -62,7 +62,7 @@ internal class Recordings(
     }.toString()
 
     @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    suspend fun listen(session: TilawaSession, silenceSeconds: Int, onStarted: suspend () -> Unit,
+    suspend fun listen(session: TilawaSession, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
                        onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
         var opening: AudioRecord? = null
@@ -96,7 +96,7 @@ internal class Recordings(
         }
         elapsed = 0
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(checkNotNull(opening), session, currentId, silenceSeconds, onSilence, onFailure)
+        return Capture(checkNotNull(opening), session, currentId, silenceSeconds, persist, onSilence, onFailure)
     }
 
     inner class Capture(
@@ -104,13 +104,14 @@ internal class Recordings(
         private val session: TilawaSession,
         id: String,
         silenceSeconds: Int,
+        persist: Boolean,
         onSilence: (String) -> Unit,
         private val onFailure: () -> Unit
     ) {
         private val audio = Channel<ShortArray>(100)
         private val recognition = Channel<ShortArray>(100)
         @Volatile private var running = true
-        @Volatile private var saving = true
+        @Volatile private var saving = persist
         private var discarded = false
 
         private fun interrupt(reason: String = "انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.") {
@@ -141,7 +142,7 @@ internal class Recordings(
             }
         }
 
-        private val writer = ui.launch(Dispatchers.IO) {
+        private val writer = if (!persist) null else ui.launch(Dispatchers.IO) {
             val tmp = File(dir, "$id.part")
             try {
                 dir.mkdirs()
@@ -245,11 +246,11 @@ internal class Recordings(
                     } finally {
                         // Even a rejected SDK end request must not orphan the
                         // last recording or race the subsequent range update.
-                        writer.join()
+                        writer?.join()
                     }
                 } == null) {
                 engine.cancel()
-                writer.cancel()
+                writer?.cancel()
                 error("audio drain timeout")
             }
         }

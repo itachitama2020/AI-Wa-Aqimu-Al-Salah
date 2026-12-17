@@ -67,7 +67,7 @@ module.exports=async function testActivityReview(page){
     state.review={active:"g45",groups:Array.from({length:60},(_,i)=>({id:"g"+i,name:String(i),keys:["1:1"],kind:"review"}))};
     showReviewGroups();
     check(body.querySelectorAll(".exam-item").length===24,"bounded review groups");
-    check(body.querySelector(".exam-item strong").textContent==="45","active group first");
+    check(body.querySelector(".review-current strong").textContent==="45","active group shown");
     if(body.querySelector(".exam-list .exam-more")){
       tap("عرض المزيد");tap("عرض المزيد");
       check(body.querySelectorAll(".exam-item").length===60,"all review groups reachable");

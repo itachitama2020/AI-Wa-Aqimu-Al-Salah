@@ -36,30 +36,24 @@
     return result;
   }
 
-  // Fixed-point line lengths from print geometry. Partition an entire
-  // contiguous selection without gaps, never cutting a verse. Prefer a
-  // partition wholly inside 5–7½ lines whenever one exists. Otherwise
-  // minimize unavoidable departures from that interval, then balance.
-  function segment(run, deck, widths) {
-    const cost=[0],previous=[],balance=[0],lengths=[];
-    for(let end=1;end<=run.length;end++){
-      let lines=0;
-      cost[end]=balance[end]=Infinity;
-      for(let start=end-1;start>=0;start--){
-        const width=widths[ordinals.get(run[start][0].key)];
-        if(start<end-1 && (width>7500 || lines>7500))break;
-        lines+=width;
-        const delta=Math.max(5000-lines,0,lines-7500);
-        const candidate=cost[start]+delta*delta;
-        const spread=balance[start]+(lines-6250)**2;
-        if(candidate<cost[end] || (candidate===cost[end] && spread<balance[end])){
-          cost[end]=candidate;balance[end]=spread;previous[end]=start;lengths[end]=lines;
-        }
+  // Measure the target in thousandths of a printed line. Inside one long
+  // ayah only an allowed pause can end a short question. Never cut a word.
+  function segment(run, deck, widths, target, extend){
+    let tokens=[],length=0;
+    const flush=()=>{
+      if(tokens.length)deck.push({tokens,lines:length/1000});
+      tokens=[];length=0;
+    };
+    for(const verse of run){
+      const width=widths[ordinals.get(verse[0].key)];
+      for(let i=0;i<verse.length;i++){
+        tokens.push(verse[i]);
+        length+=Math.round(width*(i+1)/verse.length)-Math.round(width*i/verse.length);
+        const end=i===verse.length-1;
+        if(length>=target && (end || (!extend && /[ۖۗۘۚ]/u.test(verse[i].text))))flush();
       }
     }
-    for(let end=run.length;end;end=previous[end]){
-      deck.push({tokens:run.slice(previous[end],end).flat(),lines:lengths[end]/1000});
-    }
+    flush();
   }
 
   // Compare verse openings in the whole selection, even those inside a
@@ -89,7 +83,8 @@
     return shared;
   }
 
-  function build(keys) {
+  function build(keys,{lines=2,extend=true}={}) {
+    const target=Math.min(15,Math.max(2,Math.round(lines)||2))*1000;
     const selected = [...new Set(keys)].filter(validKey).sort((a,b)=>ordinals.get(a)-ordinals.get(b));
     if (!selected.length) return [];
     const verses = selected.map(key=>{
@@ -102,14 +97,14 @@
     let run = [];
     for (let i=0; i<verses.length; i++) {
       const first = verses[i][0];
-      if (run.length && (first.key.endsWith(":1") ||
+      if (run.length && (
           ordinals.get(first.key) !== ordinals.get(selected[i-1])+1)) {
-        segment(run,deck,widths);
+        segment(run,deck,widths,target,extend);
         run = [];
       }
       run.push(verses[i]);
     }
-    segment(run,deck,widths);
+    segment(run,deck,widths,target,extend);
     const index = prompts(verses);
     for (let i=deck.length-1; i>0; i--) {
       const j = Math.floor(Math.random()*(i+1));
@@ -117,7 +112,7 @@
     }
     return deck.map(({tokens,lines}) => {
       const {key} = tokens[0];
-      const shared=index.get(key)||0;
+      const shared=tokens[0].word===1?(index.get(key)||0):0;
       const boundary=tokens.findIndex(t=>t.key!==key);
       const length=boundary===-1?tokens.length:boundary;
       // Identical openings use the printed reference to disambiguate. Don't
@@ -130,13 +125,8 @@
     });
   }
 
-  // Count each answer position once; prompted words aren't in total. An
-  // assisted word costs half a word and must not also be counted as an error.
-  function score({total, errors=0, hints=0, unknown=false}) {
-    if (unknown || !Number.isFinite(total) || total<=0) return 0;
-    const lost = Math.max(0,errors) + Math.max(0,hints)/2;
-    const value=100*(1-lost/total);
-    return Math.max(0,total>=100 ? Math.round(value*100)/100 : Math.round(value));
+  function score({total,errors=0,hints=0,unknown=false}){
+    return total>0 && !unknown && !errors && !hints ? 100 : 0;
   }
 
   window.ExamEngine = {words,build,score};

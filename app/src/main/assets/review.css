@@ -20,3 +20,41 @@
 .review-apply strong{flex:1 1 50%;min-width:0;overflow-wrap:anywhere}
 #panelBody .review-apply .primary{flex:1 1 6rem;max-width:12rem}
 #panel .review-options button{scroll-margin-block-end:86px}
+#panel .review-home .review-config{position:relative;background:none;border:0;padding:0;color:var(--ink);box-shadow:none}
+#panel .review-config .review-clock{width:auto;min-width:42px;min-height:42px;margin:0 0 10px;padding:4px 9px;border-radius:32px}
+#panel .review-clock[aria-pressed=true]{background:#11604e;color:white}
+.review-test-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;border:1px solid var(--rule);border-radius:12px;padding:6px}
+#panel .review-test-controls button{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:6px;font-size:.94rem;line-height:1.35;padding:6px 2px;background:none;border:0;color:inherit;margin:0;min-width:0;box-shadow:none;text-align:start}
+.review-test-controls small{opacity:.8}
+.review-test-controls span{grid-row:span 2;border-radius:50%;background:#ef710c;color:white;font-size:1.3rem;display:grid;place-items:center;width:30px;height:30px}
+.review-test-controls button:nth-child(2) span{background:#326bfa}
+#panel .review-test-controls button:last-child{font-size:1.3rem;min-width:42px;display:grid;place-content:center}
+.review-home>h3,.review-home>.exam-row{border-top:1px solid var(--rule);padding-top:12px}
+.review-suggestions{display:flex;gap:9px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
+#panel .review-suggestions button{flex:0 0 min(75%,185px);display:grid;align-content:space-between;gap:8px;scroll-snap-align:start;min-height:172px;text-align:start;border:0;color:#fff;background:radial-gradient(ellipse at 70% 67%,#983d37,transparent 50%),linear-gradient(145deg,#150908,#461719);padding:12px}
+#panel .review-suggestions button:nth-child(even),#panel .review-suggestions .review-memory{background:radial-gradient(ellipse at 25% 70%,#41674c,transparent 54%),linear-gradient(155deg,#062427,#0f4335)}
+#panel .review-suggestions .review-memory{flex-basis:100%;min-height:86px;text-align:center;place-content:center}
+.review-suggestions b{border:1px solid #fff9;border-radius:32px;font-size:.84rem;padding:5px;text-align:center;background:#ffffff20}
+.review-suggestions small{color:#fffe}
+#panel .review-home .exam-group-dock{grid-template-columns:minmax(0,1fr) 44px 68px;gap:8px;padding-inline:12px;background:var(--panel)}
+#panel .review-home .exam-group-dock button{margin:0;min-width:0}
+#panel .review-home .exam-group-dock .exam-add{grid-column:auto;height:44px;min-height:44px;width:44px}
+#panel .review-home .review-start{border-radius:50%;width:66px;height:66px;font-size:1.65rem;color:#103926;border:0;background:radial-gradient(#c5f764,#59dfa6);box-shadow:0 2px 15px #29b87866}
+#panel .review-home .review-current{background:none;color:var(--ink);border:0;box-shadow:none;padding:5px;width:100%;text-align:start}
+.review-current strong{display:block;border:1px solid #4db789;background:#4cc98719;border-radius:32px;padding:3px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel .review-home{padding-bottom:108px}
+#panel .review-range{background:#ffebdc;color:#181915;padding:5px;gap:2px}
+#panel .review-range:nth-child(even){background:#f5e7fe}
+#panel .review-range.review-personal{background:#fff0bf}
+#panel .review-range>button:first-child{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 9px;align-items:center;color:inherit;padding:5px;background:none;border:0;box-shadow:none}
+.review-range>button:first-child span,.review-range>button:first-child b{grid-row:1/3;grid-column:1}
+.review-range>button:first-child b{grid-column:3}
+.review-range>button:first-child span{background:#ffffff98;padding:7px;border-radius:50%;font-size:1.35rem}
+#panel .review-range>button:first-child small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#544e48;margin:0}
+
+#panel .review-home .review-range .review-grip{touch-action:none;min-width:44px;font-size:1.4rem}
+.review-range.moving,.review-grid.selecting{outline:2px solid var(--accent)}
+.review-actions{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+.review-actions button{flex:1 1 auto}
+.review-grid button,.review-range button{user-select:none;-webkit-user-select:none}
+#panel .review-home .review-range button:first-child{touch-action:pan-y}
