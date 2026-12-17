@@ -92,7 +92,13 @@ class MainActivity : Activity() {
             if (!closing) web.post { offerUpdate() }
         }
         ui.launch(Dispatchers.IO) { ReaderJobs.cleanupInstalled(applicationContext) }
-        ReaderJobs.schedule(this)
+        ui.launch(Dispatchers.IO) {
+            runCatching { ReaderJobs.schedule(applicationContext) }.onFailure {
+                withContext(Dispatchers.Main) {
+                    if (!closing) message("تعذّرت جدولة الخدمات. راجع إعدادات التحديث والنسخ.")
+                }
+            }
+        }
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.allowFileAccess = false

@@ -11,10 +11,10 @@
     image:'<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-6 6 7"/>',
     copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V3h13v2"/>',
     multi:'<path d="m2 6 2 2 4-4M11 6h11M2 14l2 2 4-4m3 2h11M11 20h11"/>',
-    note:'<path d="M21 4H3v14h5v4l5-4h8ZM7 9h10M7 13h6"/>',
+    note:'<path d="M14 3H5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6M7 1v4m4-4v4M6 9h5m-5 4h2m3 2 9-9 3 3-9 9-4 1zM18 8l3 3"/>',
     close:'<path d="m6 6 12 12M6 18 18 6"/>'
   };
-  let serial=0, selected=[], anchor, multiple=false, timer, held, play=null;
+  let serial=0, selected=[], origin, anchor, multiple=false, timer, held, play=null;
   const requests=new Map(), available=new Set();
   function native(action, args={}, callback=()=>{}) {
     const id=++serial;
@@ -92,12 +92,12 @@
     }
     clearTimeout(timer);held=null;
     if(layer.hidden)return false;
-    selected=[];multiple=false;layer.hidden=true;layer.replaceChildren();mark();
+    origin=null;selected=[];multiple=false;layer.hidden=true;layer.replaceChildren();mark();
     return true;
   }
   function open(key,x,y) {
     if(!validKey(key))return;
-    selected=[key];anchor={x,y};multiple=false;
+    origin=key;selected=[key];anchor={x,y};multiple=false;
     layer.hidden=false;mark();wheel();
   }
   function icon(title,id,action,parent) {
@@ -106,13 +106,26 @@
     btn.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24">'+icons[id]+'</svg>';
     return btn;
   }
+  function status(btn,count,label){
+    if(!count)return;
+    btn.classList.add("recorded");
+    if(selected.length>1)btn.dataset.count=arabic(count);
+    btn.setAttribute("aria-description",label+" · "+arabic(count));
+  }
+  function positionWheel(ring,x,y){
+    const frame=reader.getBoundingClientRect();
+    const top=frame.height>=210?frame.top+105:104;
+    const bottom=frame.height>=210?frame.bottom-105:innerHeight-104;
+    ring.style.left=Math.max(100,Math.min(innerWidth-100,x))+"px";
+    ring.style.top=Math.max(top,Math.min(bottom,y))+"px";
+  }
   function wheel(){
     layer.replaceChildren();multiple=false;
     const ring=element("div");ring.className="verse-wheel";layer.append(ring);
     ring.setAttribute("role","dialog");ring.setAttribute("aria-label","أدوات الآية");
-    const x=Math.max(100,Math.min(innerWidth-100,anchor.x));
-    const y=Math.max(104,Math.min(innerHeight-104,anchor.y));
-    ring.style.left=`clamp(100px, ${x}px, 100vw - 100px)`;ring.style.top=`clamp(104px, ${y}px, 100vh - 104px)`;
+    const saved=new Set(state.marks);
+    for(const keys of Object.values(state.lists))for(const key of keys)saved.add(key);
+    positionWheel(ring,anchor.x,anchor.y<innerHeight/2?innerHeight:0);
     [
       ["حفظ في قائمة","save",()=>saveSheet(true)],
       ["تشغيل وتكرار","play",playSheet],
@@ -124,11 +137,31 @@
       ["التفسير","book",()=>commentary(selected[0])]
     ].forEach(([title,id,fn],i)=>{
       const btn=icon(title,id,fn,ring);
+      if(id==="note")status(btn,selected.filter(key=>state.notes[key]?.trim()).length,"آيات بملاحظات");
+      if(id==="save")status(btn,selected.filter(key=>saved.has(key)).length,"آيات محفوظة");
       const angle=i*Math.PI/4;
       btn.style.left=(50+36*Math.sin(angle))+"%";
       btn.style.top=(50-36*Math.cos(angle))+"%";
     });
-    const exit=icon("إغلاق","close",dismiss,ring);exit.classList.add("hub");ring.prepend(exit);exit.focus({preventScroll:true});
+    // Drag the hub to uncover verses underneath the wheel without losing the anchor.
+    let drag=null,moved=false;
+    const exit=icon("إغلاق","close",event=>{if(!moved||!event.detail)dismiss();},ring);
+    exit.classList.add("hub");ring.prepend(exit);
+    exit.setAttribute("aria-description","اسحب لتحريك الأدوات");
+    exit.onpointerdown=e=>{
+      moved=false;
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:ring.offsetLeft,top:ring.offsetTop};
+      exit.setPointerCapture(e.pointerId);
+    };
+    exit.onpointermove=e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      if(!moved && Math.hypot(dx,dy)<8)return;
+      moved=true;
+      positionWheel(ring,drag.left+dx,drag.top+dy);
+    };
+    exit.onlostpointercapture=()=>{drag=null;};
+    exit.focus({preventScroll:true});
   }
   function card(title,style="") {
     layer.replaceChildren();
@@ -166,6 +199,7 @@
     if(selected.includes(key))selected=selected.filter(v=>v!==key);
     else selected.push(key);
     selected.sort((a,b)=>ordinals.get(a)-ordinals.get(b));
+    if(!selected.includes(origin))origin=selected[0];
   }
   function share(action){
     const text=selected.map(key=>{
@@ -406,32 +440,54 @@
   for(const type of ["pointerup","pointercancel"])document.addEventListener(type,cancelHold,true);
   // When a long press ends, consume its synthetic click. A later tap on
   // another word can extend the selection without entering the verse editor.
-  let skipClick=false;
-  reader.addEventListener("pointerup",()=>{
-    if (!layer.hidden && !multiple) {skipClick=true;setTimeout(()=>{skipClick=false;},320);}
-  },true);
+  let skipClick=false,touchStart;
   document.addEventListener("pointerdown",e=>{
-    skipClick=false;
+    skipClick=false;touchStart=null;
     if(layer.hidden || layer.contains(e.target))return;
-    if(!multiple || !reader.contains(e.target)) {
-      if(reader.contains(e.target)){skipClick=true;suppressClick=true;setTimeout(()=>suppressClick=false,360);}
-      dismiss();
+    if(reader.contains(e.target)){
+      if(multiple || layer.querySelector(".verse-wheel")){
+        touchStart={x:e.clientX,y:e.clientY,id:e.pointerId};
+        return;
+      }
+      skipClick=true;
     }
+    dismiss();
+  },true);
+  reader.addEventListener("pointerup",e=>{
+    if(touchStart?.id===e.pointerId && Math.hypot(e.clientX-touchStart.x,e.clientY-touchStart.y)>=10)
+      skipClick=true;
+    touchStart=null;
   },true);
   document.addEventListener("click",e=>{
-    if(skipClick && e.detail){skipClick=false;e.preventDefault();e.stopImmediatePropagation();}
+    if(skipClick && e.detail && reader.contains(e.target)){
+      skipClick=false;e.preventDefault();e.stopImmediatePropagation();
+    }
   },true);
   reader.addEventListener("click",e=>{
     if(layer.hidden)return;
     e.stopImmediatePropagation();
-    if(!multiple){dismiss();return;}
+    if(reader.classList.contains("loading-page"))return;
     const key=keyAt(e.target,e.clientX,e.clientY);
-    if(validKey(key)){
+    if(!validKey(key)){if(!multiple)dismiss();return;}
+    if(multiple){
       toggleVerse(key);
       if(!selected.length){dismiss();return;}
-      mark();chooseMore();
+      mark();chooseMore();return;
     }
+    if(!layer.querySelector(".verse-wheel") || !validKey(origin)){dismiss();return;}
+    const a=ordinals.get(origin),b=ordinals.get(key);
+    selected=allKeys.slice(Math.min(a,b),Math.max(a,b)+1);
+    anchor={x:e.clientX,y:e.clientY};
+    mark();wheel();
   },true);
+  function pageTurn(){
+    if(layer.hidden || !(multiple || layer.querySelector(".verse-wheel")))return false;
+    // Remove highlights from the SVG before it enters the page cache.
+    const svg=reader.querySelector("svg");
+    svg?.querySelector(".selection-bands")?.remove();
+    for(const path of svg?.querySelectorAll(".verse-selected")||[])path.classList.remove("verse-selected");
+    return true;
+  }
   layer.addEventListener("keydown",e=>{
     if(e.key==="Escape"){dismiss();return;}
     if(e.key!=="Tab")return;
@@ -441,5 +497,9 @@
       e.preventDefault();controls[e.shiftKey?controls.length-1:0]?.focus();
     }
   });
-  window.verseUI={open,dismiss,stop,library,refreshSelection(){if(selected.length)mark();}};
+  window.addEventListener("resize",()=>{
+    const ring=layer.querySelector(".verse-wheel");
+    if(ring)positionWheel(ring,ring.offsetLeft,ring.offsetTop);
+  });
+  window.verseUI={open,dismiss,stop,library,pageTurn,refreshSelection(){if(selected.length)mark();}};
 })();

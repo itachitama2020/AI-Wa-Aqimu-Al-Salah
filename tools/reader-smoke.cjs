@@ -22,6 +22,38 @@ const server=createServer(async (req,res)=>{
  page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={service:(...args)=>window.serviceArgs=args,initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ await require('./verse-selection-test.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ const stress=await page.evaluate(async()=>{
+   const assert=(v,label)=>{if(!v)throw Error(label)};
+   state.marks=allKeys.slice();state.notes=Object.fromEntries(allKeys.map(k=>[k,"مثال"]));state.lists={مجموعة:allKeys};
+   const times=[];
+   for(let i=0;i<16;i++){
+     const t=performance.now();
+     get("savedVerses").click();
+     assert(!panel.hidden && reader.offsetWidth===0 && body.querySelectorAll(".entry").length===81,"bookmark bounds");
+     times.push(performance.now()-t);
+     [...body.children].find(el=>el.textContent==="عرض المزيد").click();
+     assert(body.querySelectorAll(".entry").length===121,"bookmark next batch");
+     closeScreen();get("settings").click();closeScreen();get("locationPicker").click();showPage();
+     body.querySelectorAll(".picker button")[i%2?603:2].click();
+   }
+   await render();
+   assert(reader.querySelectorAll("svg").length===1&&reader.firstElementChild.dataset.page==="604" && panel.hidden,"last page wins");
+   for(const edition of ["print","color"]){
+     state.edition=edition;
+     const seen=new Set();
+     for(const [p,keys] of Object.entries(pageMap()))for(const key of keys||[]){
+       if(!seen.has(key))assert(pageFor(key)===Number(p),"page index "+key);
+       seen.add(key);
+     }
+     assert(seen.size===6236,"whole Quran");
+   }
+   assert(normalize({weight:"heavy"}).weight==="heavy","font setting");
+   return {openMs:times.sort((a,b)=>a-b)[8],maxMs:times[15]};
+ });
+ console.log("6236 bookmarks + notes, 16 rapid cycles",stress);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  if(process.env.EXAM_EVENT_FILE){
    const lines=(await readFile(process.env.EXAM_EVENT_FILE,'utf8')).trim().split(/\r?\n/);
    await page.evaluate(lines=>{window.voiceFixture=lines},lines);

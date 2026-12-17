@@ -1,3 +1,16 @@
+
+#verseLayer .verse-wheel{pointer-events:none}
+#verseLayer .verse-wheel button{pointer-events:auto}
+#verseLayer .verse-wheel .hub{touch-action:none}
+#verseLayer .verse-wheel .recorded{
+ background:#005ecf;color:white;
+ box-shadow:0 0 0 2px #b8edff,0 0 0 3px #0079ff,0 0 15px 4px #178fffcc
+}
+#verseLayer .recorded[data-count]::after{
+ content:attr(data-count);position:absolute;top:-5px;right:-6px;
+ padding:0 4px;min-width:18px;line-height:18px;font-size:12px;font-weight:bold;
+ background:white;color:#003581;border-radius:12px;pointer-events:none
+}
 #reader.loading-page>svg,#reader.loading-page>svg *{pointer-events:none!important}
 #reader{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #reader.awaiting-mask>svg{visibility:hidden}

@@ -52,10 +52,12 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             val value = source.get(key)
             val field = when (key) {
                 "ui" -> choice(value, setOf("light", "dark", "calm"))
+                "updateMode" -> choice(value, setOf("manual", "notify", "auto"))
+                "backupMode" -> choice(value, setOf("manual", "auto"))
                 "activity" -> activity(value)
                 "review" -> review(value)
                 "awake", "spacing" -> value as? Boolean
-                "weight" -> choice(value, setOf("original", "medium", "bold"))
+                "weight" -> choice(value, setOf("original", "medium", "bold", "heavy"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)
                         integer(count, -8L..8L) else null

@@ -20,11 +20,12 @@ class ReaderJobs : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         tasks[params.jobId] = scope.launch {
-            val outcome = runCatching {
+            runCatching {
                 withContext(Dispatchers.IO) {
                     val settings = prefs(this@ReaderJobs)
                     if (params.jobId == BACKUP) {
                         val owner = cloudOwner(this@ReaderJobs) ?: return@withContext
+                        if (!claimWindow(this@ReaderJobs, BACKUP)) return@withContext
                         try {
                             uploadScheduled(this@ReaderJobs, owner)
                         } catch (e: Exception) {
@@ -36,10 +37,11 @@ class ReaderJobs : JobService() {
                         }
                     } else {
                         val mode = settings.getString("update","manual")
-                        if (mode == "manual") return@withContext
+                        if (mode == "manual" || !claimWindow(this@ReaderJobs, UPDATE)) return@withContext
                         val release = latest(this@ReaderJobs) ?: return@withContext
                         if (ready(this@ReaderJobs)==release) return@withContext
                         ensureActive()
+                        if (mode != updateMode(this@ReaderJobs)) return@withContext
                         if (mode == "auto") UpdateTransfer.run(this@ReaderJobs, release)
                         else UpdateTransfer.available(this@ReaderJobs, release.tag)
                     }
@@ -47,13 +49,14 @@ class ReaderJobs : JobService() {
             }
             ensureActive()
             tasks.remove(params.jobId)
-            jobFinished(params, outcome.isFailure)
+            // Periodic jobs recur naturally. Do not schedule extra retries between windows.
+            jobFinished(params, false)
         }
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {
         tasks.remove(params.jobId)?.cancel()
-        return true
+        return false
     }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
@@ -69,15 +72,34 @@ class ReaderJobs : JobService() {
         // Local snapshots from older versions confer neither cloud consent nor a Drive success date.
         private fun cloud(c: Context) = c.getSharedPreferences("drive", Context.MODE_PRIVATE)
         fun cloudOwner(c: Context) = cloud(c).getString("owner", null)
-        private fun backupMode(c: Context) = if (cloudOwner(c) == null) "manual" else "auto"
+        fun backupMode(c: Context) = if (cloudOwner(c) == null) "manual" else "auto"
         fun options(c: Context): String = JSONObject(prefs(c).all)
             .put("version",installed(c).versionName)
             .put("backup", backupMode(c))
             .put("last", cloud(c).getLong("last", 0L))
             .put("backupError", cloud(c).getString("error", ""))
             .toString()
-        fun cloudSaved(c: Context) {
-            cloud(c).edit().putLong("last", System.currentTimeMillis()).remove("error").apply()
+        fun updateMode(c: Context) = prefs(c).getString("update", "manual") ?: "manual"
+
+        fun restoreModes(c: Context, update: String?, backup: String?) {
+            // A restored preference must never grant consent to upload to Drive.
+            if (backup == "manual") manualBackup(c)
+            if (update != null && update != updateMode(c)) {
+                prefs(c).edit().putString("update", update).apply()
+                schedule(c, "update")
+            }
+        }
+
+        fun alreadySaved(c: Context, owner: String, fingerprint: String) =
+            cloud(c).getString("savedOwner", null) == owner &&
+                cloud(c).getString("fingerprint", null) == fingerprint
+
+        fun cloudSaved(c: Context, owner: String, fingerprint: String) {
+            val changes = cloud(c).edit().putLong("last", System.currentTimeMillis()).remove("error")
+            if (cloudOwner(c) == null || owner == cloudOwner(c)) {
+                changes.putString("savedOwner", owner).putString("fingerprint", fingerprint)
+            }
+            changes.apply()
         }
         fun cloudError(c: Context, reason: String) {
             cloud(c).edit().putString("error", reason).apply()
@@ -96,17 +118,30 @@ class ReaderJobs : JobService() {
             }
         }
 
-        fun schedule(c: Context, changed: String = "") {
+        private fun period(id: Int) = if (id == BACKUP) SchedulePolicy.BACKUP_PERIOD else SchedulePolicy.UPDATE_PERIOD
+
+        @Synchronized private fun claimWindow(c: Context, id: Int): Boolean {
+            val store = c.getSharedPreferences("periodic", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val key = id.toString()
+            if (!SchedulePolicy.newWindow(now, store.getLong(key, 0), period(id))) return false
+            return store.edit().putLong(key, now).commit()
+        }
+
+        @Synchronized fun schedule(c: Context, changed: String = "") {
             val scheduler = c.getSystemService(JobScheduler::class.java)
             for ((key,id) in listOf("backup" to BACKUP,"update" to UPDATE)) {
-                val mode = if (id == BACKUP) backupMode(c) else prefs(c).getString(key,"manual")
+                if (changed.isNotEmpty() && changed != key) continue
+                val mode = if (id == BACKUP) backupMode(c) else updateMode(c)
                 if (mode == "manual") {
                     scheduler.cancel(id)
                     continue
                 }
-                if (changed != key && scheduler.getPendingJob(id) != null) continue
+                val pending = scheduler.getPendingJob(id)
+                if (pending?.intervalMillis == period(id) && pending.extras.getString("mode") == mode) continue
                 val job = JobInfo.Builder(id,ComponentName(c,ReaderJobs::class.java))
-                    .setPeriodic(86400000L).setPersisted(true)
+                    .setPeriodic(period(id), 5L * 60_000).setPersisted(true)
+                    .setExtras(android.os.PersistableBundle().apply { putString("mode", mode) })
                 if (id == BACKUP) job.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 if (id == UPDATE) job.setRequiredNetworkType(if (mode=="auto")
                     JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
@@ -124,7 +159,7 @@ class ReaderJobs : JobService() {
                         "update" -> {
                             require(value=="manual" || value=="auto" || (key=="update" && value=="notify"))
                             prefs(a).edit().putString(key,value).apply()
-                            schedule(a,key)
+                            withContext(Dispatchers.IO) { schedule(a,key) }
                             if (key=="update" && value!="manual" && Build.VERSION.SDK_INT>=33 &&
                                 a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
                                 a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)

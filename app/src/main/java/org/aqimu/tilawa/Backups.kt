@@ -79,7 +79,9 @@ class Backups(
         }
     }
 
-    private fun pack(): ByteArray = archive.pack(archive.sanitize(read(), strict = false))
+    private fun snapshot(auto: Boolean): CloudSnapshot = CloudSnapshot(
+        read(), ReaderJobs.updateMode(activity), if (auto) "auto" else ReaderJobs.backupMode(activity)
+    )
 
     fun run(action: String) {
         if (inProgress) {
@@ -133,10 +135,13 @@ class Backups(
         val drive = result.drive() ?: return authFailed()
         if (action == "download") chooseDriveSnapshot(drive)
         else transfer {
-            val owner = if (action == "auto") drive.owner() else null
-            drive.upload(pack())
-            ReaderJobs.cloudSaved(activity)
-            if (owner != null) ReaderJobs.enableCloud(activity, owner)
+            synchronized(uploadLock) {
+                val owner = drive.owner()
+                val data = snapshot(action == "auto")
+                drive.upload(data.pack(archive))
+                if (action == "auto") ReaderJobs.enableCloud(activity, owner)
+                ReaderJobs.cloudSaved(activity, owner, data.fingerprint)
+            }
             null
         }
     }
@@ -222,7 +227,7 @@ class Backups(
         var confirmed = false
         val dialog = AlertDialog.Builder(activity)
             .setTitle("استعادة النسخة")
-            .setMessage("ستُستبدل الإعدادات وبيانات القراءة الموجودة في الملف. تبقى الحقول غير الموجودة فيه كما هي على هذا الجهاز.")
+            .setMessage("ستُستبدل الإعدادات وبيانات القراءة الموجودة في الملف بما فيها وضع التحديث. لن يُفعّل النسخ السحابي تلقائيًا من ملف. تبقى الحقول الغائبة كما هي.")
             .setNegativeButton("إلغاء", null)
             .setPositiveButton("استعادة") { _, _ ->
                 confirmed = true
@@ -237,9 +242,15 @@ class Backups(
         ui.launch {
             val value = try {
                 withContext(Dispatchers.IO) {
-                    synchronized(storageLock) {
+                    val update = imported.remove("updateMode") as? String
+                    val backup = imported.remove("backupMode") as? String
+                    val merged = synchronized(storageLock) {
                         archive.merge(archive.sanitize(readStored(), strict = false), imported).also(::write)
                     }
+                    runCatching { ReaderJobs.restoreModes(activity, update, backup) }.onFailure {
+                        ReaderJobs.cloudError(activity, "استُعيدت بيانات القراءة وتعذّرت جدولة الخدمات. راجع الإعدادات.")
+                    }
+                    merged
                 }
             } catch (failure: Exception) {
                 finishRestore()
@@ -288,21 +299,38 @@ private fun AuthorizationResult.drive(): PrivateDrive? {
     return PrivateDrive(token)
 }
 
-// Called only on the job's IO dispatcher. Never launch account dialogs in the background.
+private val uploadLock = Any()
+
+private class CloudSnapshot(val reader: String, val update: String, val backup: String) {
+    val fingerprint = SchedulePolicy.fingerprint(reader, update, backup)
+    fun pack(archive: ReaderBackup): ByteArray {
+        val state = archive.sanitize(reader, strict = false)
+        require(state.length() > 0) { "empty-backup" }
+        return archive.pack(state.put("updateMode", update).put("backupMode", backup))
+    }
+}
+
+// Called only on the job's IO dispatcher. Check for changes before any Google requests.
 internal suspend fun uploadScheduled(context: Context, owner: String) {
-    val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(DRIVE_SCOPE))).build()
-    val auth = Identity.getAuthorizationClient(context).authorize(request)
-    val drive = Tasks.await(auth, 45, TimeUnit.SECONDS).drive() ?: error("consent")
-    if (drive.owner() != owner) error("consent")
-    val file = File(context.filesDir, "reader.json")
-    val data = if (file.exists()) file.inputStream().use(::readLimited).toString(Charsets.UTF_8)
-        else context.getSharedPreferences("reader", 0).getString("data", null) ?: return
-    val archive = readerArchive(context)
-    val bytes = archive.pack(archive.sanitize(data, strict = false))
-    currentCoroutineContext().ensureActive()
-    if (owner != ReaderJobs.cloudOwner(context)) return
-    drive.upload(bytes)
-    ReaderJobs.cloudSaved(context)
+    val task = currentCoroutineContext()
+    synchronized(uploadLock) {
+        task.ensureActive()
+        if (owner != ReaderJobs.cloudOwner(context)) return
+        val file = File(context.filesDir, "reader.json")
+        val raw = if (file.exists()) file.inputStream().use(::readLimited).toString(Charsets.UTF_8)
+            else context.getSharedPreferences("reader", 0).getString("data", null) ?: return
+        val data = CloudSnapshot(raw, ReaderJobs.updateMode(context), "auto")
+        if (ReaderJobs.alreadySaved(context, owner, data.fingerprint)) return
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(DRIVE_SCOPE))).build()
+        val auth = Identity.getAuthorizationClient(context).authorize(request)
+        val drive = Tasks.await(auth, 45, TimeUnit.SECONDS).drive() ?: error("consent")
+        if (drive.owner() != owner) error("consent")
+        val bytes = data.pack(readerArchive(context))
+        task.ensureActive()
+        if (owner != ReaderJobs.cloudOwner(context)) return
+        drive.upload(bytes)
+        ReaderJobs.cloudSaved(context, owner, data.fingerprint)
+    }
 }
 
 private fun readLimited(input: InputStream): ByteArray {

@@ -34,6 +34,25 @@ const quarterStarts = [
 ];
 const hizbStarts = quarterStarts.filter((_,i)=>i%4===0);
 
+function showHizb(key) {
+  // Locate the last printed boundary at or before the active verse.
+  const target=ordinals.get(key);
+  let i=0,end=quarterStarts.length;
+  while(i+1<end){
+    const mid=(i+end)>>1;
+    if(ordinals.get(quarterStarts[mid])<=target)i=mid;
+    else end=mid;
+  }
+  const panel=get("hizbText");
+  if(panel.dataset.quarter===String(i))return;
+  panel.dataset.quarter=String(i);
+  const fraction=["","ربع","نصف","ثلاثة أرباع"][i%4];
+  const label=(fraction?"حزب ":"الحزب ")+arabic(1+Math.floor(i/4));
+  get("hizbFraction").textContent=fraction;
+  get("hizbNumber").textContent=label;
+  panel.setAttribute("aria-label",fraction?fraction+" "+label:label);
+}
+
 // Coordinates in the fixed Hafs artwork. Index, initial moveto (local),
 // and centre (viewBox). See tools/quarter-outlines.py.
 const hafsStars = {

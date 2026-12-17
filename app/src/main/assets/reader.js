@@ -35,7 +35,7 @@ function normalize(input) {
   const result = defaults();
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
-  if(["original","medium","bold"].includes(input.weight))result.weight=input.weight;
+  if(["original","medium","bold","heavy"].includes(input.weight))result.weight=input.weight;
   result.awake=input.awake===true;
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
@@ -114,7 +114,20 @@ let suppressClick = false;
 const allKeys = Object.keys(Quran.verses);
 const ordinals = new Map(allKeys.map((key, index) => [key, index]));
 const pageMap = (edition = state.edition) => edition === "print" ? Quran.madinah : Quran.v4;
-const pageFor = (key) => Number(Object.keys(pageMap()).find((p) => pageMap()[p].includes(key)) || 1);
+// Index each layout once. Preserve the first page for verses spanning a break.
+const pageIndexes=new WeakMap();
+function pageFor(key){
+  const pages=pageMap();
+  if(!pageIndexes.has(pages)){
+    const index=new Map();
+    for(const [page,keys] of Object.entries(pages)){
+      if(!Array.isArray(keys))continue;
+      for(const id of keys)if(!index.has(id))index.set(id,Number(page));
+    }
+    pageIndexes.set(pages,index);
+  }
+  return pageIndexes.get(pages).get(key)||1;
+}
 const numberFormat = new Intl.NumberFormat("ar-u-nu-arab", {useGrouping: false});
 const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
@@ -208,6 +221,8 @@ function closeScreen() {
   window.exam?.leave();
   if (panel.hidden) return;
   panel.hidden = true;
+  body.replaceChildren();
+  clearTimeout(statusTimer);
   document.body.classList.remove("in-settings");
   panelBack = null;
   syncLight();
@@ -218,12 +233,11 @@ function closeScreen() {
 }
 function openPanel(title, back = null) {
   window.exam?.leave();
-  flushReaderSave();
+  cancelPageGesture();
   window.verseUI?.stop();
   window.verseUI?.dismiss();
   if (panel.hidden) readerFocus = document.activeElement;
-  clearTimeout(tapTimer);
-  tapTimer = null;
+  clearTimeout(statusTimer);
   panel.hidden = false;
   panel.classList.remove("navigator");
   document.body.classList.add("in-settings");
@@ -237,8 +251,9 @@ function openPanel(title, back = null) {
   panel.scrollTop = 0;
   heading.focus({preventScroll:true});
 }
-function jump(page, key = null, keepReview = false) {
-  window.verseUI?.dismiss();
+function jump(page, key = null, keepReview = false, swipe = false) {
+  const keepRange=swipe && window.verseUI?.pageTurn();
+  if(!keepRange)window.verseUI?.dismiss();
   const resetPaused=listener==="idle" && (current || practiceWords.through);
   if (!keepReview && !resetPaused && pageNumber(page) === state.page &&
       (!key || key === keyFrom(current) || (!current && key === state.selection))) {
@@ -253,7 +268,7 @@ function jump(page, key = null, keepReview = false) {
     practiceWords.locating = !!practiceWords.free;
   }
   if (!keepReview || listener==="idle") closeScreen();
-  render();
+  render(keepRange);
   queueReaderSave();
 }
 function selectVerse(key) { jump(pageFor(key), key); }
@@ -274,7 +289,8 @@ function refreshLabels() {
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
   get("pageButton").textContent = arabic(state.page);
-  get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),"فتح الفهرس"].join("، "));
+  showHizb(key);
+  get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),get("hizbText").getAttribute("aria-label"),"فتح الفهرس"].join("، "));
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
   get("hint").disabled = !isHidden();
@@ -307,12 +323,12 @@ function warmPages(directory,page){
     for(const file of targets)if(!readyPages.has(file))loadSource(file);
   },180);
 }
-async function render() {
+async function render(keepRange=false) {
   refreshLabels();
   const request=++generation, page=state.page;
   clearTimeout(warmTimer);
   clearTimeout(tapTimer);tapTimer=null;
-  window.verseUI?.dismiss();
+  if(keepRange!==true)window.verseUI?.dismiss();
   const directory=pageDirectory();
   const mode=directory==="tajweed" && state.edition==="print"?"mono":state.edition;
   const file=pagePath(directory,page);
@@ -347,6 +363,7 @@ async function render() {
     reader.classList.remove("awaiting-mask");
     fitPage(entry.content);
     paint();
+    if(keepRange===true)window.verseUI?.refreshSelection();
     warmPages(directory,page);
   }catch(_){
     if(request!==generation)return;
@@ -397,7 +414,7 @@ function showPageVerses() {
   }
 }
 function verseMenu(key, back = null) {
-  state.selection = key; save();
+  if(pageMap()[state.page].includes(key)){state.selection = key; refreshLabels(); queueReaderSave();}
   openPanel(verseLabel(key), back);
   const verse = element("p", isHidden() ? "الكلمات مخفية" : Quran.verses[key]); verse.className = "verse"; body.append(verse);
   const options = row();
@@ -429,12 +446,12 @@ function verseMenu(key, back = null) {
 }
 function listPicker(key, back) {
   openPanel("حفظ في قائمة", back);
-  for (const [name, verses] of Object.entries(state.lists)) {
+  pagedRows(Object.entries(state.lists),([name,verses])=>{
     button(name, () => {
       if (!verses.includes(key) && !commit({lists: {...state.lists, [name]: [...verses, key]}})) return;
       closeScreen(); notice("أُضيفت الآية إلى القائمة.");
     }, row());
-  }
+  });
   const field = element("input"); field.setAttribute("aria-label", "اسم القائمة الجديدة"); field.placeholder = "اسم القائمة الجديدة"; field.maxLength = 50; body.append(field);
   button("إنشاء القائمة", () => {
     const name = field.value.trim();
@@ -443,10 +460,25 @@ function listPicker(key, back) {
     closeScreen(); notice("تم إنشاء القائمة.");
   }, row(), "primary");
 }
+// Bound synchronous DOM work even for thousands of saved verses.
+function pagedRows(items,append){
+  let cursor=0;
+  const more=button("عرض المزيد",next);
+  function next(){
+    const end=Math.min(cursor+40,items.length);
+    while(cursor<end){
+      const last=body.lastChild;
+      append(items[cursor++]);
+      if(last!==body.lastChild)body.insertBefore(body.lastChild,more);
+    }
+    if(cursor===items.length)more.remove();
+  }
+  next();
+}
 function showMarks() { showBookmarks(); }
 function showList(name, keys) {
   openPanel(name, showMarks);
-  for (const key of keys) {
+  pagedRows(keys,key=>{
     const line = row();
     button(verseLabel(key)+(state.notes[key]?" · "+state.notes[key]:""), () => selectVerse(key), line);
     const remove = button("إزالة", () => {
@@ -454,7 +486,7 @@ function showList(name, keys) {
       if (commit({lists})) showList(name, lists[name]);
     }, line);
     remove.setAttribute("aria-label", "إزالة " + verseLabel(key));
-  }
+  });
   button("حذف القائمة", () => {
     if (!confirm("حذف هذه القائمة؟")) return;
     const lists = {...state.lists};
@@ -473,7 +505,7 @@ function locationTabs(active) {
   for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الصفحات",showPage]]) {
     const tab=button(name,()=>{
       if(open!==active) open();
-      body.querySelector(".locationTabs [aria-selected=true]").focus({preventScroll:true});
+      body.querySelector(".locationTabs [aria-selected=true]")?.focus({preventScroll:true});
     },tabs);
     tab.setAttribute("role","tab");
     tab.setAttribute("aria-selected",String(open===active));
@@ -498,7 +530,7 @@ function showIndex() {
 function centerEntry(entry) {
   entry.setAttribute("aria-current","true");
   requestAnimationFrame(() => {
-    if (entry.isConnected) entry.parentElement.scrollTop = entry.offsetTop -
+    if (!panel.hidden && entry.isConnected) entry.parentElement.scrollTop = entry.offsetTop -
       (entry.parentElement.clientHeight - entry.offsetHeight) / 2;
   });
 }
@@ -640,7 +672,7 @@ function showSettings() {
     state.edition = value; state.page = pageFor(key); save(); render();
   });
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
-  choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة"},state.weight,weight=>{
+  choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
     if(commit({weight})) refreshLabels();
   });
   choice("تباعد أسطر طبعة الكلمات",{auto:"يتكيّف مع مساحة الشاشة",fixed:"الأصلي"},state.spacing?"auto":"fixed",mode=>{
@@ -654,6 +686,7 @@ function backup(action) {
     notice("أوقف التسميع أولًا لاستخدام النسخ والاستعادة.");
     return;
   }
+  flushReaderSave();
   host?.backup(action);
 }
 function modeSwitch(label,auto,change){
@@ -697,11 +730,12 @@ function showBackups() {
   const prefs=parse(host?.options?.());
   const draw=modeSwitch("طريقة النسخ",prefs.backup==="auto",value=>{
     if(listener!=="idle"){draw(parse(host?.options?.()).backup==="auto");notice("أوقف التسميع أولًا.");return;}
+    flushReaderSave();
     host?.service("backup",value?"auto":"manual");
   });
   const date=element("p");date.id="lastBackup";date.setAttribute("role","status");
   const error=element("p");error.setAttribute("role","alert");
-  body.append(date,error,element("p","تُحفظ الإعدادات وموضع القراءة والقوائم والملاحظات في Google Drive. النسخ التلقائي يومي ولا يشمل التسجيلات أو النموذج."));
+  body.append(date,error,element("p","تُحفظ الإعدادات وموضع القراءة والقوائم والملاحظات في Google Drive. عند تغيّر البيانات يُجدول النسخ التلقائي كل ١٥ دقيقة. قد يؤخّره أندرويد. لا يشمل التسجيلات أو النموذج."));
   window.backupChanged=()=>{
     if(!date.isConnected)return;
     const info=parse(host?.options?.());
@@ -745,7 +779,7 @@ function showUpdates(){
   const note=element("p","بعض الإشعارات معطّلة. يمكنك متابعة التنزيل هنا.");
   body.append(note);
   const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
-  body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، تفتح شاشة التثبيت عند وجود التطبيق في الواجهة. وافق إذا طلب أندرويد ذلك. للتحديث التلقائي استخدم شبكة غير محدودة."));
+  body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، تفتح شاشة التثبيت عند وجود التطبيق في الواجهة. وافق إذا طلب أندرويد ذلك. الفحص التلقائي والتنبيه مجدولان كل ١٢ ساعة. التنزيل التلقائي عبر شبكة غير محدودة."));
   function refreshDownload(){
     if(panel.hidden || !status.isConnected)return;
     const info=parse(host?.downloadState?.());
@@ -799,7 +833,7 @@ function showStats() {
     const khatma = state.khatma.includes(state.page) ? state.khatma.filter((p) => p !== state.page) : [...state.khatma, state.page];
     if (commit({khatma})) showStats();
   }, row());
-  button("سجل أخطاء التسميع (" + arabic(state.errors.length) + ")", showErrors, row());
+  button("سجل أخطاء التسميع (" + arabic(state.errors.length) + ")", ()=>showErrors(), row());
   body.append(element("h3", "خريطة الحفظ"));
   body.append(element("p", "أخضر للجلسة من دون تنبيه في الصفحة، وبرتقالي لصفحة عليها تنبيه."));
   const map = element("div"); map.className = "page-map"; body.append(map);
@@ -1026,7 +1060,7 @@ reader.addEventListener("pointerup",event=>{
   const threshold=elapsed<260?24:Math.min(48,reader.clientWidth*.11);
   if(Math.abs(dx)<threshold || Math.abs(dx)<Math.abs(dy)*1.08)return;
   const page=pageNumber(state.page+(dx>0?1:-1));
-  if(page!==state.page)jump(page);
+  if(page!==state.page)jump(page,null,false,true);
 });
 get("index").onclick = showMenu;
 get("locationPicker").onclick=showIndex;

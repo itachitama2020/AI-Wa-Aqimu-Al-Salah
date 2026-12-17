@@ -92,28 +92,29 @@
   function showBookmarks() {
     openPanel("العلامات المحفوظة", showMenu);
     title("علامات القراءة");
-    const key = state.selection || pageMap()[state.page][0];
+    const keysHere=pageMap()[state.page];
+    const key = keysHere.includes(state.selection)?state.selection:keysHere[0];
     if (!state.marks.includes(key)) button("حفظ موضعي · " + verseLabel(key), () => {
       if (commit({marks:[...state.marks,key]})) { paint(); showBookmarks(); }
     }, row(), "primary");
     if (!state.marks.length) info("اضغط على آية لحفظ موضعها أو إضافة ملاحظة.");
-    for (const mark of [...state.marks].reverse()) {
+    pagedRows([...state.marks].reverse(),mark=>{
       const line = row();
       button(verseLabel(mark) + " · ص " + arabic(pageFor(mark)), () => selectVerse(mark), line, "entry");
       button("إزالة", () => {
         if (commit({marks:state.marks.filter(x => x !== mark)})) { paint(); showBookmarks(); }
       }, line).setAttribute("aria-label", "إزالة علامة " + verseLabel(mark));
-    }
+    });
     title("الأقسام");
     button("＋ قسم جديد", () => editCollection(), row());
-    for (const [name, keys] of Object.entries(state.lists)) {
+    pagedRows(Object.entries(state.lists),([name,keys])=>{
       const line = row();
       button(name + " · " + arabic(keys.length), () => showList(name,keys), line,"entry");
       button("تعديل", () => editCollection(name), line).setAttribute("aria-label","تعديل " + name);
-    }
+    });
     title("الملاحظات");
-    for (const [id,note] of Object.entries(state.notes))
-      button(verseLabel(id) + " · " + note, () => verseMenu(id, showBookmarks), row(),"entry");
+    pagedRows(Object.entries(state.notes),([id,note])=>
+      button(verseLabel(id) + " · " + note, () => verseMenu(id, showBookmarks), row(),"entry"));
     button("ملاحظة على " + verseLabel(key), () => verseMenu(key,showBookmarks), row());
   }
   function editCollection(previous) {
