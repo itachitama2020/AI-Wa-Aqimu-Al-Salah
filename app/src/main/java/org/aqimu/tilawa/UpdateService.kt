@@ -117,6 +117,7 @@ internal object UpdateTransfer {
             val builder = notification(c, CHANNEL, "تنزيل التحديث ${r.tag} · ٠٪", "جارٍ الاتصال…")
                 .setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true)
                 .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_PROGRESS)
+                .setColor(android.graphics.Color.rgb(0, 122, 218))
                 .setProgress(100, 0, false)
             if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             if (service != null) service.startForeground(PROGRESS, builder.build())

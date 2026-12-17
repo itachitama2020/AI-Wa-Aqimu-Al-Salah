@@ -35,6 +35,8 @@ const server=createServer(async (req,res)=>{
  }
  await require('./reader-regression-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ await require('./goals-review-test.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./activity-review-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./verse-selection-test.cjs')(page);
@@ -175,7 +177,7 @@ const server=createServer(async (req,res)=>{
  const emit=e=>engineEvent(JSON.stringify(e));
  const ref=(s,a,n)=>({surah:s,ayah:a,word:n});
  const pos=(s,a,n,other={})=>emit({type:"position",state:"locked",observed:[{word:ref(s,a,n),confidence:.47}],...other});
- get('awake').click();check(awake,'screen on');showMenu();check(!awake,'menu off');closeScreen();refreshLabels();
+ showSettings();get('awake').click();check(state.awake,'saved light setting');closeScreen();check(window.awake,'screen on');showMenu();check(!window.awake,'menu off');closeScreen();refreshLabels();
  get('pronounce').click();get('hide').click();get("mic").click();
  check(args[4] && args[3],"free voice");
  pos(112,1,2,{state:'ambiguous'});check(state.page===1,"ambiguity");
@@ -342,10 +344,13 @@ const server=createServer(async (req,res)=>{
  commit({theme:oldTheme});refreshLabels();closeScreen();
  get("savedVerses").click();check(!panel.hidden,"saved verses shortcut");closeScreen();
  get("locationPicker").click();
- check(panel.classList.contains("full") && body.querySelectorAll(".locationTabs button").length===3,"unified navigation");
+ check(panel.classList.contains("full") && body.querySelectorAll(".locationTabs button").length===4,"unified navigation");
  body.querySelectorAll(".locationTabs button")[1].click();
  check(body.querySelectorAll(".picker .entry").length===30,"juz tab");
  body.querySelectorAll(".locationTabs button")[2].click();
+ const parties=[...body.querySelectorAll(".picker .entry")];
+ check(parties.length===60 && parties.every((el,i)=>el.textContent.includes(verseLabel(hizbStarts[i]))),"hizb tab");
+ body.querySelectorAll(".locationTabs button")[3].click();
  check(body.querySelectorAll(".picker .entry").length===604,"pages tab");
  const number=body.querySelector("input");
  number.value="٦٢";number.dispatchEvent(new Event("input"));

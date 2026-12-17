@@ -52,7 +52,9 @@ module.exports=async function readerRegression(page){
    check(spans.length===1 && spans[0][1]==="1:1" && spans[0][2]==="1:2","recording range");
    const originalHide=state.hide;
    state.hide=true;
-   const timeouts=[];
+   const timeouts=[],cues=[];
+   Host.sessionCue=value=>cues.push(value);
+   Host.endPausedCue=value=>cues.push("end:"+value);
    Host.silenceTimeout=n=>timeouts.push(n);
    let serial=0;
    Host.recordingId=()=>"1234567890123-"+String(serial).padStart(32,"0");
@@ -72,7 +74,9 @@ module.exports=async function readerRegression(page){
    get("endRecitation").click();
    check(!pausedSession && !current && spans.length===count,"end from pause duplicated recording");
    timeouts.length=0;
-   state.stopMode="both";
+   check(cues.join(",")==="vibrate,end:vibrate","default start and paused end cue");
+   state.sessionCue="sound";
+   state.stopMode="end";
    state.silenceSeconds=10;
    resetWords("1:1");beginWordTracking(false);
    state.lastWord=state.shownThrough="1:2:1";
@@ -80,6 +84,7 @@ module.exports=async function readerRegression(page){
    get("mic").click();
    check(!current && practiceWords.locating && !state.shownThrough,"old position won new session");
    observed(1,1);
+   check(get("pauseRecitation").hidden && cues.at(-1)==="sound","hidden pause and sound setting");
    window.silencePause("stale");
    check(listener==="active" && current?.word===1,"foreign timeout");
    window.silencePause(Host.recordingId());
@@ -90,7 +95,7 @@ module.exports=async function readerRegression(page){
    check(current?.word===2 && practiceWords.correct.has("1:1:1"),"pause lost accepted words");
    get("endRecitation").click();
    check(!pausedSession && !state.lastWord && !practiceWords.through && !current,"final stop retained old marker");
-   state.silenceSeconds=0;serial++;
+   state.stopMode="both";state.sessionCue="vibrate";state.silenceSeconds=0;serial++;
    get("mic").click();
    window.silencePause(Host.recordingId());
    check(listener==="active" && practiceWords.locating && !current,"disabled timeout");

@@ -48,12 +48,12 @@ header,#panel .sheet-heading,footer,body .exam-dock,body .exam-group-dock{
 }
 header,footer,.exam-dock,.exam-group-dock{padding-block:7px}
 header button,footer button,#panel .exam-dock button{color:var(--pearl)}
-header #settings,header #index,header #awake,#panel .exam-dock .exam-add{color:var(--leaf)}
+header #settings,header #index,#panel .exam-dock .exam-add{color:var(--leaf)}
 header #pageButton{
  color:var(--leaf);border:1px solid #dfc27c80;border-radius:100%;
  background:#ffffff0a;box-shadow:inset 0 0 0 3px var(--wood),inset 0 0 0 4px #dfc27c38
 }
-header #awake[aria-pressed=true],footer #hide[aria-pressed=true]{color:#ffc75d}
+footer #hide[aria-pressed=true]{color:#ffc75d}
 #mic:not(.running),#panel .exam-dock .exam-mic:not(.is-listening),#panel .exam-group-dock .exam-add{
  background:#efcd8a;color:#183b30;box-shadow:inset 0 0 0 1px #fff2bf,0 3px 12px #03191655;
 }
@@ -214,7 +214,6 @@ header #pageButton{
  box-shadow:inset 0 0 0 3px #075b52a6,inset 0 0 0 4px #fff3c064,0 0 12px #ffedac46;
  color:#fff1bd;text-shadow:0 1px 4px #183d36
 }
-header #awake[aria-pressed=true]{color:#ffdd66;filter:drop-shadow(0 0 4px #ffc343)}
 #mic:not(.running),#panel .exam-dock .exam-mic:not(.is-listening),#panel .exam-group-dock .exam-add{
  background:linear-gradient(160deg,#fff9db,#ffda86 65%,#e6b966);
  box-shadow:inset 0 1px 2px white,0 0 12px #ffda8655,0 3px 6px #002d2980
@@ -366,3 +365,22 @@ footer nav.two-actions{grid-template-columns:repeat(2,minmax(48px,1fr)) minmax(1
  stroke-width:max(.46px,var(--thickness,0px));vector-effect:non-scaling-stroke;
  paint-order:stroke fill;stroke-linejoin:round
 }
+header #locationPicker{
+  min-height:52px;border-radius:18px;border:1px solid #ffe8a34d;
+  background:linear-gradient(145deg,#ffffff17,#ffffff06);
+  box-shadow:inset 0 1px 0 #ffffff1c;
+  grid-template-columns:minmax(0,1fr) 48px calc(50% - 4px);
+}
+@media(max-width:365px){header #locationPicker{grid-template-columns:minmax(0,1fr) 48px 42%}}
+header #locationPicker:active{background-color:#ffffff20}
+#panelBody progress.update-progress{
+  height:15px;overflow:hidden;border-radius:14px;
+  background:#052f42;border:1px solid #2daaba;
+  box-shadow:0 0 10px #00cfe573,0 1px 2px #0024334d;
+}
+#panelBody progress.update-progress::-webkit-progress-bar{background:#052f42}
+#panelBody progress.update-progress::-webkit-progress-value{
+  background:linear-gradient(90deg,#dfffff 0,#43ffff 8%,#00cadd 55%,#3dffb8);
+  box-shadow:0 0 9px #41faff,inset 0 1px 2px #ffffffbd;border-radius:12px;
+}
+#panelBody .locationTabs button{font-size:clamp(13px,3.9vw,17px);min-width:0}

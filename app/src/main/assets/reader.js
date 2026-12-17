@@ -21,7 +21,7 @@ const editions = {
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
-  stopMode:"both", silenceSeconds:30, silenceConfigured:true,
+  sessionCue:"vibrate", replayMask:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy",
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
@@ -43,6 +43,8 @@ function normalize(input) {
   if(Number.isInteger(input.silenceSeconds) && input.silenceSeconds>=10 && input.silenceSeconds<=300)
     result.silenceSeconds=input.silenceSeconds;
   result.awake=input.awake===true;
+  result.replayMask=input.replayMask===true;
+  if(input.sessionCue==="sound")result.sessionCue="sound";
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
   if (isRecord(input.activity)) result.activity = input.activity;
@@ -291,7 +293,7 @@ function closeScreen() {
   if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
   // The page might have changed while a settings screen was visible.
   const displayed=reader.querySelector("svg");
-  if(displayed?.dataset.page===String(state.page)){
+  if(displayed?.dataset.page===String(displayPage())){
     fitPage(displayed);
     if(paintPending)paint();
   }
@@ -308,6 +310,7 @@ function openPanel(title, back = null) {
   }
   clearTimeout(statusTimer);
   panel.hidden = false;
+  if(practiceWords.echo){clearReplayView();paint();}
   clearTimeout(warmTimer);
   syncReadingClock();
   panel.classList.remove("navigator");
@@ -322,7 +325,18 @@ function openPanel(title, back = null) {
   panel.scrollTop = 0;
   heading.focus({preventScroll:true});
 }
+// Temporary page for recitation replay. Only jump() changes the saved position.
+let replayPage=null,replayKey=null;
+function displayPage(){ return replayPage ?? state.page; }
+window.showReplayPage=(page,key)=>{
+  const before=displayPage();
+  replayPage=page;
+  replayKey=page==null?null:key;
+  if(before!==displayPage())render();
+  else refreshLabels();
+};
 function jump(page, key = null, keepReview = false, swipe = false) {
+  if(!keepReview)clearReplayView();
   const keepRange=swipe && window.verseUI?.pageTurn();
   if(!keepRange)window.verseUI?.dismiss();
   const resetPaused=listener==="idle" && (current || practiceWords.through);
@@ -344,8 +358,8 @@ function jump(page, key = null, keepReview = false, swipe = false) {
 }
 function selectVerse(key) { jump(pageFor(key), key); }
 function refreshLabels() {
-  const keys = pageMap()[state.page] || [];
-  const key = keys.includes(state.selection) ? state.selection : keys[0];
+  const keys = pageMap()[displayPage()] || [];
+  const key = replayKey || (keys.includes(state.selection) ? state.selection : keys[0]);
   const chapter = key?.split(":")[0];
   const juz = Math.max(1, Quran.juz.filter((first) => ordinals.get(first) <= ordinals.get(key)).length);
   document.body.dataset.ui = state.ui;
@@ -355,16 +369,13 @@ function refreshLabels() {
   get("position").dataset.chapter=chapter;
   get("position").setAttribute("aria-label",Quran.chapters[chapter]);
   reader.dataset.weight=state.weight;
-  get("awake").disabled=listener!=="idle" || !!pausedSession;
-  get("awake").setAttribute("aria-label",get("awake").disabled?"إضاءة تلقائية مع تقدّم التلاوة":"إبقاء الشاشة مضاءة");
-  get("awake").setAttribute("aria-pressed",!get("awake").disabled && state.awake);
   get("pronounce").setAttribute("aria-pressed",state.pronunciation);
   syncLight();
   get("juz").textContent = "الجزء " + arabic(juz);
-  get("pageButton").textContent = arabic(state.page);
+  get("pageButton").textContent = arabic(displayPage());
   showHizb(key);
-  get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),get("hizbText").getAttribute("aria-label"),"فتح الفهرس"].join("، "));
-  get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
+  get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(displayPage()),get("hizbText").getAttribute("aria-label"),"فتح الفهرس"].join("، "));
+  get("pageButton").setAttribute("aria-label","صفحة " + arabic(displayPage()));
   get("hide").setAttribute("aria-pressed", isHidden());
   get("hint").disabled = !isHidden() || !!(pausedSession && current && !keys.includes(keyFrom(current)));
   get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
@@ -391,7 +402,7 @@ function warmPages(directory,page){
   clearTimeout(warmTimer);
   if(!panel.hidden || document.hidden)return;
   warmTimer=setTimeout(()=>{
-    if(!panel.hidden || document.hidden || page!==state.page)return;
+    if(!panel.hidden || document.hidden || page!==displayPage())return;
     const targets=[page+1,page-1].filter(p=>p>=1 && p<=604).map(p=>pagePath(directory,p));
     if(state.edition==="print")targets.push(pagePath(directory==="hafs"?"tajweed":"hafs",page));
     for(const file of targets)if(!readyPages.has(file))loadSource(file);
@@ -399,7 +410,7 @@ function warmPages(directory,page){
 }
 async function render(keepRange=false) {
   refreshLabels();
-  const request=++generation, page=state.page;
+  const request=++generation, page=displayPage();
   clearTimeout(warmTimer);
   clearTimeout(tapTimer);tapTimer=null;
   if(keepRange!==true)window.verseUI?.dismiss();
@@ -477,7 +488,7 @@ function verseLabel(key) {
   return Quran.chapters[surah] + " · آية " + arabic(ayah);
 }
 function showPageVerses() {
-  openPanel("آيات الصفحة " + arabic(state.page), showMenu);
+  openPanel("آيات الصفحة " + arabic(displayPage()), showMenu);
   const entries = element("div");
   entries.className = "stack";
   body.append(entries);
@@ -583,7 +594,7 @@ function locationTabs(active) {
   tabs.setAttribute("role","tablist");
   tabs.setAttribute("aria-label","التنقل في المصحف");
   body.append(tabs);
-  for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الصفحات",showPage]]) {
+  for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الأحزاب",showHizbIndex],["الصفحات",showPage]]) {
     const tab=button(name,()=>{
       if(open!==active) open();
       body.querySelector(".locationTabs [aria-selected=true]")?.focus({preventScroll:true});
@@ -661,7 +672,7 @@ function showPage() {
     for(let p=1;p<=604;p++){
       if(q && !String(p).startsWith(q)) continue;
       const first = pageMap()[p][0];
-      append("صفحة " + arabic(p) + "  ·  " + verseLabel(first), ()=>jump(p), !q && p===state.page);
+      append("صفحة " + arabic(p) + "  ·  " + verseLabel(first), ()=>jump(p), !q && p===displayPage());
     }
     if (q) list.scrollTop = 0;
     clearTimeout(previewTimer);
@@ -694,6 +705,15 @@ function showJuz() {
     const entry=button(label+" · "+verseLabel(key),()=>selectVerse(key),list,"entry");
     if(label===get("juz").textContent)centerEntry(entry);
   });
+}
+function showHizbIndex(){
+  locationTabs(showHizbIndex);
+  const list=element("div");
+  list.className="stack picker";
+  body.append(list);
+  const currentHizb=Math.floor(Number(get("hizbText").dataset.quarter)/4);
+  const append=pickerRows(list,true);
+  hizbStarts.forEach((key,i)=>append("الحزب "+arabic(i+1)+" · "+verseLabel(key),()=>selectVerse(key),i===currentHizb));
 }
 function showMenu(){
   openPanel("القائمة الرئيسية",null,true);
@@ -779,6 +799,7 @@ function showSettings() {
     sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#cdebf9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#d5ebae",night:"#000000"})[theme];
   }
   choice("طبعة المصحف", editions, state.edition, (value) => {
+    clearReplayView();
     const key = state.selection || pageMap()[state.page][0];
     if(!commit({edition:value,page:pageFor(key,value)}))return false;
     render();
@@ -896,6 +917,7 @@ function showUpdates(){
   amount.setAttribute("aria-hidden","true");
   status.append(phase,amount);
   const progress=element("progress");
+  progress.className="update-progress";
   progress.max=100;
   progress.setAttribute("aria-label","تنزيل تحديث التطبيق");
   body.append(status,progress);
@@ -1042,6 +1064,7 @@ window.screenSleep=()=>{
 window.stopRecitation=pause=>{
   if(!pause && pausedSession && listener==="idle" && !window.exam?.capturing()){
     // The recording and its activity were already closed at pause.
+    host?.endPausedCue?.(state.sessionCue);
     readerOrigin=pausedSession.origin;
     stopIntent="end";
     listenState("idle");
@@ -1071,12 +1094,13 @@ function start(key, free = false) {
   }
   const [surah, ayah] = key.split(":").map(Number);
   readerOrigin=resume?.origin || {page:state.page,selection:state.selection};
-  activePassage={key,free,timeout:state.silenceSeconds};
+  activePassage={key,free,timeout:state.silenceSeconds,hidden:isHidden() && resume?.hidden!==false};
   stopIntent=null;
   visited=new Set();
   beginWordTracking(free);
   sessionId=Date.now().toString(36);
   listenState("loading");
+  host.sessionCue?.(state.sessionCue);
   host.silenceTimeout?.(activePassage.timeout);
   host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free);
 }
@@ -1091,6 +1115,7 @@ function listenState(value) {
     window.refreshRecordings?.();
   }
   const testing=!!window.exam?.capturing();
+  if(!testing && value!=="active")clearReplayView();
   if(!testing && value==="active")pausedSession=null;
   let returned=false;
   if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
@@ -1100,7 +1125,7 @@ function listenState(value) {
       const completed = [...visited].filter(page => pageMap()[page].every(key =>
         Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1)).every(token=>practiceWords.correct.has(token))));
       for (const page of completed) state.tested[page] = "clean";
-      logVoice([...visited],completed);
+      logVoice([...visited],completed,activePassage?.hidden===true);
     }
   }
   if(!testing && value==="idle" && readerOrigin){
@@ -1249,14 +1274,13 @@ reader.addEventListener("pointerup",event=>{
   setTimeout(()=>suppressClick=false,240);
   const threshold=elapsed<260?24:Math.min(48,reader.clientWidth*.11);
   if(Math.abs(dx)<threshold || Math.abs(dx)<Math.abs(dy)*1.08)return;
-  const page=pageNumber(state.page+(dx>0?1:-1));
-  if(page!==state.page)jump(page,null,false,true);
+  const page=pageNumber(displayPage()+(dx>0?1:-1));
+  if(page!==displayPage())jump(page,null,false,true);
 });
 get("index").onclick = showMenu;
 get("locationPicker").onclick=showIndex;
 get("savedVerses").onclick=()=>showBookmarks(null);
 get("settings").onclick=showSettings;
-get("awake").onclick=()=>{if(commit({awake:!state.awake}))refreshLabels();};
 get("pronounce").onclick=()=>{
   if(listener==="idle" && commit({pronunciation:!state.pronunciation})){
     refreshLabels();
@@ -1271,6 +1295,8 @@ document.addEventListener("keydown", event => {
 });
 get("hide").onclick = () => {
     state.hide=!state.hide;
+    if(activePassage && !state.hide)activePassage.hidden=false;
+    if(pausedSession && !state.hide)pausedSession.hidden=false;
     if(state.edition==="print" && listener==="idle") {
       if(isHidden())reader.classList.add("awaiting-mask");
       render();

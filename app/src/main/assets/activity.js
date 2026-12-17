@@ -111,9 +111,9 @@
       totals[key] = (totals[key] || 0) + e.to - e.from + 1;
       added.push({...e, kind});
       // A page visit is activity, but doesn't certify completion of a plan.
-      if (p && !e.partial && e.mode !== "browse") {
+      if (p && !e.partial && (e.mode !== "browse" || p.browse)) {
         const done = new Set(p.done);
-        for (let i = Math.max(e.from, p.from); i <= Math.min(e.to, p.to); i++) if(!completed || completed.includes(i)) done.add(i);
+        for (let i = Math.max(e.from, p.from); i <= Math.min(e.to, p.to); i++) if((!completed || completed.includes(i)) && bounds(p).map.has(i)) done.add(i);
         p.done = [...done].sort((x,y) => x-y);
       }
     }
@@ -132,21 +132,29 @@
     return store({...a, plans, totals, history});
   }
   function trackedPage(a,page) {
-    return a.plans.find(p=>p.id===a.active && !p.archived && p.from<=page && p.to>=page)?.id || "";
+    return a.plans.find(p=>p.id===a.active && !p.archived && p.from<=page && p.to>=page && bounds(p).map.has(page))?.id || "";
   }
   function logBrowse(page) {
     return record([{mode:"browse", date:Date.now(), plan:trackedPage(data(),page), from:page, to:page}]);
   }
-  function logVoice(pages,completed) {
+  function logVoice(pages,completed,hidden=isHidden()) {
     const sorted = [...new Set(pages)].filter(valid).sort((x,y) => x-y);
     const entries = [], date = Date.now(), a = data();
+    const p=a.plans.find(x=>x.id===a.active && !x.archived);
+    const credit=new Set(completed);
     for (const page of sorted) {
       const last = entries[entries.length-1];
-      const partial = !completed?.includes(page), plan = trackedPage(a,page);
+      const plan = p?.memory && !hidden ? "" : trackedPage(a,page);
+      if(plan && p.ranges && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
+        const keys=selectedKeys(p,page);
+        if(keys.length && keys.every(key=>Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1))
+          .every(token=>practiceWords.correct.has(token))))credit.add(page);
+      }
+      const partial=!credit.has(page);
       if (last && last.plan===plan && last.partial===partial && page === last.to+1) last.to++;
       else entries.push({mode:"voice", date, plan, from:page, to:page, partial});
     }
-    return entries.length > 0 && record(entries,completed);
+    return entries.length > 0 && record(entries,[...credit]);
   }
   function showBookmarks(back=showMenu) {
     const reopen=()=>showBookmarks(back);
@@ -200,30 +208,126 @@
   // Daily credit counts distinct completed pages, not visits or partial audio.
   function completedToday(a) {
     const byPlan = new Map(), midnight = new Date();
+    const browsable=new Set(a.plans.filter(p=>p.browse).map(p=>p.id));
     const start = midnight.setHours(0,0,0,0);
     const end = midnight.setDate(midnight.getDate()+1);
     for (const e of a.history) {
-      if (!e.plan || e.mode === "browse" || e.partial || !(e.date>=start && e.date<end)) continue;
+      if (!e.plan || (e.mode === "browse" && !browsable.has(e.plan)) || e.partial || !(e.date>=start && e.date<end)) continue;
       if (!byPlan.has(e.plan)) byPlan.set(e.plan, new Set());
       const pages = byPlan.get(e.plan);
       for (let n=e.from;n<=e.to;n++) pages.add(n);
     }
     return byPlan;
   }
-  function portion(p, pages) {
-    const done = new Set(p.done);
-    let count = 0, next = null;
-    for (let n=p.from;n<=p.to;n++) {
-      if (done.has(n) && pages?.has(n)) count++;
-      if (next === null && !done.has(n)) next = n;
+  // A goal's compact definition keeps verse boundaries for shared pages.
+  // Actual progress and historical summaries remain one credit per page.
+  const units={p:"صفحات",s:"سور",j:"أجزاء",h:"أحزاب"};
+  const limits={p:604,s:114,j:30,h:60};
+  const weekdays=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+  const shortDays=["أحد","إثنين","ثلاثاء","أربعاء","خميس","جمعة","سبت"];
+  const spanLabel=(u,n)=>u==="s"?Quran.chapters[n]:({p:"ص ",j:"الجزء ",h:"الحزب "})[u]+arabic(n);
+  function decode(def){
+    if(!def || def.length>512)return [];
+    const spans=[];
+    for(const segment of def.split(",")){
+      const match=/^([psjh])(\d{1,3})-(\d{1,3})$/.exec(segment);
+      if(!match)return [];
+      const u=match[1],a=Number(match[2]),b=Number(match[3]);
+      if(!a || !b || a>limits[u] || b>limits[u] || (a>b && u!=="s"))return [];
+      spans.push({u,a,b});
     }
-    const target = Math.max(0,Math.min(p.daily || 1, p.to-p.from+1-done.size+count));
-    return {count, target, next};
+    return spans;
+  }
+  const caption=r=>spanLabel(r.u,r.a)+(r.a===r.b?"":" إلى "+spanLabel(r.u,r.b));
+  const definitions=p=>decode(p.ranges);
+  const describe=p=>definitions(p).map(caption).join("، ") || range(p);
+  function firstKey(u,n){
+    if(n>limits[u])return null;
+    return u==="s"?n+":1":(u==="j"?Quran.juz:hizbStarts)[n-1];
+  }
+  function selection(spans){
+    const pages=new Map();
+    function add(first,last,lo,hi){
+      for(let n=first;n<=last;n++){
+        if(!pages.has(n))pages.set(n,[]);
+        pages.get(n).push([lo,hi]);
+      }
+    }
+    for(const {u,a,b} of spans){
+      if(u==="p"){add(a,b,0,allKeys.length);continue;}
+      function block(start,end){
+        const first=firstKey(u,start),after=firstKey(u,end+1);
+        const hi=after?ordinals.get(after):allKeys.length;
+        add(pageFor(first),pageFor(allKeys[hi-1]),ordinals.get(first),hi);
+      }
+      if(a<=b)block(a,b);
+      else for(let n=a;n>=b;n--)block(n,n);
+    }
+    return pages;
+  }
+  const selectedPages=new WeakMap();
+  function bounds(p){
+    let entry=selectedPages.get(p);
+    if(!entry || entry.pages!==pageMap()){
+      const spans=definitions(p);
+      const map=selection(spans.length?spans:[{u:"p",a:p.from,b:p.to}]);
+      const order=[...map.keys()];
+      entry={pages:pageMap(),map,order};
+      selectedPages.set(p,entry);
+    }
+    return entry;
+  }
+  function selectedKeys(p,page){
+    const intervals=bounds(p).map.get(page);
+    if(!intervals)return [];
+    const keys=new Set();
+    for(const [lo,hi] of intervals){
+      for(const key of pageMap()[page]){
+        const index=ordinals.get(key);
+        if(index>=lo && index<hi)keys.add(key);
+      }
+    }
+    return [...keys];
+  }
+  const onDay=(p,d)=>p.days===undefined || !p.days || !!(p.days&(1<<d.getDay()));
+  const schedule=p=>p.days===0?"دون جدول":p.days===undefined || p.days===127?"كل يوم":
+    weekdays.filter((_,i)=>p.days&(1<<i)).join("، ");
+  function dueDays(p,date){
+    const until=new Date(p.until+"T12:00:00");
+    const days=Math.floor((Date.UTC(until.getFullYear(),until.getMonth(),until.getDate())-
+      Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()))/86400000)+1;
+    if(!(days>0))return 0;
+    if(!p.days)return days;
+    const count=weekdays.filter((_,i)=>p.days&(1<<i)).length;
+    let result=Math.floor(days/7)*count;
+    for(let i=0;i<days%7;i++)if(p.days&(1<<((date.getDay()+i)%7)))result++;
+    return result;
+  }
+  function portion(p,pages,date=new Date()){
+    const {order}=bounds(p);
+    const today=pages || new Set(),done=new Set(p.repeat?p.done.filter(n=>today.has(n)):p.done);
+    let count=0,next=null,remaining=0;
+    for(const n of order){
+      if(done.has(n) && today.has(n))count++;
+      if(!done.has(n)){if(next===null)next=n;remaining++;}
+    }
+    const available=remaining+count;
+    const request=p.repeat?order.length:p.anyAmount?1:p.until?Math.ceil(available/Math.max(1,dueDays(p,date))):p.daily||1;
+    const target=Math.min(request,available);
+    return {count,target,next,remaining,due:onDay(p,date),size:order.length};
   }
   function continuePlan(id) {
-    const a = data(), p = a.plans.find(x=>x.id===id && !x.archived);
-    if (!p) return showMenu();
-    if (store({...a,active:id})) jump(portion(p).next ?? p.from);
+    const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
+    if(!p)return showMenu();
+    if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع الحالية قبل الانتقال إلى هدف آخر.");
+    const page=portion(p,p.repeat?completedToday(a).get(p.id):null).next ?? bounds(p).order[0];
+    const first=selectedKeys(p,page)[0] || pageMap()[page][0];
+    // Never start the microphone without an explicit tap on the reader.
+    if(commit({activity:{...a,active:id},...(p.memory?{hide:true}:{})})){
+      jump(page,first);
+      if(p.memory && state.edition==="print" && reader.dataset.mode==="print")render();
+      else {refreshLabels();paint();}
+    }
   }
   function archivePlan(p, back) {
     const a = data();
@@ -246,30 +350,120 @@
     const refresh=()=>showArchive(back);
     planBatches(body,archived,p=>{
       title(p.name);
-      info(p.kind + " · " + range(p));
-      bar("الإنجاز",p.done.length,p.to-p.from+1);
+      info(p.kind + " · " + describe(p));
+      bar("الإنجاز",p.done.length,bounds(p).order.length);
       const actions=row();
       button("استعادة",()=>archivePlan(p,refresh),actions);
       button("حذف",()=>deletePlan(p,refresh),actions);
     });
   }
+  function goalSummary(p){
+    const amount=p.repeat?"النطاق كاملًا":p.until?"ورد مرن حتى "+p.until:p.anyAmount?"أي مقدار":arabic(p.daily)+" صفحة";
+    return [p.kind,describe(p),amount,schedule(p)].join(" · ");
+  }
+  function details(id,back){
+    const a=data(),p=a.plans.find(x=>x.id===id);
+    if(!p)return back();
+    const again=()=>details(id,back);
+    openPanel(p.name,back,true);
+    const today=completedToday(a).get(id);
+    const task=portion(p,today);
+    const hero=element("section");
+    hero.className="goal-overview";
+    hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
+    const next=task.next??bounds(p).order[0];
+    const keys=selectedKeys(p,next);
+    hero.append(element("p",task.next===null?(p.repeat?"اكتمل وِرد اليوم":"أتممت هذا الهدف"):
+      (task.due?"الوِرد التالي":"متابعة اختيارية")+" · ص "+arabic(next)+(keys[0]?" · "+verseLabel(keys[0]):"")));
+    const meter=element("progress");
+    meter.max=task.size;meter.value=task.size-task.remaining;meter.setAttribute("aria-label","إنجاز الهدف");
+    hero.append(meter,element("small",arabic(meter.value)+" من "+arabic(meter.max)+" صفحة"));
+    button(task.next===null?"العودة للبداية":"بدء الجلسة",()=>continuePlan(id),hero,"primary");
+    body.append(hero);
+    button("إضافة قراءة خارج التطبيق",()=>manual(id,again),row());
+    title("الأيام السبعة الأخيرة");
+    const week=element("div"),summary=element("p");
+    week.className="goal-week";summary.className="goal-summary";
+    summary.setAttribute("aria-live","polite");
+    body.append(week,summary);
+    const history=new Map(),credited=new Set(p.done);
+    for(const e of a.history){
+      if(e.plan!==id || e.partial || (e.mode==="browse" && !p.browse))continue;
+      const stamp=day(new Date(e.date));
+      if(!history.has(stamp))history.set(stamp,new Set());
+      for(let n=e.from;n<=e.to;n++)if(credited.has(n) && bounds(p).map.has(n))history.get(stamp).add(n);
+    }
+    for(let offset=6;offset>=0;offset--){
+      const date=new Date();
+      date.setDate(date.getDate()-offset);
+      const stamp=day(date),pages=history.get(stamp) || new Set();
+      const scheduled=!!p.days && onDay(p,date) && p.startDay && p.startDay<=stamp &&
+        (p.repeat || task.remaining>0) && (!p.until || p.until>=stamp);
+      const amount=p.repeat?task.size:p.anyAmount?1:p.until?Math.ceil(task.size/Math.max(1,dueDays(p,new Date(p.startDay+"T12:00:00")))):p.daily||1;
+      const target=!offset ? task.target || amount : amount;
+      const status=pages.size>=target?"مكتمل":pages.size?"جزئي":!scheduled?"راحة":offset?"فاتك":"اليوم";
+      const text=[weekdays[date.getDay()],stamp,status,arabic(pages.size)+" صفحة"].join(" · ");
+      const item=button("",()=>{
+        for(const cell of week.children)cell.setAttribute("aria-pressed",String(cell===item));
+        const list=[...pages].sort((x,y)=>x-y);
+        summary.textContent=text+(list.length?" · الصفحات "+list.map(arabic).join("، "):"");
+      },week);
+      item.setAttribute("aria-label",text);
+      item.dataset.level=status==="مكتمل"?"complete":pages.size?"partial":status==="فاتك"?"miss":"empty";
+      const track=element("span");
+      track.style.setProperty("--ratio",Math.min(1,pages.size/target)*100+"%");
+      item.append(track,element("small",shortDays[date.getDay()]),element("bdi",arabic(date.getDate())));
+      if(!offset)item.click();
+    }
+    title("تفاصيل الهدف");
+    info(goalSummary(p));
+    info(p.memory?"يُحتسب التسميع مع إخفاء الآيات والقراءة المضافة من الذاكرة.":p.browse?
+      "يُحتسب التسميع والقراءة المضافة والتصفح.":"يُحتسب التسميع والقراءة المضافة.");
+    info(p.browse?"تُحتسب زيارة كل صفحة مرة واحدة.":"لإتمام الصفحة سمّع كل آيات الهدف فيها أو سجّل القراءة يدويًا. تُحتسب الصفحة المشتركة بين النطاقات مرة واحدة.");
+    const actions=row();
+    button("تعديل",()=>editPlan(p,again),actions);
+    button("أرشفة",()=>archivePlan(p,back),actions);
+    button("حذف",()=>deletePlan(p,back),actions);
+  }
+  function createGoal(back){
+    openPanel("هدف جديد",back,true);
+    const blank=button("＋ بدء هدف مخصص",()=>editPlan(null,back),row(),"primary");
+    blank.classList.add("new-goal");
+    title("أهداف مقترحة");
+    const list=element("div");list.className="goal-suggestions";body.append(list);
+    const suggestions=[
+      {name:"الكهف كل جمعة",kind:"تلاوة",ranges:"s18-18",days:32,repeat:true},
+      {name:"حفظ جزء عمّ",kind:"حفظ جديد",ranges:"j30-30",daily:1,memory:true},
+      {name:"مراجعة البقرة",kind:"مراجعة الحفظ القديم",ranges:"s2-2",daily:4,memory:true},
+      {name:"سورة الملك كل ليلة",kind:"تلاوة",ranges:"s67-67",repeat:true},
+      {name:"ختمة في ثلاثين يومًا",kind:"ختمة",ranges:"p1-604",until:day(new Date(new Date().setDate(new Date().getDate()+29)))}
+    ];
+    for(const option of suggestions){
+      const p={days:127,daily:1,...option};
+      const item=button("",()=>editPlan(null,back,p),list);
+      item.append(element("strong",p.name),element("small",goalSummary(p)));
+    }
+    info("يمكنك تغيير أي اقتراح قبل الحفظ.");
+  }
   function goalLine(card,p,allToday) {
     const wrap=element("div"), line=element("div"), actions=element("div");
     line.className="goal-line"; actions.className="goal-actions";
     wrap.append(line,actions); card.append(wrap);
-    const {count,target,next}=portion(p,allToday.get(p.id));
+    const {count,target,next,due}=portion(p,allToday.get(p.id));
     const total=next===null;
-    const label=total ? "تمت الخطة" : arabic(count)+" / "+arabic(target);
+    const label=total ? (p.repeat?"تم اليوم":"تمت الخطة") : !due?"راحة":p.anyAmount?(count?"تم اليوم":"أي مقدار"):arabic(count)+" من "+arabic(target);
     const open=button("",()=>continuePlan(p.id),line,"goal-open");
-    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+(total ? "تمت الخطة، العودة للبداية" :
-      "إنجاز اليوم "+arabic(count)+" من "+arabic(target)+"، متابعة من صفحة "+arabic(next)));
+    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+"، "+(total ? "العودة للبداية" :
+      "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     const name=element("span",p.name), score=element("bdi",label);
-    name.className="goal-name"; score.className="goal-score"; score.dir=total ? "rtl" : "ltr";
+    name.className="goal-name"; score.className="goal-score"; score.dir="rtl";
     const meter=element("progress");
     meter.max=target || 1; meter.value=total ? meter.max : Math.min(count,target);
     meter.setAttribute("aria-hidden","true");
-    open.append(name,score,meter);
+        const detail=element("small",p.kind+" · "+(total?"مكتمل":(due?"ص "+arabic(next):schedule(p))));
+    detail.className="goal-detail";
+    open.append(name,score,detail,meter);
     const toggle=button("⋯",()=>expand(actions.hidden),line,"goal-more");
     toggle.setAttribute("aria-label","خيارات "+p.name);
     function expand(visible) {
@@ -277,6 +471,7 @@
       toggle.setAttribute("aria-expanded",String(visible));
     }
     expand(false);
+    button("التفاصيل",()=>details(p.id,showMenu),actions);
     button("تعديل",()=>editPlan(p,showMenu),actions);
     button("أرشفة",()=>archivePlan(p,showMenu),actions);
     button("حذف",()=>deletePlan(p,showMenu),actions);
@@ -324,7 +519,7 @@
       const today=completedToday(a);
       planBatches(card,plans,p=>goalLine(card,p,today));
     }
-    button("＋ إضافة خطة",()=>editPlan(null,showMenu),card,"goal-add");
+    button("＋ إضافة خطة",()=>createGoal(showMenu),card,"goal-add");
     if (previous) previous.replaceWith(card);
     else container.append(card);
     const now=new Date(), tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
@@ -337,14 +532,16 @@
   function showPlans() {
     openPanel("الخطط والختمات", showMenu,true);
     const a = data();
-    button("＋ خطة جديدة", () => editPlan(), row(),"primary");
+    button("＋ خطة جديدة", () => createGoal(showPlans), row(),"primary");
     if (a.plans.some(p=>p.archived)) button("الأرشيف",()=>showArchive(showPlans),row());
-    info("التسميع الكامل للصفحة والقراءة المضافة يحدّثان إنجاز الخطة. يُسجّل التصفح دون إتمام الصفحة.");
+    info("اضغط على الهدف لفتح الوِرد التالي من أهداف اليوم. يمكنك تفعيل خطة واحدة لتتبّع نشاطك.");
+    const today=a.plans.some(p=>p.repeat && !p.archived)?completedToday(a):null;
     planBatches(body,a.plans.filter(x=>!x.archived),p=>{
       const active = p.id === a.active;
       title(p.name + (active ? " · نشطة" : ""));
-      info(p.kind + " · " + range(p) + " · الصفحات يوميًا " + arabic(p.daily || 1));
-      bar("الإنجاز", p.done.length, p.to-p.from+1);
+      info(goalSummary(p));
+      button("تفاصيل الهدف",()=>details(p.id,showPlans),row());
+      bar(p.repeat?"إنجاز اليوم":"الإنجاز",p.repeat?portion(p,today.get(p.id)).count:p.done.length,bounds(p).order.length);
       const line = row();
       button(active ? "إيقاف التتبع" : "تفعيل", () => {
         if (store({...data(),active:active ? "" : p.id})) showPlans();
@@ -356,50 +553,155 @@
     });
     button("سجل القراءة", showHistory, row());
   }
-  function editPlan(old,back=showPlans) {
+  function editPlan(old,back=showPlans,preset=null) {
     openPanel(old ? "تعديل الخطة" : "خطة جديدة", back,true);
-    const name = field("اسم الخطة",old?.name || "");
-    name.maxLength = 60;
-    const kind = field("نوع الخطة", old ? (kinds.includes(old.kind) ? old.kind : "") : kinds[0],
-      "select", [...kinds.map(k => [k,k]),["","نوع آخر"]]);
-    const custom = field("النوع المخصص",kind.value ? "" : old?.kind || "");
-    custom.maxLength = 40;
-    kind.onchange = () => custom.parentElement.hidden = !!kind.value;
-    kind.onchange();
-    const from = field("من صفحة",old?.from || 1,"digits"), to = field("إلى صفحة",old?.to || 604,"digits");
-    const daily = field("عدد الصفحات يوميًا",old?.daily || 1,"digits");
-    button("حفظ", () => {
-      const a = data();
-      const p = {id:old?.id || Date.now().toString(36), name:name.value.trim(),kind:kind.value || custom.value.trim(),
-        from:numeric(from), to:numeric(to), daily:numeric(daily),archived:false,done:[]};
-      if (!p.name || !p.kind || p.kind.includes("|")) return notice("أدخل اسم الخطة ونوعها دون الرمز | في النوع.");
-      if (!valid(p.from) || !valid(p.to) || p.from > p.to) return notice("أدخل نطاق صفحات صحيحًا من ١ إلى ٦٠٤.");
-      if (!valid(p.daily) || p.daily>p.to-p.from+1) return notice("أدخل عددًا يوميًا من صفحة واحدة إلى عدد صفحات الخطة.");
-      // The microphone can finish while this form is open. Merge the latest progress.
-      const done = old ? a.plans.find(item=>item.id===old.id)?.done || [] : [];
-      p.done = done.filter(n => n >= p.from && n <= p.to);
-      if (p.done.length < done.length && !confirm("سيُستبعد إنجاز الصفحات خارج النطاق الجديد من هذه الخطة. متابعة؟")) return;
-      const plans = old ? a.plans.map(x => x.id === p.id ? p : x) : [p,...a.plans];
-      if (store({...a, plans, active:old ? a.active : p.id})) back();
-    }, row(),"primary");
-    if (old) button("حذف الخطة",()=>deletePlan(old,back),row());
+    const source=old || preset || {kind:"تلاوة",daily:1};
+    const name = field("اسم الهدف",source.name || "");
+    name.placeholder="اختياري · يُقترح اسم من اختيارك";name.maxLength=60;
+    const kind=field("النية",kinds.includes(source.kind)?source.kind:"",
+      "select",[...kinds.map(k=>[k,k]),["","نوع آخر"]]);
+    const custom=field("النوع المخصص",kind.value?"":source.kind || "");
+    custom.maxLength=40;
+    title("النطاق");
+    const list=element("div");body.append(list);
+    const rows=[];
+    function addSpan(r){
+      const box=element("div");box.className="goal-bounds";
+      list.append(box);
+      const unit=field("حسب",r.u,"select",Object.entries(units));
+      box.append(unit.parentElement);
+      const line=element("div");box.append(line);
+      const item={};rows.push(item);
+      function set(a,b){
+        const u=unit.value;
+        line.replaceChildren();
+        const choices=u==="p"?[]:Array.from({length:limits[u]},(_,i)=>[String(i+1),spanLabel(u,i+1)]);
+        const pick=(label,value)=>{
+          const input=field(label,value,u==="p"?"digits":"select",choices);
+          line.append(input.parentElement);
+          input.onchange=preview;
+          return input;
+        };
+        const first=pick("من",a), last=pick("إلى",b);
+        first.onchange=()=>{if(u!=="p" && (last.value==="1" || (u!=="s" && +last.value<+first.value)))last.value=first.value;preview();};
+        item.read=()=>u+numeric(first)+"-"+numeric(last);
+      }
+      set(r.a,r.b);
+      unit.onchange=()=>{set(1,1);preview();};
+      button("إزالة النطاق",()=>{
+        if(rows.length<=1)return notice("اختر نطاقًا واحدًا على الأقل.");
+        rows.splice(rows.indexOf(item),1);box.remove();preview();
+      },box,"goal-remove");
+    }
+    const existing=definitions(source);
+    for(const r of existing.length?existing:[{u:"p",a:source.from||1,b:source.to||604}])addSpan(r);
+    button("＋ نطاق آخر",()=>{if(rows.length<50){addSpan({u:"s",a:1,b:1});preview();}},row());
+    info("لعكس ترتيب السور، اختر سورة البداية بعد سورة النهاية. تبقى الآيات داخل كل سورة بترتيبها.");
+    title("الوِرد والجدول");
+    const amount=field("المقدار",source.repeat?"repeat":source.until?"flex":source.anyAmount?"any":"fixed","select",[
+      ["fixed","عدد ثابت من الصفحات"],["flex","إتمام النطاق بحلول تاريخ"],["repeat","تكرار النطاق كاملًا"],["any","أي مقدار"]]);
+    const daily=field("صفحات في الجلسة",source.daily || 1,"digits");
+    const until=field("تاريخ الإتمام",source.until || "","date");
+    until.min=day(new Date());
+    const timing=field("التكرار",source.days===0?"none":!source.days || source.days===127?"daily":"days",
+      "select",[["daily","كل يوم"],["days","أيام محددة كل أسبوع"],["none","دون جدول"]]);
+    const days=element("div");days.className="goal-days";body.append(days);
+    let mask=source.days && source.days!==127?source.days:1<<new Date().getDay();
+    weekdays.forEach((label,i)=>{
+      const cell=button(label,()=>{
+        mask^=1<<i;
+        cell.setAttribute("aria-pressed",String(!!(mask&(1<<i))));preview();
+      },days);
+      cell.setAttribute("aria-pressed",String(!!(mask&(1<<i))));
+    });
+    const checkbox=(label,checked)=>{
+      const wrapper=element("label",label),control=element("input");
+      control.type="checkbox";control.checked=checked;
+      wrapper.className="feedback-option";wrapper.append(control);body.append(wrapper);return control;
+    };
+    const memory=checkbox("احتساب القراءة من الذاكرة فقط",!!source.memory);
+    const browse=checkbox("احتساب التصفح ضمن الهدف",!!source.browse);
+    function controls(){
+      custom.parentElement.hidden=!!kind.value;
+      daily.parentElement.hidden=amount.value!=="fixed";
+      until.parentElement.hidden=amount.value!=="flex";
+      days.hidden=timing.value!=="days";
+      browse.parentElement.hidden=memory.checked;
+      preview();
+    }
+    const summary=element("p");summary.className="goal-summary";body.append(summary);
+    function draft(){
+      const ranges=rows.map(x=>x.read()).join(","),spans=decode(ranges);
+      if(!spans.length)return {error:"تحقق من بداية ونهاية النطاقات."};
+      const order=[...selection(spans).keys()];
+      if(!order.length)return {error:"اختر نطاقًا صالحًا."};
+      const p={kind:kind.value || custom.value.trim(),from:Math.min(...order),to:Math.max(...order),ranges,
+        daily:1,archived:false,done:[],days:timing.value==="days"?mask:timing.value==="daily"?127:0,
+        startDay:source.startDay || day(new Date()),memory:memory.checked,browse:!memory.checked && browse.checked};
+      if(!p.kind || p.kind.includes("|"))return {error:"أدخل نوعًا دون الرمز |."};
+      if(!p.days && timing.value==="days")return {error:"حدد يومًا واحدًا على الأقل."};
+      if(amount.value==="fixed"){
+        p.daily=numeric(daily);
+        if(!valid(p.daily) || p.daily>order.length)return {error:"عدد الصفحات من ١ إلى "+arabic(order.length)+"."};
+      }else if(amount.value==="flex"){
+        if(!until.value || until.value<day(new Date()))return {error:"حدد تاريخًا من اليوم فصاعدًا."};
+        p.until=until.value;
+        if(!dueDays(p,new Date()))return {error:"حدد يومًا للقراءة قبل انتهاء المهلة."};
+      }else if(amount.value==="repeat")p.repeat=true;
+      else p.anyAmount=true;
+      p.name=name.value.trim() || (p.kind+" · "+caption(spans[0])).slice(0,60);
+      return p;
+    }
+    function preview(){
+      const p=draft();
+      if(p.error){summary.textContent=p.error;return;}
+      const {target,size}=portion(p);
+      summary.textContent=goalSummary(p)+" · "+arabic(size)+" صفحة"+
+        (p.until?" · الورد الأول "+arabic(target)+" صفحة":"");
+    }
+    daily.oninput=()=>{daily.value=daily.value.replace(/[^0-9٠-٩۰-۹]/g,"").slice(0,3);preview();};
+    until.onchange=timing.onchange=amount.onchange=memory.onchange=controls;
+    custom.oninput=preview;
+    kind.onchange=()=>{memory.checked=["حفظ جديد","مراجعة الحفظ القديم"].includes(kind.value);controls();};
+    controls();
+    button("حفظ",()=>{
+      const p=draft();if(p.error)return notice(p.error);
+      const a=data();p.id=old?.id || Date.now().toString(36);
+      const done=old?a.plans.find(item=>item.id===old.id)?.done || []:[];
+      // Different surahs can share one page. Retain credit only if all the
+      // verses now required on that page were already covered by the goal.
+      p.done=done.filter(n=>{
+        if(!bounds(p).map.has(n))return false;
+        if(p.ranges===old.ranges)return true;
+        const before=new Set(selectedKeys(old,n));
+        return selectedKeys(p,n).every(key=>before.has(key));
+      });
+      if(p.done.length<done.length && !confirm("سيُستبعد إنجاز الصفحات التي تغيّر محتواها أو خرجت من النطاق. متابعة؟"))return;
+      const plans=old?a.plans.map(x=>x.id===p.id?p:x):[p,...a.plans];
+      if(store({...a,plans,active:old?a.active:p.id}))back();
+    },row(),"primary");
+    if(old)button("حذف الخطة",()=>deletePlan(old,back),row());
   }
   function manual(id,back) {
     openPanel("إضافة قراءة",back);
     const a = data();
-    const plan = field("الخطة",id,"select",[["","الإجمالي فقط"],...a.plans.filter(p=>!p.archived).map(p=>[p.id,p.name+" · "+range(p)])]);
+    const plan = field("الخطة",id,"select",[["","الإجمالي فقط"],...a.plans.filter(p=>!p.archived).map(p=>[p.id,p.name+" · "+describe(p)])]);
     const kind = field("النشاط","قراءة","select",kinds.map(k=>[k,k]));
     const date = field("تاريخ القراءة",day(new Date()),"date");
     date.max = date.value; date.min = day(new Date(since(new Date(),"year")));
     const from = field("من صفحة",state.page,"digits"), to = field("إلى صفحة",state.page,"digits");
+    const box=element("label","قرأت من الذاكرة"),recall=element("input");
+    recall.type="checkbox";box.className="feedback-option";box.append(recall);body.append(box);
     plan.onchange = () => {
       kind.parentElement.hidden = !!plan.value;
       const p = a.plans.find(x=>x.id === plan.value);
-      if (p) from.value = to.value = state.page>=p.from && state.page<=p.to ? state.page : portion(p).next ?? p.from;
+      box.hidden=!p?.memory;
+      if (p) from.value = to.value = portion(p,p.repeat?completedToday(a).get(p.id):null).next ?? bounds(p).order[0];
     };
     plan.onchange();
     button("حفظ القراءة", () => {
       const now = new Date(), p = a.plans.find(x=>x.id === plan.value);
+      if(p?.memory && !recall.checked)return notice("يتطلب هذا الهدف القراءة من الذاكرة. اختر الإجمالي فقط لتسجيل قراءة بالنظر.");
       const entry = {mode:"manual",date:new Date(date.value+"T00:00:00").getTime(),plan:plan.value,
         kind:kind.value,from:numeric(from),to:numeric(to)};
       if (!Number.isFinite(entry.date) || entry.date < since(now,"year") || entry.date > now.getTime())
@@ -407,6 +709,7 @@
       if (date.value === day(now)) entry.date = now.getTime();
       if (!valid(entry.from) || !valid(entry.to) || entry.from > entry.to ||
           (p && (entry.from < p.from || entry.to > p.to))) return notice("تحقق من أرقام الصفحات ونطاق الخطة.");
+      if(p)for(let n=entry.from;n<=entry.to;n++)if(!bounds(p).map.has(n))return notice("اختر صفحات من نطاق هدفك فقط.");
       if (record([entry])) {back(); notice("حُفظت القراءة.");}
     },row(),"primary");
   }

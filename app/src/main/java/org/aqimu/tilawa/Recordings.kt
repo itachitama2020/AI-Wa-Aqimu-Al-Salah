@@ -62,7 +62,8 @@ internal class Recordings(
     }.toString()
 
     @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    fun listen(session: TilawaSession, silenceSeconds: Int, onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
+    suspend fun listen(session: TilawaSession, silenceSeconds: Int, onStarted: suspend () -> Unit,
+                       onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
@@ -70,6 +71,18 @@ internal class Recordings(
         try {
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            // Confirm mic startup before giving feedback. Neither consumer is
+            // attached until the cue ends and its buffered PCM has been drained.
+            onStarted()
+            val discard = ShortArray(1024)
+            var remaining = mic.bufferSizeInFrames
+            while (remaining > 0) {
+                val n = mic.read(discard, 0, minOf(remaining, discard.size), AudioRecord.READ_NON_BLOCKING)
+                check(n >= 0)
+                if (n == 0) break
+                remaining -= n
+            }
+            currentCoroutineContext().ensureActive()
         } catch (error: Exception) {
             mic.release()
             throw error
@@ -211,9 +224,11 @@ internal class Recordings(
             engine.cancel()
         }
 
-        suspend fun stop() {
+        suspend fun stop(onStopped: suspend () -> Unit) {
             running = false
             reader.join()
+            // AudioRecord has stopped and released. Emit once before the SDK drain.
+            onStopped()
             writer.join()
             if (withTimeoutOrNull(15000) { engine.join() } == null) {
                 engine.cancel()

@@ -43,8 +43,37 @@ function orderOf(token) {
   const [s,a,n] = token.split(":");
   return ordinals.get(s+":"+a)*1000 + Number(n);
 }
+// The replay cursor belongs to presentation only. Never overwrite the saved
+// reading boundary, hints, page or credit when following a repeated ayah.
+function clearReplayView() {
+  const w=practiceWords;
+  if(!w.echo)return;
+  w.echo=w.echoKey=w.echoHint=null;
+  if(w.echoPage!=null)window.showReplayPage?.(null);
+  w.echoPage=null;
+}
+function showRepeat(token,key,anchor) {
+  const w=practiceWords;
+  if(!state.replayMask || listener!=="active" || w.echo===token)return;
+  if(token===anchor) {
+    if(w.echo){clearReplayView();paint();}
+    return;
+  }
+  if(w.echoKey!==key || orderOf(token)<orderOf(w.echo) || orderOf(token)>=orderOf(w.echoHint))
+    w.echoHint=null;
+  w.echo=token;
+  const page=pageMap()[state.page].includes(key)?null:pageFor(key);
+  const changed=page!==w.echoPage || key!==w.echoKey;
+  w.echoPage=page;
+  w.echoKey=key;
+  if(changed && (page!==null || (typeof displayPage==="function" && displayPage()!==state.page)))
+    window.showReplayPage?.(page,key);
+  paint();
+}
 function resetWords(key, restore = false) {
   const w = practiceWords;
+  clearReplayView();
+  w.heard=w.heardAt=null;
   w.next = w.first = (validKey(key) ? key : pageMap()[state.page][0]) + ":1";
   w.correct.clear();
   w.baseline.clear();
@@ -87,6 +116,8 @@ function resetWords(key, restore = false) {
 function beginWordTracking(free) {
   const w = practiceWords;
   const anchor = tokenOf(current);
+  clearReplayView();
+  w.heard=w.heardAt=null;
   w.free = free;
   w.locating = free && !anchor && !w.through;
   w.gap = null;
@@ -223,8 +254,11 @@ function paint() {
   paintPending=!panel.hidden;
   if(paintPending)return;
   const w = practiceWords;
-  const focus = tokenOf(current);
-  const onPage = focus && pageMap()[state.page].includes(keyFrom(current));
+  const replay = state.replayMask && listener==="active" && w.echo;
+  const focus = replay || tokenOf(current);
+  const page = replay && typeof displayPage==="function" ? displayPage() : state.page;
+  const onPage = focus && pageMap()[page].includes(replay ? w.echoKey : keyFrom(current));
+  const replayEnd = replay && orderOf(w.echoHint || replay);
   const through = onPage ? orderOf(w.through) : -1;
   const listening = listener === "active" || listener === "stopping";
   const masked = isHidden();
@@ -245,7 +279,8 @@ function paint() {
       const cursor = !!onPage && (focus===token || focus===partner);
       const active = listening && cursor;
       const correct = w.correct.has(token) && (!partner || w.correct.has(partner));
-      const hidden = masked && !cursor && cell.end>through && !correct && !w.hints.has(token);
+      const hidden = masked && !cursor && (replay && key===w.echoKey ?
+        cell.end>replayEnd : cell.end>through && !correct && !w.hints.has(token));
       const color = listening ? (showErrors && (feedback(token) || (partner && feedback(partner)))) ||
         (active ? "here" : correct ? "right" : "") : "";
       const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden);
@@ -271,6 +306,19 @@ function paint() {
 function hint() {
   if (!isHidden()) return;
   const w = practiceWords;
+  if (state.replayMask && w.echo && listener==="active") {
+    // Reveal just the next printed word here, never beyond the real boundary.
+    let next=following(w.echoHint || w.echo);
+    if(next==="37:130:4")next=following(next);
+    if(next && keyFrom(refOf(next))===w.echoKey && orderOf(next)<=orderOf(w.through)){
+      w.echoHint=next==="37:130:3"?"37:130:4":next;
+      paint();
+      return;
+    }
+    if(w.echoKey!==keyFrom(current))return;
+    clearReplayView();
+    paint();
+  }
   if (!w.first || (listener==="idle" && current && !pageMap()[state.page].includes(keyFrom(current))))
     resetWords(state.selection || pageMap()[state.page][0]);
   let token = w.through ? following(w.through) : w.next;
@@ -372,8 +420,18 @@ function engineEvent(raw) {
     // straddling the saved word, with no event for the next word alone.
     // Track the replay privately. It must never change the reading boundary.
     if (earlier && (w.free || position>=orderOf(w.first))) {
-      if (token!==anchor && (best.per===0 || (Number.isFinite(best.per) &&
-          best.per>=0 && best.per<=.15 && best.confidence>=.6))) w.replay = token;
+      if (clear || (lowError && best.confidence>=.6)) {
+        if(token!==anchor && (best.per===0 || lowError))w.replay=token;
+        // Audio timestamps distinguish a genuinely repeated word from the
+        // same position packet being delivered twice.
+        const timed=Number.isFinite(event.timeMs);
+        if(listener==="active" && (w.heard!==token || (timed && event.timeMs>w.heardAt))){
+          w.heard=token;
+          w.heardAt=timed?event.timeMs:null;
+          if(typeof readingAdvanced==="function")readingAdvanced();
+          showRepeat(token,key,anchor);
+        }
+      }
       w.gap = null;
     }
     if(earlier && typeof rememberRecording==="function" && best.per===0 && !relocation)
@@ -465,6 +523,9 @@ function engineEvent(raw) {
       queueReaderSave();
       return;
     }
+    clearReplayView();
+    w.heard=token;
+    w.heardAt=Number.isFinite(event.timeMs)?event.timeMs:null;
     w.replay = null;
     w.next = following(token);
     if(typeof rememberRecording==="function")rememberRecording(exactSpan && !relocation && orderOf(spanStart)<=position ? keyFrom(best.span.start) : key,key);

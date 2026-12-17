@@ -22,6 +22,30 @@ window.sessionControls=(()=>{
   }
   function settings(){
     body.append(element("h3","التحكم بالتسميع"));
+    function toggle(id,label,change){
+      const item=element("label",label);
+      item.className="feedback-option";
+      const input=element("input");
+      input.type="checkbox";input.id=id;input.checked=state[id];
+      input.onchange=()=>{
+        if(!commit({[id]:input.checked})){input.checked=state[id];return;}
+        change();
+      };
+      item.append(input);body.append(item);
+    }
+    const cues=element("div");
+    cues.id="sessionCue";cues.className="mode-switch";
+    cues.setAttribute("role","group");
+    cues.setAttribute("aria-label","تنبيه بدء التسميع وإيقافه");
+    body.append(element("p","تنبيه البدء والاستئناف والإيقاف"),cues);
+    const drawCue=()=>{for(const btn of cues.children)btn.setAttribute("aria-pressed",btn.dataset.cue===state.sessionCue);};
+    for(const [value,label] of [["vibrate","اهتزاز خفيف"],["sound","صوت خفيف"]]){
+      const btn=button(label,()=>{if(state.sessionCue!==value && commit({sessionCue:value}))drawCue();},cues);
+      btn.dataset.cue=value;
+    }
+    drawCue();
+    toggle("replayMask","إعادة إخفاء الآية عند تكرارها",()=>{clearReplayView();paint();});
+    body.append(element("p","يتبع التظليل نطقك عند الرجوع. في وضع الإخفاء تنكشف كلمات الآية من جديد دون تغيير آخر موضع وصلت إليه."));
     const option=element("label","إظهار زر الإيقاف المؤقت");
     option.className="feedback-option";
     const showPause=element("input");
@@ -70,7 +94,10 @@ window.sessionControls=(()=>{
       if(enabled.checked && !commit({silenceSeconds:Number(slider.value)}))sync();
     };
     sync();
-    if(listener!=="idle")body.append(element("p","تُطبّق مدة الصمت عند تشغيل الميكروفون مجددًا."));
+    if(listener!=="idle")body.append(element("p","تسري مدة الصمت ونوع التنبيه عند تشغيل الميكروفون مجددًا."));
+    body.append(element("h3","إضاءة الشاشة"));
+    toggle("awake","إبقاء الشاشة مضاءة أثناء التصفح",syncLight);
+    body.append(element("p","أثناء التسميع تبقى الشاشة مضاءة تلقائيًا مع القراءة وتكرار الكلمات، وتعود لمهلة الهاتف عند الخمول."));
   }
   return {update,settings};
 })();

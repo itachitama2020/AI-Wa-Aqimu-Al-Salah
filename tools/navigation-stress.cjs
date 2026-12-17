@@ -42,7 +42,8 @@ module.exports=async page=>{
         ["share",()=>body.querySelectorAll("nav button")[2].click(),"مشاركة التطبيق"],
         ["backSettings",back,settings],["close",closeOpenPanel],["marks",click("savedVerses"),marks],
         ["close",close],["index",click("locationPicker"),index],
-        ["pages",()=>body.querySelectorAll("[role=tab]")[2].click(),index],
+        ["pages",()=>body.querySelectorAll("[role=tab]")[3].click(),index],
+        ["hizb",()=>body.querySelectorAll("[role=tab]")[2].click(),index],
         ["juz",()=>body.querySelectorAll("[role=tab]")[1].click(),index],["close",close]
       ];
       for(let i=0;i<30;i++){

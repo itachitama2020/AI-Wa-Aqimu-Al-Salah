@@ -99,9 +99,6 @@ header #position,header #juz{font-size:clamp(13px, .93rem, 4.6vw)}
 header button,footer button{border-radius:50px;-webkit-tap-highlight-color:transparent;user-select:none}
 header button[aria-pressed=true],footer button[aria-pressed=true]{background:transparent;color:var(--accent);border:none}
 header button[aria-pressed=true] svg,footer button[aria-pressed=true] svg{stroke-width:2.3}
-#awake[aria-pressed=true] circle{fill:#efad1c}
-#awake[aria-pressed=true]{color:#976200}
-body[data-ui=dark] #awake[aria-pressed=true]{color:#ffd05f}
 #pronounce[aria-pressed=true]{background:#be142b;color:white;opacity:1}
 #review[aria-pressed=true]{background:var(--pale);color:#145442}
 #hide[aria-pressed=true] .slash{display:none}
@@ -139,11 +136,10 @@ main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}
 /* The number stays centred independently of the surah length. */
 header{
   --action-size:min(48px,13.333vw);
-  grid-template-columns:repeat(2,var(--action-size)) minmax(0,1fr) repeat(2,var(--action-size));
+  grid-template-columns:repeat(2,var(--action-size)) minmax(0,1fr) var(--action-size);
   padding-inline:0;
 }
 header button{min-width:0}
-header #awake svg{width:32px;height:32px}
 header #locationPicker{
   display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);
   padding:0;min-width:0;
@@ -155,6 +151,6 @@ header #locationPicker #pageButton{display:grid;place-items:center;width:48px;he
 header #hizbText{font-size:clamp(12px,3.5vw,15px);line-height:1.45}
 header #hizbFraction{color:#d4fff2;font-size:.92em}
 header #hizbFraction:empty+#hizbNumber{font-size:1.1em}
-.locationTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:0 8px}
+.locationTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block:0 8px}
 .locationTabs button{padding-inline:2px}
 .locationTabs button[aria-selected=true]{color:var(--card);background:var(--accent)}

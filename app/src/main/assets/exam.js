@@ -142,7 +142,7 @@
     // filtered against the exact token range below, never the entire mushaf.
     const partial=a.next>a.q.prompt+5;
     const startAyah=Number(a.q.tokens[a.next].key.split(":")[1]);
-    try{host.start(surah,partial?startAyah:first,last,state.pronunciation,partial);}
+    try{host.sessionCue?.(state.sessionCue);host.start(surah,partial?startAyah:first,last,state.pronunciation,partial);}
     catch(_){listenState("idle");message("تعذّر بدء التسميع. حاول مرة أخرى.");}
   }
   function stop(intent){
@@ -230,9 +230,15 @@
       for(const i of a.seen)c.s.pages.add(q.tokens[i].page);
     }
     advance(a);
-    if(locked && a.next>before && a.next>(a.lightThrough??q.prompt) && a.seen.has(before)){
-      a.lightThrough=a.next;
-      readingAdvanced();
+    if(locked && !c.intent && end<a.next && a.seen.has(end)){
+      const forward=a.next>before && a.next>(a.lightThrough??q.prompt) && a.seen.has(before);
+      const repeat=end<before && (best.per===0 || (best.per>=0 && best.per<=.15 && best.confidence>=.6)) &&
+        (end!==c.heard || (Number.isFinite(e.timeMs) && e.timeMs>c.heardAt));
+      if(forward || repeat){
+        c.heard=end;c.heardAt=e.timeMs??-1;
+        if(forward)a.lightThrough=a.next;
+        readingAdvanced();
+      }
     }
   }
   function advance(a){

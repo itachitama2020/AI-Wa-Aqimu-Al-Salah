@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var backups: Backups
     private val recordings by lazy { Recordings(this, ui, ::message) }
+    private val cues by lazy { SessionCue(applicationContext) }
     private var engine: Tilawa? = null
     private var stop: (suspend () -> Unit)? = null
     private var abandonRecognition: (() -> Unit)? = null
@@ -262,12 +263,23 @@ class MainActivity : Activity() {
 
         // Calls on this WebView bridge are serialized. Consume on entry, including
         // rejected starts, so an exam never inherits the reader's timeout.
+        private var nextSound = false
+        @JavascriptInterface fun sessionCue(mode: String) { nextSound = mode == "sound" }
+        @JavascriptInterface fun endPausedCue(mode: String) {
+            runOnUiThread {
+                if (started && !closing && stop == null && startJob?.isCompleted != false &&
+                    finishJob?.isCompleted != false && permissionAction == null)
+                    ui.launch { cues.play(mode == "sound") }
+            }
+        }
         private var nextSilenceSeconds = 0
         @JavascriptInterface fun silenceTimeout(seconds: Int) {
             nextSilenceSeconds = if (seconds in SilenceDetector.allowedSeconds) seconds else 0
         }
 
         @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+            val sound = nextSound
+            nextSound = false
             val silenceSeconds = nextSilenceSeconds
             nextSilenceSeconds = 0
             runOnUiThread {
@@ -287,9 +299,9 @@ class MainActivity : Activity() {
                     return@runOnUiThread
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    begin(surah, first, last, pronunciation, free, silenceSeconds)
+                    begin(surah, first, last, pronunciation, free, silenceSeconds, sound)
                 } else {
-                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound) }
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 }
             }
@@ -312,7 +324,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int) {
+    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean) {
         examExited = false
         recordings.stopPlayback()
         verseTools.stop()
@@ -344,7 +356,7 @@ class MainActivity : Activity() {
                 }
                 try {
                     ensureActive()
-                    val mic = recordings.listen(session, silenceSeconds, { id ->
+                    val mic = recordings.listen(session, silenceSeconds, { cues.play(sound) }, { id ->
                         if (stop != null && !examExited && recordings.currentId == id)
                             evaluate("window.silencePause?.(${JSONObject.quote(id)})")
                     }) { finishSession() }
@@ -354,7 +366,7 @@ class MainActivity : Activity() {
                     }
                     stop = {
                         try {
-                            mic.stop()
+                            mic.stop { if (!closing) cues.play(sound) }
                             // A stalled event stream must not leave the mic button disabled forever.
                             if (withTimeoutOrNull(10000L) { collect.join() } == null)
                                 error("event drain timeout")

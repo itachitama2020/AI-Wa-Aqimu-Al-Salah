@@ -64,7 +64,8 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "silenceSeconds" -> integer(value, 0L..300L)?.takeIf { it == 0L || it >= 10L }
                 "activity" -> activity(value)
                 "review" -> review(value)
-                "awake", "spacing", "silenceConfigured" -> value as? Boolean
+                "sessionCue" -> choice(value, setOf("vibrate", "sound"))
+                "awake", "spacing", "silenceConfigured", "replayMask" -> value as? Boolean
                 "weight" -> choice(value, setOf("original", "medium", "bold", "heavy"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)
@@ -174,7 +175,21 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             return JSONObject().put(field, ref).put("kind", kind).put("from", from).put("to", to).apply {
                 if (plan) {
                     if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..604L)))
-                    if (item.has("archived")) put("archived",item.get("archived") as Boolean)
+                    for (key in listOf("archived", "repeat", "memory", "browse", "anyAmount")) {
+                        if (item.has(key)) put(key, item.get(key) as Boolean)
+                    }
+                    if (item.has("days")) put("days", requireNotNull(integer(item.opt("days"), 0L..127L)))
+                    for (key in listOf("startDay", "until")) {
+                        if (!item.has(key)) continue
+                        val day = requireNotNull(boundedText(item.get(key), 10))
+                        require(day.length == 10 && java.time.LocalDate.parse(day).toString() == day)
+                        put(key, day)
+                    }
+                    if (item.has("ranges")) {
+                        val ranges = requireNotNull(boundedText(item.get("ranges"), 512))
+                        require(ranges.split(',').all { goalRange.matches(it) })
+                        put("ranges", ranges)
+                    }
                     put("name", requireNotNull(boundedText(item.get("name"), 60)))
                     put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
                 } else {
@@ -259,6 +274,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     }
 
     private companion object {
+        val goalRange = Regex("[psjh][0-9]{1,3}-[0-9]{1,3}")
         val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night")
         val editions = setOf("print", "color", "mono")
         val scores = setOf("clean", "review")
