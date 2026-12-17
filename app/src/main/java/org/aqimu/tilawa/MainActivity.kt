@@ -41,6 +41,33 @@ class MainActivity : Activity() {
     private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
     private var updateAction: Job? = null
 
+    override fun onResume() {
+        super.onResume()
+        UpdateTransfer.foreground = this
+        offerUpdate()
+    }
+
+    override fun onPause() {
+        if (UpdateTransfer.foreground === this) UpdateTransfer.foreground = null
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) offerUpdate()
+    }
+
+    internal fun canOfferUpdate() = started && !closing && !isFinishing && !isDestroyed &&
+        UpdateTransfer.foreground === this && hasWindowFocus() && pageLoaded && !backups.inProgress &&
+        stop == null && permissionAction == null && startJob?.isCompleted != false &&
+        finishJob?.isCompleted != false
+
+    internal fun offerUpdate() {
+        if (!canOfferUpdate() || updateAction?.isActive == true || UpdateTransfer.busy) return
+        if (ReaderJobs.pendingInstall(this))
+            updateAction = ReaderJobs.action(this, "install", "", ui, ::message)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -60,7 +87,10 @@ class MainActivity : Activity() {
         super.onCreate(state)
         window.statusBarColor = Color.rgb(18, 44, 39)
         window.navigationBarColor = window.statusBarColor
-        backups = Backups(this, ui, ::message, ::loadState, state) { evaluate("lastBackup($it)") }
+        backups = Backups(this, ui, ::message, ::loadState, state) {
+            evaluate("window.backupChanged?.()")
+            if (!closing) web.post { offerUpdate() }
+        }
         ui.launch(Dispatchers.IO) { ReaderJobs.cleanupInstalled(applicationContext) }
         ReaderJobs.schedule(this)
         web = WebView(this)
@@ -75,6 +105,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 pageLoaded = true
                 openUpdateNotice()
+                offerUpdate()
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
@@ -164,7 +195,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun service(action: String, value: String) {
             runOnUiThread {
                 if (started && !closing) {
-                    if (action == "save") backups.run("save")
+                    if (action == "backup" && value in listOf("manual", "auto")) backup(value)
                     else if (action == "check" || action == "install") {
                         if (updateAction?.isActive != true)
                             updateAction = ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
@@ -198,6 +229,7 @@ class MainActivity : Activity() {
                 if (!started || closing) return@runOnUiThread
                 if (startJob?.isCompleted == false || stop != null || finishJob?.isCompleted == false ||
                     permissionAction != null) {
+                    evaluate("window.backupChanged?.()")
                     message("أوقف التسميع قبل استخدام النسخ الاحتياطي.")
                 } else backups.run(action)
             }
@@ -322,6 +354,7 @@ class MainActivity : Activity() {
                 if (!examExited) readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
                 evaluate("listenState('idle')")
+                web.post { offerUpdate() }
             }
         }
     }
@@ -396,6 +429,11 @@ class MainActivity : Activity() {
     @Deprecated("Android platform activity result callback")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        if (request == UpdateTransfer.INSTALL_PERMISSION) {
+            ReaderJobs.resumeAfterPermission(this)
+            offerUpdate()
+            return
+        }
         recordings.result(request, result, data)
         backups.result(request, result, data)
     }

@@ -5,7 +5,6 @@ import android.app.job.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.AtomicFile
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -25,12 +24,16 @@ class ReaderJobs : JobService() {
                 withContext(Dispatchers.IO) {
                     val settings = prefs(this@ReaderJobs)
                     if (params.jobId == BACKUP) {
-                        if (settings.getString("backup","manual") != "auto") return@withContext
-                        val file = File(filesDir,"reader.json")
-                        if (!file.isFile) return@withContext
-                        val archive = ReaderBackup { it.matches(Regex("[0-9]{1,3}:[0-9]{1,3}")) }
-                        snapshot(this@ReaderJobs, archive.pack(archive.sanitize(file.readText())))
-                        success(this@ReaderJobs)
+                        val owner = cloudOwner(this@ReaderJobs) ?: return@withContext
+                        try {
+                            uploadScheduled(this@ReaderJobs, owner)
+                        } catch (e: Exception) {
+                            ensureActive()
+                            if (owner == cloudOwner(this@ReaderJobs)) {
+                                cloudError(this@ReaderJobs, "تعذّر النسخ التلقائي. تحقق من الاتصال وأعد تفعيل الخيار بحساب Drive نفسه.")
+                            }
+                            if (e.message != "consent") throw e
+                        }
                     } else {
                         val mode = settings.getString("update","manual")
                         if (mode == "manual") return@withContext
@@ -63,27 +66,40 @@ class ReaderJobs : JobService() {
         private const val ROOT = "https://github.com/$REPO/releases"
         private fun prefs(c: Context) = c.getSharedPreferences("services",0)
         private fun installed(c: Context) = c.packageManager.getPackageInfo(c.packageName,PackageManager.GET_SIGNATURES)
-        fun options(c: Context): String = JSONObject(prefs(c).all).put("version",installed(c).versionName).toString()
-        fun success(c: Context): Long = System.currentTimeMillis().also { prefs(c).edit().putLong("last",it).apply() }
-        fun local(c: Context) = File(c.filesDir,"snapshot.json")
-        @Synchronized fun snapshot(c: Context, bytes: ByteArray) {
-            val file = AtomicFile(local(c))
-            val output = file.startWrite()
+        // Local snapshots from older versions confer neither cloud consent nor a Drive success date.
+        private fun cloud(c: Context) = c.getSharedPreferences("drive", Context.MODE_PRIVATE)
+        fun cloudOwner(c: Context) = cloud(c).getString("owner", null)
+        private fun backupMode(c: Context) = if (cloudOwner(c) == null) "manual" else "auto"
+        fun options(c: Context): String = JSONObject(prefs(c).all)
+            .put("version",installed(c).versionName)
+            .put("backup", backupMode(c))
+            .put("last", cloud(c).getLong("last", 0L))
+            .put("backupError", cloud(c).getString("error", ""))
+            .toString()
+        fun cloudSaved(c: Context) {
+            cloud(c).edit().putLong("last", System.currentTimeMillis()).remove("error").apply()
+        }
+        fun cloudError(c: Context, reason: String) {
+            cloud(c).edit().putString("error", reason).apply()
+        }
+        fun manualBackup(c: Context) {
+            cloud(c).edit().remove("owner").remove("error").apply()
+            c.getSystemService(JobScheduler::class.java).cancel(BACKUP)
+        }
+        fun enableCloud(c: Context, owner: String) {
+            cloud(c).edit().putString("owner", owner).apply()
             try {
-                output.write(bytes)
-                output.fd.sync()
-                file.finishWrite(output)
-            } catch (e: Exception) {
-                file.failWrite(output)
-                throw e
+                schedule(c, "backup")
+            } catch (failure: Exception) {
+                manualBackup(c)
+                throw IllegalStateException("schedule", failure)
             }
-            check(file.readFully().contentEquals(bytes))
         }
 
         fun schedule(c: Context, changed: String = "") {
             val scheduler = c.getSystemService(JobScheduler::class.java)
             for ((key,id) in listOf("backup" to BACKUP,"update" to UPDATE)) {
-                val mode = prefs(c).getString(key,"manual")
+                val mode = if (id == BACKUP) backupMode(c) else prefs(c).getString(key,"manual")
                 if (mode == "manual") {
                     scheduler.cancel(id)
                     continue
@@ -91,6 +107,7 @@ class ReaderJobs : JobService() {
                 if (changed != key && scheduler.getPendingJob(id) != null) continue
                 val job = JobInfo.Builder(id,ComponentName(c,ReaderJobs::class.java))
                     .setPeriodic(86400000L).setPersisted(true)
+                if (id == BACKUP) job.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 if (id == UPDATE) job.setRequiredNetworkType(if (mode=="auto")
                     JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
                 check(scheduler.schedule(job.build()) == JobScheduler.RESULT_SUCCESS)
@@ -104,7 +121,7 @@ class ReaderJobs : JobService() {
                 try {
                     when(key) {
                         "audioNotice" -> prefs(a).edit().putBoolean("audioNotice",true).apply()
-                        "backup","update" -> {
+                        "update" -> {
                             require(value=="manual" || value=="auto" || (key=="update" && value=="notify"))
                             prefs(a).edit().putString(key,value).apply()
                             schedule(a,key)
@@ -134,14 +151,24 @@ class ReaderJobs : JobService() {
                         "check" -> {
                             if (UpdateTransfer.busy) { say("التنزيل مستمر في الخلفية."); return@launch }
                             say("جارٍ التحقق من الإصدار…")
-                            val release = withContext(Dispatchers.IO) { latest(a) }
+                            val release = withContext(Dispatchers.IO) {
+                                try {
+                                    latest(a)
+                                } catch (offline: java.io.IOException) {
+                                    ensureActive()
+                                    // Only fall back on transport failures. install() still
+                                    // checks digest, version, package name and signer.
+                                    if (offline is javax.net.ssl.SSLException || offline is UpdateProblem) throw offline
+                                    ready(a) ?: throw offline
+                                }
+                            }
                             if (UpdateTransfer.busy) return@launch
                             if (release==null) { say("لا يتوفر إصدار أحدث."); return@launch }
                             if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) {
                                 say("عُد إلى شاشة التحديثات واضغط التنزيل للمتابعة.")
                                 return@launch
                             }
-                            if (ready(a) == release) { say("التحديث جاهز للتثبيت."); return@launch }
+                            if (ready(a) == release) { install(a, say); return@launch }
                             a.startForegroundService(Intent(a,UpdateService::class.java)
                                 .putExtra("release",release.pack()))
                             say("بدأ تنزيل التحديث في الخلفية.")
@@ -172,7 +199,7 @@ class ReaderJobs : JobService() {
             if (cached != null && !newer(c, cached.tag)) {
                 val apk = target(c, cached)
                 if ((!apk.exists() || apk.delete()) && settings.getString("ready", null) == raw)
-                    settings.edit().remove("ready").apply()
+                    settings.edit().remove("ready").remove("offerInstall").apply()
             }
             val version = installed(c).versionCode
             folder(c).listFiles()?.forEach { file ->
@@ -246,9 +273,16 @@ class ReaderJobs : JobService() {
                 currentCoroutineContext().ensureActive()
                 if (!temp.renameTo(target)) throw UpdateProblem("تعذر حفظ التحديث بعد التحقق. أعد المحاولة.")
             }
-            prefs(c).edit().putString("ready", r.pack()).apply()
+            prefs(c).edit().putString("ready", r.pack()).putBoolean("offerInstall", true).apply()
             folder(c).listFiles()?.filter { it != target && it.name.matches(Regex("update-[0-9a-f]{64}[.]apk")) }
                 ?.forEach { it.delete() }
+        }
+
+        fun pendingInstall(c: Context) = prefs(c).getBoolean("offerInstall", false) && ready(c) != null
+
+        fun resumeAfterPermission(c: Context) {
+            if (c.packageManager.canRequestPackageInstalls() && ready(c) != null)
+                prefs(c).edit().putBoolean("offerInstall", true).apply()
         }
 
         private suspend fun install(a: Activity, say: (String) -> Unit) {
@@ -256,15 +290,21 @@ class ReaderJobs : JobService() {
             say("جارٍ التحقق من توقيع التحديث…")
             val file = target(a, r)
             if (!withContext(Dispatchers.IO) { valid(a, file, r) }) {
-                if (ready(a) == r) prefs(a).edit().remove("ready").apply()
+                if (ready(a) == r) prefs(a).edit().remove("ready").remove("offerInstall").apply()
                 say("لم يجتز الملف التحقق. أعد تنزيل التحديث.")
                 return
             }
-            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) return
+            if (ready(a) != r) return
+            if (a !is MainActivity || !a.canOfferUpdate()) {
+                return
+            }
+            // Consume before starting either system screen. Cancelling must never reopen it.
+            prefs(a).edit().remove("offerInstall").apply()
+            UpdateTransfer.dismissResult(a)
             if (!a.packageManager.canRequestPackageInstalls()) {
-                say("اسمح بالتثبيت ثم اضغط على تثبيت التحديث مجددًا.")
-                a.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    android.net.Uri.parse("package:"+a.packageName)))
+                say("اسمح بالتثبيت من هذا التطبيق ثم ارجع للمتابعة.")
+                a.startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:"+a.packageName)), UpdateTransfer.INSTALL_PERMISSION)
             } else a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(a,file),MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }

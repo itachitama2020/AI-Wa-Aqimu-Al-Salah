@@ -57,6 +57,13 @@ internal object UpdateTransfer {
     private const val CHANNEL = "update_progress"
     private const val RESULT = 77
     private const val PROGRESS = 79
+    const val INSTALL_PERMISSION = 812
+    // Set and called exclusively on the main thread while the activity is resumed.
+    private var resumed: java.lang.ref.WeakReference<MainActivity>? = null
+    var foreground: MainActivity?
+        get() = resumed?.get()
+        set(value) { resumed = value?.let { java.lang.ref.WeakReference(it) } }
+    fun dismissResult(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(RESULT)
     private val claimed = AtomicBoolean(false)
     val busy get() = claimed.get()
     @Volatile private var percent = -1
@@ -134,7 +141,6 @@ internal object UpdateTransfer {
                 }
             }
             currentCoroutineContext().ensureActive()
-            runCatching { result(c, "التحديث ${r.tag} جاهز", "اضغط لفتح التحديثات وتثبيت النسخة.") }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,6 +156,10 @@ internal object UpdateTransfer {
                 percent = -1
                 claimed.set(false)
             }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            runCatching { result(c, "التحديث ${r.tag} جاهز", "اضغط لبدء التثبيت.") }
+            foreground?.offerUpdate()
         }
     }
 }

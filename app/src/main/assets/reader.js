@@ -9,10 +9,9 @@ if (window.ResizeObserver) new ResizeObserver(() => {
   panel.style.scrollPaddingBlockStart = (screenHeading.offsetHeight+4)+"px";
 }).observe(screenHeading);
 const themes = {
-  gold: "ذهبي دافئ", silver: "فضي بارد", ivory: "عاجي", sand: "رملي",
-  sage: "أخضر هادئ", blue: "أزرق ضبابي", mint: "نعناعي", rose: "وردي", lilac: "بنفسجي فاتح", white: "أبيض", peach: "خوخي",
-  mist: "صاجي فاتح", coffee: "قهوة فاتحة جدًا", latte: "قهوة بالحليب", linen: "كتاني", oat: "شوفان", clay: "طيني فاتح", stone: "حجري فاتح", pistachio: "فستقي شاحب",
-  night: "أخضر ليلي"
+  white:"أبيض", ivory:"عاجي", gold:"ذهبي دافئ", coffee:"قهوة فاتحة جدًا",
+  latte:"قهوة بالحليب", mist:"صاجي فاتح", pistachio:"أخضر فستقي", mint:"نعناعي",
+  blue:"أزرق المصحف", lilac:"بنفسجي فاتح", rose:"وردي", night:"أسود"
 };
 const editions = {
   print: "مصحف المدينة • حفص",
@@ -41,7 +40,8 @@ function normalize(input) {
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
   if (isRecord(input.activity)) result.activity = input.activity;
-  if (owns(themes, input.theme)) result.theme = input.theme;
+  const theme = ({silver:"mist",sage:"mist",sand:"latte",peach:"coffee",linen:"ivory",oat:"gold",clay:"latte",stone:"mist"})[input.theme] || input.theme;
+  if (owns(themes, theme)) result.theme = theme;
   if (owns(editions, input.edition)) result.edition = input.edition;
   result.page = pageNumber(input.page);
   result.hide = input.hide === true;
@@ -264,6 +264,7 @@ function refreshLabels() {
   const juz = Math.max(1, Quran.juz.filter((first) => ordinals.get(first) <= ordinals.get(key)).length);
   document.body.dataset.ui = state.ui;
   reader.dataset.theme = state.theme;
+  reader.dataset.masked=String(isHidden());
   get("position").textContent = Quran.chapters[chapter].split(" ").slice(1).join(" ") || Quran.chapters[chapter];
   get("position").dataset.chapter=chapter;
   get("position").setAttribute("aria-label",Quran.chapters[chapter]);
@@ -614,6 +615,15 @@ function showSettings() {
     };
     item.append(toggle);body.append(item);
   }
+  const helpText=element("p","تلوين الأخطاء والنسيان وفحص النطق ميزات تجريبية لا تزال قيد التطوير.");
+  helpText.id="speechHelp";helpText.hidden=true;
+  const help=button("؟",()=>{
+    helpText.hidden=!helpText.hidden;
+    help.setAttribute("aria-expanded",!helpText.hidden);
+  },body,"speech-help");
+  help.setAttribute("aria-label","عن التلوين وفحص النطق");
+  help.setAttribute("aria-expanded","false");help.setAttribute("aria-controls",helpText.id);
+  body.append(helpText);
   choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(commit({ui}))refreshLabels();});
   body.append(element("h3","خلفية المصحف"));
   const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
@@ -623,7 +633,7 @@ function showSettings() {
       for(const item of swatches.children)item.setAttribute("aria-pressed",item===sample);
     }},swatches);
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
-    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#e8f2f9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#f2f5e6",night:"#142924"})[theme];
+    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#cdebf9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#d5ebae",night:"#000000"})[theme];
   }
   choice("طبعة المصحف", editions, state.edition, (value) => {
     const key = state.selection || pageMap()[state.page][0];
@@ -646,22 +656,59 @@ function backup(action) {
   }
   host?.backup(action);
 }
+function modeSwitch(label,auto,change){
+  const group=element("div");
+  group.className="mode-switch";
+  group.setAttribute("role","group");group.setAttribute("aria-label",label);
+  const manual=button("يدوي",()=>select(false),group);
+  const automatic=button("تلقائي",()=>select(true),group);
+  function draw(value){
+    auto=value;
+    manual.setAttribute("aria-pressed",!value);
+    automatic.setAttribute("aria-pressed",value);
+  }
+  function select(value){
+    if(auto===value)return;
+    draw(value);change(value);
+  }
+  let start=null,drag=false;
+  group.onpointerdown=e=>{
+    if(!e.isPrimary)return;
+    drag=false;start=e.clientX;
+    e.target.setPointerCapture(e.pointerId);
+  };
+  group.onpointercancel=()=>{start=null;};
+  group.onpointerup=e=>{
+    if(!e.isPrimary||start===null)return;
+    const dx=e.clientX-start;start=null;
+    if(Math.abs(dx)>=24){drag=true;select(dx<0);}
+  };
+  group.addEventListener("click",e=>{
+    if(drag&&e.detail){e.stopPropagation();drag=false;}
+  },true);
+  draw(auto);body.append(group);
+  return draw;
+}
 function showBackups() {
   openPanel("النسخ الاحتياطي والاستعادة", showSettings,true);
+  const actions=row();
+  button("حفظ",()=>backup("upload"),actions,"primary");
+  button("استعادة",()=>backup("download"),actions);
   const prefs=parse(host?.options?.());
-  choice("طريقة النسخ",{manual:"يدوي",auto:"تلقائي يوميًا على هذا الجهاز"},prefs.backup||"manual",v=>host?.service("backup",v));
-  const date=element("p");date.id="lastBackup"; body.append(date);
-  lastBackup(prefs.last);
-  button("حفظ الآن على الجهاز",()=>host?.service("save",""),row(),"primary");
-  button("استعادة النسخة المحلية",()=>backup("local"),row());
-  body.append(element("p","النسخة التلقائية خاصة بهذا الجهاز وتُحذف عند إزالة التطبيق. احفظ ملفًا خارجيًا للنقل أو لاستعادته بعد الحذف."));
-  body.append(element("p", "تشمل النسخة المظهر والإعدادات وموضع القراءة والفواصل والملاحظات والقوائم والأخطاء والختمة. تُستثنى التسجيلات والنموذج."));
-  button("نسخ إلى Google Drive الخاص", () => backup("upload"), row(), "primary");
-  button("استعادة من Google Drive الخاص", () => backup("download"), row());
-  body.append(element("p", "يمكنك حفظ ملف JSON في Drive عبر منتقي الملفات أو مشاركته بالبريد."));
-  button("احفظ ملف النسخة", () => backup("export"), row());
-  button("أرسل ملف النسخة", () => backup("share"), row());
-  button("استعد من ملف", () => backup("import"), row());
+  const draw=modeSwitch("طريقة النسخ",prefs.backup==="auto",value=>{
+    if(listener!=="idle"){draw(parse(host?.options?.()).backup==="auto");notice("أوقف التسميع أولًا.");return;}
+    host?.service("backup",value?"auto":"manual");
+  });
+  const date=element("p");date.id="lastBackup";date.setAttribute("role","status");
+  const error=element("p");error.setAttribute("role","alert");
+  body.append(date,error,element("p","تُحفظ الإعدادات وموضع القراءة والقوائم والملاحظات في Google Drive. النسخ التلقائي يومي ولا يشمل التسجيلات أو النموذج."));
+  window.backupChanged=()=>{
+    if(!date.isConnected)return;
+    const info=parse(host?.options?.());
+    draw(info.backup==="auto");lastBackup(info.last);
+    error.textContent=info.backupError||"";error.hidden=!error.textContent;
+  };
+  window.backupChanged();
 }
 function lastBackup(time){
   const p=get("lastBackup");if(p)p.textContent=time?"آخر نسخ ناجح · "+new Date(time).toLocaleString("ar-IQ"):"لم تُحفظ نسخة ناجحة بعد";
@@ -674,8 +721,18 @@ function showSharing(){
 function showUpdates(){
   openPanel("تحديثات التطبيق",showSettings,true);
   const prefs=parse(host?.options?.());
-  body.append(element("p","الإصدار المثبّت "+(prefs.version||"")));
-  choice("طريقة التحديث",{manual:"يدوي",notify:"تنبيه عند توفر تحديث",auto:"تنزيل تلقائي عبر شبكة غير محدودة"},prefs.update||"manual",v=>host?.service("update",v));
+  const check=button("تحديث",()=>host?.service("check",""),row(),"primary download-action");
+  check.insertAdjacentHTML("beforeend",'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>');
+  const notify=element("label","تنبيه عند توفر تحديث");
+  notify.className="feedback-option";
+  const toggle=element("input");toggle.type="checkbox";toggle.checked=prefs.update==="notify";
+  toggle.onchange=()=>host?.service("update",toggle.checked?"notify":"manual");
+  notify.append(toggle);notify.hidden=prefs.update==="auto";
+  modeSwitch("طريقة التحديث",notify.hidden,value=>{
+    notify.hidden=value;
+    host?.service("update",value?"auto":toggle.checked?"notify":"manual");
+  });
+  body.append(notify,element("p","الإصدار المثبّت "+(prefs.version||"")));
   const status=element("p");
   const phase=element("span"), amount=element("span");
   phase.setAttribute("role","status");
@@ -685,12 +742,10 @@ function showUpdates(){
   progress.max=100;
   progress.setAttribute("aria-label","تنزيل تحديث التطبيق");
   body.append(status,progress);
-  const install=button("تثبيت التحديث",()=>host?.service("install",""),row(),"primary");
-  const check=button("تحقّق ونزّل التحديث",()=>host?.service("check",""),row(),"primary");
   const note=element("p","بعض الإشعارات معطّلة. يمكنك متابعة التنزيل هنا.");
   body.append(note);
   const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
-  body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، اضغط على تثبيت التحديث ووافق في شاشة أندرويد."));
+  body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، تفتح شاشة التثبيت عند وجود التطبيق في الواجهة. وافق إذا طلب أندرويد ذلك. للتحديث التلقائي استخدم شبكة غير محدودة."));
   function refreshDownload(){
     if(panel.hidden || !status.isConnected)return;
     const info=parse(host?.downloadState?.());
@@ -705,11 +760,7 @@ function showUpdates(){
     progress.hidden=!active;
     if(active)progress.value=info.percent;
     check.disabled=active;
-    install.parentElement.hidden=active || !info.ready;
-    const label=info.failed && !active?"إعادة المحاولة":"تحقّق ونزّل التحديث";
-    if(check.textContent!==label)check.textContent=label;
-    check.classList.toggle("primary",install.parentElement.hidden);
-    if(info.ready)install.textContent="تثبيت التحديث "+info.ready;
+    check.dataset.ready=String(!!info.ready);
     note.hidden=alerts.parentElement.hidden=info.visible!==false;
     setTimeout(refreshDownload,1000);
   }

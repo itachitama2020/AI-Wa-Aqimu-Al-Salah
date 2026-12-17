@@ -19,7 +19,7 @@ const server=createServer(async (req,res)=>{
  const page=await browser.newPage({hasTouch:true,viewport:{width:320,height:700}});
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
- page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
+ page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={service:(...args)=>window.serviceArgs=args,initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
  if(process.env.EXAM_EVENT_FILE){
@@ -278,7 +278,7 @@ const server=createServer(async (req,res)=>{
  } finally {readPage=originalRead;}
  showSettings();
  const palette=[...body.querySelectorAll(".swatches button")];
- check(palette.length===20,"paper selection");
+ check(palette.length===12,"paper selection");
  const oldTheme=state.theme;
  for (const sample of palette){
    sample.click();
@@ -319,6 +319,10 @@ const server=createServer(async (req,res)=>{
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
  services[1].click();
  check(body.querySelector("progress"),"direct updates");
+ const mode=body.querySelector(".mode-switch");
+ mode.lastChild.click();check(!body.querySelector(".feedback-option").offsetHeight,"hide alerts");
+ mode.firstChild.click();check(body.querySelector(".feedback-option").offsetHeight,"manual alerts");
+ showBackups();check(get("lastBackup") && !body.textContent.includes("الجهاز") && body.querySelector(".mode-switch"),"Drive only");
  const download=(info)=>{
    Host.downloadState=()=>JSON.stringify(info);
    showUpdates();
@@ -326,7 +330,7 @@ const server=createServer(async (req,res)=>{
    const visible=word=>[...body.querySelectorAll("button")].some(b=>b.textContent.includes(word)&&b.offsetWidth);
    check((bar.offsetHeight>0)===(info.percent>=0),"progress visibility");
    if(info.percent>=0)check(bar.value===info.percent && body.querySelector(".row:not([hidden]) > .primary").disabled,"busy");
-   check(!!visible("تثبيت التحديث")===(!!info.ready&&info.percent<0),"install visibility");
+   check(body.querySelector(".download-action").dataset.ready===String(!!info.ready),"update action");
    check(!!visible("تفعيل إشعارات")===(info.visible===false),"permission fallback");
    check(body.scrollWidth<=body.clientWidth+1,"update panel overflow");
  };
@@ -339,7 +343,9 @@ const server=createServer(async (req,res)=>{
  download({percent:-1,failed:true,visible:true,reason:"مساحة غير كافية"});
  check(body.textContent.includes("مساحة غير كافية"),"failure details");
  download({percent:-1,ready:"v0.3.1",visible:true});
- check(body.querySelector(".primary").textContent.includes("تثبيت"),"primary install");
+ check(body.querySelector(".primary").textContent==="تحديث","single label");
+ body.querySelector(".primary").click();
+ check(window.serviceArgs[0]==="check","ready still checks latest");
  showMenu();
  });
  if(process.argv.includes("--touch")){
