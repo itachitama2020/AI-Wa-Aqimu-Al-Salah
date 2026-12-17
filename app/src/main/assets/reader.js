@@ -372,7 +372,12 @@ function jump(page, key = null, keepReview = false, swipe = false) {
   }
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
   state.selection = key;
-  if ((!keepReview || listener === "idle") && !(pausedSession && listener==="idle")) {
+  const followingSession=activePassage || pausedSession;
+  if(!keepReview && followingSession){
+    // Browsing changes the viewport, not the recognition state. Let the
+    // first new observation (even a repeated word) bring the reader back.
+    practiceWords.heard=practiceWords.heardAt=null;
+  }else if (!keepReview && listener==="idle") {
     resetWords(key || pageMap()[state.page][0]);
     practiceWords.locating = !!practiceWords.free;
   }
@@ -1096,14 +1101,24 @@ window.stopRecitation=pause=>{
   }
   if(!activePassage || stopIntent || !["active","loading"].includes(listener))return;
   stopIntent=pause?"pause":"end";
-  host.finishListening();
+  // Lock the buttons before the asynchronous Android acknowledgement. Keep
+  // the real listener state until its last recognition events are drained.
+  window.sessionControls.update("stopping",false,false);
+  try{host.finishListening();}
+  catch(_){
+    if(activePassage && listener!=="stopping"){
+      stopIntent=null;
+      window.sessionControls.update(listener,!!pausedSession,false);
+      readerError("تعذر طلب إيقاف التسميع. حاول مجددًا.");
+    }
+  }
 };
 window.silencePause=id=>{
   if(listener==="active" && activePassage?.timeout &&
       id && recordingPosition?.id===id)window.stopRecitation(true);
 };
 function start(key, free = false) {
-  if (listener !== "idle" || !host || !validKey(key)) return;
+  if (listener !== "idle" || activePassage || window.exam?.capturing() || !host?.start || !validKey(key)) return;
   if(host.options && !parse(host.options()).audioNotice){
     if(!confirm("سيُحفظ آخر ١٠٠ تسجيل للتسميع على جهازك فقط. بدء التسميع؟"))return;
     host.service("audioNotice","seen");
@@ -1123,11 +1138,18 @@ function start(key, free = false) {
   beginWordTracking(free);
   sessionId=Date.now().toString(36);
   listenState("loading");
-  host.sessionCue?.(state.sessionCue);
-  host.silenceTimeout?.(activePassage.timeout);
-  host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free);
+  try{
+    host.sessionCue?.(state.sessionCue);
+    host.silenceTimeout?.(activePassage.timeout);
+    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free);
+  }catch(_){
+    if(listener==="loading")listenState("idle");
+    readerError("تعذّر بدء التسميع. حاول مجددًا.");
+  }
 }
 function listenState(value) {
+  if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent))return;
+  if(value==="loading" && listener==="active")return;
   if(value==="active" && !recordingPosition && host?.recordingRange){
     const id=host.recordingId();
     if(id)recordingPosition={id};
@@ -1172,8 +1194,8 @@ function listenState(value) {
   get("review").disabled=value!=="idle";
   if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
   if(!testing){
-    if(value==="active" && current && !pageMap()[state.page].includes(keyFrom(current))){
-      jump(pageFor(keyFrom(current)),keyFrom(current),true);
+    if(value==="active" && current && followReadingPosition()){
+      // jump() has already requested the correct page.
     }else if(state.edition==="print" && (value==="loading" || value==="idle"))render();
     else {refreshLabels();paint();}
   }
@@ -1325,6 +1347,7 @@ get("hide").onclick = () => {
     queueReaderSave();
 };
 get("mic").onclick = () => {
+  if(!panel.hidden || document.hidden || window.exam?.capturing() || !get("stopVerse").hidden)return;
   if (listener !== "idle") window.stopRecitation(false);
   else start(state.selection || pageMap()[state.page][0],true);
 };

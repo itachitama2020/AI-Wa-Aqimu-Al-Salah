@@ -20,7 +20,11 @@
     const id=++serial;
     if (!host?.verseAction) { callback("failed","افتح الميزة في تطبيق أندرويد.");return id; }
     if (!["stop","cancelImage","share"].includes(action))requests.set(id,callback);
-    host.verseAction(action,JSON.stringify({id,...args}));
+    try{host.verseAction(action,JSON.stringify({id,...args}));}
+    catch(_){
+      requests.delete(id);
+      callback("failed","تعذّر إتمام الطلب. حاول مجددًا.");
+    }
     return id;
   }
   window.verseReply=(id,kind,value)=>{
@@ -342,9 +346,14 @@
   }
   function stop(){
     if(!play)return;
-    clearTimeout(play.timer);play=null;
+    const current=play;play=null;
+    clearTimeout(current.timer);
+    // A cancelled prepare may never reply, and a late completion must not
+    // restart a previous repeat loop or credit it to the current goal.
+    const pending=requests.delete(current.request);
     stopButton.hidden=true;
-    native("stop");
+    stopButton.removeAttribute("aria-busy");
+    if(pending)native("stop");
   }
   stopButton.onclick=stop;
   document.addEventListener("visibilitychange",()=>{if(document.hidden){stop();if(pendingImage!==null)dismiss();}});
@@ -372,6 +381,7 @@
     const delay=field("الفاصل بالثواني",Array.from({length:11},(_,i)=>[i,arabic(i)]));
     box.append(element("small","التلاوة عبر الإنترنت · EveryAyah.com"));
     const start=button("تشغيل",()=>{
+      if(listener!=="idle" || document.hidden || !panel.hidden || !selected.length || window.exam?.capturing())return;
       const rounds=count.value==="-1"?Number(custom.value):Number(count.value);
       if(count.value==="-1" && (!Number.isInteger(rounds)||rounds<1||rounds>9999)){custom.focus();custom.reportValidity();return;}
       stop();
@@ -382,10 +392,14 @@
   }
   function playOne(p){
     if(play!==p)return;
+    if(listener!=="idle" || document.hidden || !panel.hidden || window.exam?.capturing())return stop();
     const key=p.keys[p.index];
     stopButton.setAttribute("aria-label","إيقاف · "+verseLabel(key));
-    native("play",{key,source:p.source},(kind,text)=>{
-      if(play!==p || kind==="playing")return;
+    stopButton.setAttribute("aria-busy","true");
+    p.request=native("play",{key,source:p.source},(kind,text)=>{
+      if(play!==p)return;
+      stopButton.removeAttribute("aria-busy");
+      if(kind==="playing")return;
       if(kind==="ended"){
         window.creditListening?.(key);
         if(p.each && ++p.repeat>p.each){

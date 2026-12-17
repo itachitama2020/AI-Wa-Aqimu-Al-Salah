@@ -65,31 +65,38 @@ internal class Recordings(
     suspend fun listen(session: TilawaSession, silenceSeconds: Int, onStarted: suspend () -> Unit,
                        onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
-        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2))
+        var opening: AudioRecord? = null
         try {
-            mic.startRecording()
-            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            // Confirm mic startup before giving feedback. Neither consumer is
-            // attached until the cue ends and its buffered PCM has been drained.
-            onStarted()
-            val discard = ShortArray(1024)
-            var remaining = mic.bufferSizeInFrames
-            while (remaining > 0) {
-                val n = mic.read(discard, 0, minOf(remaining, discard.size), AudioRecord.READ_NON_BLOCKING)
-                check(n >= 0)
-                if (n == 0) break
-                remaining -= n
+            // Audio server startup can block. Keep the reference until the main
+            // dispatcher accepts handoff, including cancellation in transit.
+            withContext(Dispatchers.IO) {
+                val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2))
+                opening = mic
+                ensureActive()
+                mic.startRecording()
+                ensureActive()
+                check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                // Neither consumer receives audio from the start cue.
+                onStarted()
+                val discard = ShortArray(1024)
+                var remaining = mic.bufferSizeInFrames
+                while (remaining > 0) {
+                    val n = mic.read(discard, 0, minOf(remaining, discard.size), AudioRecord.READ_NON_BLOCKING)
+                    check(n >= 0)
+                    if (n == 0) break
+                    remaining -= n
+                }
             }
             currentCoroutineContext().ensureActive()
         } catch (error: Exception) {
-            mic.release()
+            withContext(NonCancellable + Dispatchers.IO) { opening?.release() }
             throw error
         }
         elapsed = 0
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(mic, session, currentId, silenceSeconds, onSilence, onFailure)
+        return Capture(checkNotNull(opening), session, currentId, silenceSeconds, onSilence, onFailure)
     }
 
     inner class Capture(
@@ -229,12 +236,22 @@ internal class Recordings(
             reader.join()
             // AudioRecord has stopped and released. Emit once before the SDK drain.
             onStopped()
-            writer.join()
-            if (withTimeoutOrNull(15000) { engine.join() } == null) {
+            // Both consumers drain in parallel. Bound the entire drain, including
+            // the SDK's final end request, rather than just the pushAudio queue.
+            if (withTimeoutOrNull(8_000L) {
+                    try {
+                        engine.join()
+                        if (!discarded && !session.isEnded) session.end()
+                    } finally {
+                        // Even a rejected SDK end request must not orphan the
+                        // last recording or race the subsequent range update.
+                        writer.join()
+                    }
+                } == null) {
                 engine.cancel()
-                error("recognition timeout")
+                writer.cancel()
+                error("audio drain timeout")
             }
-            if (!discarded && !session.isEnded) session.end()
         }
     }
 

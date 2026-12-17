@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.*
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.HandlerThread
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -28,8 +30,12 @@ internal class VerseTools(
     private val ui: CoroutineScope,
     private val evaluate: (String) -> Unit
 ) {
-    private var player: MediaPlayer? = null
-    private var playId: Int? = null
+    // Keep all calls on a single Looper. In particular release() can block on
+    // network preparation and must never run inside the reader UI thread.
+    private var audioThread: HandlerThread? = null
+    private var audio: Handler? = null
+    private var player: MediaPlayer? = null // audio thread only
+    @Volatile private var playId: Int? = null
     private var timeout: Job? = null
     private var imageJob: Job? = null
     private val downloads = mutableSetOf<String>()
@@ -82,6 +88,7 @@ internal class VerseTools(
                 }
                 "play" -> if (verse.matches(key) && source in reciters) play(id,key,source)
                 "busy" -> reply(id,"failed","أوقف التسميع وانتظر اكتمال حفظ التسجيل.")
+                "inactive" -> reply(id,"stopped")
                 "stop" -> stop()
                 "cancelImage" -> cancelImage()
                 "copy" -> if (text.isNotBlank()) {
@@ -161,37 +168,70 @@ internal class VerseTools(
 
     fun stop() {
         timeout?.cancel()
-        player?.release()
-        player = null
-        playId?.let { reply(it,"stopped") }
+        timeout = null
+        val old = playId ?: return
+        releasePlayer()
+        reply(old,"stopped")
+    }
+
+    private fun releasePlayer() {
         playId = null
+        audio?.post {
+            val previous = player
+            player = null
+            runCatching { previous?.release() }
+        }
+    }
+
+    fun close() {
+        stop()
+        audioThread?.quitSafely()
+        audioThread = null
+        audio = null
     }
 
     private fun play(id: Int, key: String, source: String) {
         stop()
         val file = key.split(":").joinToString("") { it.padStart(3,'0') }
-        val media = MediaPlayer()
-        player = media
+        val queue = audio ?: Handler(HandlerThread("VerseAudio").also {
+            it.start()
+            audioThread = it
+        }.looper).also { audio = it }
         playId = id
         fun finish(ok: Boolean) {
-            if (player !== media) return
-            playId = null
-            stop()
-            if (ok) reply(id,"ended") else reply(id,"failed","تعذّر تشغيل الآية. تحقّق من الإنترنت أو غيّر القارئ.")
-        }
-        media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        media.setOnCompletionListener { finish(true) }
-        media.setOnErrorListener { _,_,_ -> finish(false); true }
-        media.setOnPreparedListener {
-            if (player === it) {
+            ui.launch {
+                if (playId != id) return@launch
                 timeout?.cancel()
-                try { it.start(); reply(id,"playing") } catch (_: Exception) { finish(false) }
+                timeout = null
+                releasePlayer()
+                if (ok) reply(id,"ended") else reply(id,"failed","تعذّر تشغيل الآية. تحقّق من الإنترنت أو غيّر القارئ.")
             }
         }
-        media.setDataSource("https://everyayah.com/data/${reciters.getValue(source)}/$file.mp3")
-        media.prepareAsync()
-        timeout = ui.launch { delay(35000); finish(false) }
+        timeout = ui.launch { delay(20_000L); finish(false) }
+        queue.post {
+            if (playId != id) return@post
+            try {
+                val media = MediaPlayer()
+                player = media
+                media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                media.setOnCompletionListener { finish(true) }
+                media.setOnErrorListener { _,_,_ -> finish(false); true }
+                media.setOnPreparedListener {
+                    if (playId != id || player !== it) return@setOnPreparedListener
+                    try {
+                        it.start()
+                        ui.launch {
+                            if (playId != id) return@launch
+                            timeout?.cancel()
+                            reply(id,"playing")
+                        }
+                    } catch (_: Exception) { finish(false) }
+                }
+                media.setDataSource("https://everyayah.com/data/${reciters.getValue(source)}/$file.mp3")
+                if (playId == id) media.prepareAsync()
+            } catch (_: Exception) { finish(false) }
+        }
     }
 
     private var lastBook: Pair<String,JSONObject>? = null

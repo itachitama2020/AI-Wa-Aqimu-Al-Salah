@@ -54,9 +54,10 @@ function clearReplayView() {
 }
 function showRepeat(token,key,anchor) {
   const w=practiceWords;
-  if(!state.replayMask || listener!=="active" || w.echo===token)return;
+  if(listener!=="active" || w.echo===token)return;
   if(token===anchor) {
     if(w.echo){clearReplayView();paint();}
+    followReadingPosition();
     return;
   }
   if(w.echoKey!==key || orderOf(token)<orderOf(w.echo) || orderOf(token)>=orderOf(w.echoHint))
@@ -64,9 +65,10 @@ function showRepeat(token,key,anchor) {
   w.echo=token;
   const page=pageMap()[state.page].includes(key)?null:pageFor(key);
   const changed=page!==w.echoPage || key!==w.echoKey;
+  const hadOverlay=w.echoPage!=null;
   w.echoPage=page;
   w.echoKey=key;
-  if(changed && (page!==null || (typeof displayPage==="function" && displayPage()!==state.page)))
+  if(changed && (page!==null || hadOverlay))
     window.showReplayPage?.(page,key);
   paint();
 }
@@ -234,6 +236,22 @@ function following(token) {
   const next = allKeys[index];
   return next ? next + ":1" : null;
 }
+// The word just read belongs to the old page. The first word of the next
+// page is a destination only, never evidence, a hint or a completed visit.
+function followReadingPosition(){
+  if(!current)return false;
+  const key=keyFrom(current);
+  let page=pageFor(key), target=key;
+  const next=practiceWords.next;
+  if(next && next.endsWith(":1") && pageMap()[page]?.at(-1)===key &&
+      current.word===wordCount(key)){
+    const first=next.slice(0,-2);
+    if(pageMap()[page+1]?.[0]===first){page++;target=first;}
+  }
+  if(state.page!==page){jump(page,target,true);return true;}
+  if(state.selection!==target){state.selection=target;refreshLabels();}
+  return false;
+}
 function shadeWord(node, score) {
   let shade = node.querySelector(".memory-shade");
   if (!score) { shade?.remove(); return; }
@@ -254,12 +272,11 @@ function paint() {
   paintPending=!panel.hidden;
   if(paintPending)return;
   const w = practiceWords;
-  const replay = state.replayMask && listener==="active" && w.echo;
-  const focus = replay || tokenOf(current);
-  const page = replay && typeof displayPage==="function" ? displayPage() : state.page;
-  const onPage = focus && pageMap()[page].includes(replay ? w.echoKey : keyFrom(current));
+  const replay = listener==="active" && w.echo;
+  const focus = tokenOf(current);
   const replayEnd = replay && orderOf(w.echoHint || replay);
-  const through = onPage ? orderOf(w.through) : -1;
+  // A single global boundary keeps earlier pages visible even on a cache miss.
+  const through = focus ? orderOf(w.through) : -1;
   const listening = listener === "active" || listener === "stopping";
   const masked = isHidden();
   const showErrors=listening && errorsByWord.size && (state.colorOmissions || state.colorReading);
@@ -276,17 +293,19 @@ function paint() {
     const marked = state.marks.includes(key) || Boolean(state.notes[key]);
     for (const cell of row) {
       const {node,token,partner} = cell;
-      const cursor = !!onPage && (focus===token || focus===partner);
+      const cursor = !!focus && (focus===token || focus===partner);
       const active = listening && cursor;
+      const echo = !!replay && !cursor && (replay===token || replay===partner);
       const correct = w.correct.has(token) && (!partner || w.correct.has(partner));
-      const hidden = masked && !cursor && (replay && key===w.echoKey ?
+      const hidden = masked && !cursor && !echo && (state.replayMask && replay && key===w.echoKey ?
         cell.end>replayEnd : cell.end>through && !correct && !w.hints.has(token));
-      const color = listening ? (showErrors && (feedback(token) || (partner && feedback(partner)))) ||
-        (active ? "here" : correct ? "right" : "") : "";
-      const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden);
+      const color = active ? "here" : echo ? "echo" : listening ?
+        (showErrors && (feedback(token) || (partner && feedback(partner)))) || (correct ? "right" : "") : "";
+      const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden) + 8*Number(echo);
       const previous = cell.flags;
       if (previous!==flags) {
         node.classList.toggle("reciting", active);
+        node.classList.toggle("repeating", echo);
         node.classList.toggle("word-hidden", hidden);
         node.classList.toggle("verse-mark", marked && !hidden);
         cell.flags = flags;
@@ -404,18 +423,34 @@ function engineEvent(raw) {
     const clear = best.per===0 || ((best.per==null || lowError) && best.confidence>=.8);
     const usable = clear || (best.per==null ? best.confidence>=.45 : lowError && best.confidence>=.6);
     const continuous = usable && !event.withdrawn?.length && !relocation && gap && gap.expected===w.next;
-    const supportsPrevious = continuous && following(gap.heard)===token;
-    // A cross-chapter jump must not be inferred from a repeated phrase,
-    // a gap or a relocalization. Only a continuous, explicit opening counts.
-    if (current && best.word.surah!==current.surah) {
-      const opening=best.word.surah+":1:1";
-      if (relocation || w.next!==opening ||
-          (token!==opening && !(exactSpan && spanStart===opening) &&
-           !(supportsPrevious && gap.heard===opening))) return;
-    }
+    const exactRun=exactSpan && !relocation && orderOf(spanStart)<position &&
+      best.span.start.surah===best.word.surah;
+    const supportsPrevious = continuous && (following(gap.heard)===token ||
+      (exactRun && following(gap.heard)===spanStart));
     const repeated = position <= orderOf(w.through);
     const anchor = tokenOf(current);
     const earlier = position <= orderOf(anchor);
+    const local=!current || keyFrom(current)===key ||
+      Math.abs(pageFor(key)-pageFor(keyFrom(current)))<=1;
+    if (current && best.word.surah!==current.surah) {
+      // Earlier pages are replay only. Do not treat another chapter after
+      // a relock as a continuation of the current recitation.
+      if (earlier) {
+        if(!w.free || !local || !clear || relocation)return;
+      } else {
+        const opening=best.word.surah+":1:1";
+        if (relocation || !local || best.word.surah!==current.surah+1) return;
+        const explicit=exactRun && spanStart===opening;
+        const corroborated=supportsPrevious && gap.heard===opening;
+        if(!explicit && !corroborated){
+          if(token!==opening)return;
+          if(w.next!==opening){
+            if(usable && !event.withdrawn?.length)w.gap={expected:w.next,heard:token};
+            return;
+          }
+        }
+      }
+    }
     // Tilawa can re-lock on a repeated phrase and then report a span
     // straddling the saved word, with no event for the next word alone.
     // Track the replay privately. It must never change the reading boundary.
@@ -436,15 +471,18 @@ function engineEvent(raw) {
     }
     if(earlier && typeof rememberRecording==="function" && best.per===0 && !relocation)
       rememberRecording(key,key);
+    // Missing words remain individually retryable inside the acquired
+    // passage. No need to materialize a potentially large list of omissions.
+    const missed=earlier && position>=orderOf(w.first) && !w.evidence.has(token);
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
-        (w.retryable.has(token) || [...w.pending.values()].some(item=>item.token===token)))) return;
+        (missed || w.retryable.has(token) || [...w.pending.values()].some(item=>item.token===token)))) return;
     let cursor = w.next;
     // A hint may be recited itself or followed by the next word. A match
     // beyond the boundary of another surah cannot bypass its opening.
     if (repeated || (w.through && following(w.through) === token)) cursor = token;
     if (!cursor) return;
-    if (cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
+    if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
     const overlaps = w.replay && anchor && spanStart && tokenOf(best.span?.end)===token &&
       best.span.start.surah===current.surah && orderOf(spanStart)<=orderOf(anchor);
     // A slightly imperfect match can locate the endpoint of a resumed
@@ -453,41 +491,33 @@ function engineEvent(raw) {
     const resumed = overlaps && !earlier && (w.free || orderOf(spanStart)>=orderOf(w.first)) &&
       (!event.expected || tokenOf(event.expected)===token || tokenOf(event.expected)===w.next) &&
       (exactSpan || (Number.isFinite(best.per) && best.per>=0 && best.per<=.15 && best.confidence>=.6));
-    if (resumed && cursor!==token && (!exactSpan || relocation)) {
-      let probe = cursor;
-      for (let i=0;i<8 && probe && probe!==token;i++) probe=following(probe);
-      if (probe===token) cursor=token;
-    }
-    // A precise chunk may contain both words after the gap in one packet.
-    // Only the observed words earn credit. Never bridge two missing words.
-    if (!relocation && exactSpan && position>orderOf(spanStart) &&
-        following(cursor)===spanStart && best.span.start.surah===best.word.surah) {
-      w.retryable.add(cursor);
-      cursor=spanStart;
-    }
-    if (!relocation && exactSpan && orderOf(spanStart)<=orderOf(cursor) &&
-        orderOf(cursor)<position && best.span.start.surah===best.word.surah) {
-      while (cursor && cursor !== token && steps.length < 80) {
+    if (resumed && local && cursor!==token && (!exactSpan || relocation)) cursor=token;
+    // Two observed words can arrive in a single span. Credit only its
+    // explicit overlap with the unread text, never the gap before it.
+    if (exactRun && orderOf(cursor)<position) {
+      if(orderOf(spanStart)>orderOf(cursor)){
+        if(supportsPrevious && following(gap.heard)===spanStart){
+          if(gap.prior)steps.push(...gap.prior);
+          steps.push(gap.heard);
+        }
+        cursor=spanStart;
+      }
+      while (cursor && cursor !== token) {
         steps.push(cursor);
         cursor = following(cursor);
       }
     }
     if (cursor !== token) {
-      // A truncated long span is not evidence of a one-word omission.
-      if (steps.length || relocation) return;
-      if (!usable) return;
-      if (supportsPrevious || (continuous && gap.heard===token && clear)) {
+      if (steps.length || relocation || !usable || event.withdrawn?.length) return;
+      if (supportsPrevious || (local && continuous && gap.heard===token && clear)) {
         if (gap.prior) steps.push(...gap.prior);
         if (supportsPrevious) steps.push(gap.heard);
-        if (gap.expected!==(steps[0] || token)) w.retryable.add(gap.expected);
-      } else if (following(cursor) === token) {
-        if (!clear) {
-          w.gap = {expected:w.next, heard:token};
-          return;
-        }
-        // Strong recognition of 12 may bridge 11, but cannot certify it.
-        w.retryable.add(cursor);
-      } else return;
+      } else if (!local || !clear) {
+        // A distant position or a less certain word needs its actual
+        // successor. Duplicate packets cannot corroborate a distant jump.
+        w.gap={expected:w.next,heard:token};
+        return;
+      }
     }
     // Acquisition has no anchor. During continuous recitation, don't expose
     // an uncertain opening until the next word corroborates it.
@@ -534,11 +564,7 @@ function engineEvent(raw) {
     queueReaderSave();
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
-    if (state.page !== page) jump(page, key, true);
-    else {
-      if (state.selection !== key) { state.selection = key; refreshLabels(); }
-      paint();
-    }
+    if(!followReadingPosition())paint();
     return;
   }
   if (event.type !== "checker") return;

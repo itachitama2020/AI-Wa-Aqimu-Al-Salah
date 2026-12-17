@@ -14,7 +14,7 @@ const keyFrom = w=>w ? w.surah+":"+w.ayah : null;
 const validKey = k=>Object.hasOwn(Quran.verses,k);
 const liveErrors=new Map(), wordGroups=new Map(), visited=new Set(), parse=JSON.parse;
 let current,listener="active",state={page:1,selection:"2:282",marks:[]};
-const pageMap=()=>({1:["2:282"],2:["2:283"]}),pageFor=k=>k==="2:282"?1:2;
+const pageMap=()=>({1:["2:282"],2:["2:283"],4:["2:285"]}),pageFor=k=>k==="2:282"?1:k==="2:285"?4:2;
 const jump=(p,k)=>{state.page=p;state.selection=k};
 const actualPaint=paint;
 let signals=0, writes=0;
@@ -41,7 +41,7 @@ assert(!practiceWords.correct.has("2:282:11"));
 back(3);send(ref(18),ref(3),{state:"ambiguous"});verify(14);
 send(ref(18),ref(3),{},.42);verify(14);
 send(ref(18),ref(3),{},.08,.25);verify(14);
-send(ref(57),ref(3));verify(14);
+send(ref(57),ref(3),{expected:ref(58)});verify(14);
 send(ref(18),ref(3),{hold:true});verify(14);
 send(ref(18),ref(3),{expected:ref(45)});verify(14);
 send({surah:1,ayah:1,word:1});verify(14);
@@ -97,7 +97,9 @@ send(ref(5),ref(5),{},0);verify(13);
 assert(!practiceWords.correct.has("2:282:5"));
 anchor10();send(ref(12));send(ref(13));verify(13);
 assert(!practiceWords.correct.has("2:282:11"));
-anchor10();send(ref(14),ref(13),{},0);verify(10);
+anchor10();send(ref(14),ref(13),{},0);verify(14);
+assert(!practiceWords.correct.has("2:282:12"));
+assert(practiceWords.correct.has("2:282:13"));
 // One strong word beyond a single omission moves the marker immediately.
 for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
   anchor10();send(ref(12),ref(12),{},per,confidence);verify(12);
@@ -106,12 +108,38 @@ for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
   send(ref(11),ref(11),{},0);verify(12);
   assert(practiceWords.correct.has("2:282:11"));
 }
-anchor10();send(ref(13),ref(13),{},0);verify(10);
+anchor10();send(ref(13),ref(13),{},0);verify(13);
+// No fixed number of omissions. Late retries are individual, not retroactive
+// credit for the entire passage. Large clean spans can also be accepted.
+anchor10();send(ref(122),ref(122),{},0);verify(122);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:122"]);
+send(ref(66),ref(66),{},0);verify(122);
+assert(practiceWords.correct.has("2:282:66") && !practiceWords.correct.has("2:282:65"));
+anchor10();send(ref(125),ref(20),{},0);verify(125);
+assert.equal(practiceWords.correct.size,107);
+assert(!practiceWords.correct.has("2:282:19"));
+anchor10();back(3);send(ref(57),ref(3));verify(57);
+assert(!practiceWords.correct.has("2:282:56"));
+anchor10();send(ref(57));verify(10);send(ref(60),ref(58),{},0);verify(60);
+assert(practiceWords.correct.has("2:282:57") && !practiceWords.correct.has("2:282:56"));
+// A distant jump needs two consecutive words, not repeated recognition
+// packets or unsupported, unrelated chapter changes.
+const far=n=>ref(n,285);
+anchor10();send(far(2),far(2),{},0);verify(10);
+send(far(2),far(2),{},0);verify(10);
+send(far(3),far(3),{},0);
+assert.equal(state.lastWord,"2:285:3");
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:285:2","2:285:3"]);
+state.page=1;anchor10();send(far(4),far(3),{},0);
+assert.equal(state.lastWord,"2:285:4");
+assert(!practiceWords.correct.has("2:285:2"));
+state.page=1;
 anchor10();send(ref(12),ref(12),{},.15,.79);verify(10);
 send(ref(13));verify(13);
 function atEnd(){
   state.page=1;resetWords("2:282");beginWordTracking(true);
   send(ref(last));
+  assert.equal(state.page,2);
 }
 const opener=ref(1,283),second=ref(2,283);
 atEnd();send(opener);assert.equal(current.ayah,282);
@@ -142,6 +170,19 @@ assert.equal(current.surah,2);
 send(chapter3(1));assert.equal(current.surah,2);
 send({surah:3,ayah:2,word:1},undefined,{},0);
 assert.equal(state.lastWord,"3:2:1");
+// Only a clean repeat from an adjacent previous chapter may move the
+// display cursor. The real anchor and page stay put.
+send(ref(1,286),ref(1,286),{},0);
+assert.equal(state.lastWord,"3:2:1");
+assert.equal(practiceWords.echo,"2:286:1");
+send(far(1),far(1),{},0);
+assert.equal(practiceWords.echo,"2:286:1");
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send(ref(1,286));send(chapter3(1),chapter3(1),{},0);
+assert.equal(state.lastWord,"2:286:1");
+send({surah:3,ayah:2,word:1},undefined,{},0);
+assert.equal(state.lastWord,"3:2:1");
+assert(!practiceWords.correct.has("2:286:2"));
 // Rendering and activity during replay are separate from the scoring anchor.
 state.page=1;
 anchor10();const baseSignals=signals;
@@ -152,7 +193,7 @@ send(ref(10),ref(10),{timeMs:800});assert.equal(signals,baseSignals+2);
 send(ref(3),ref(3),{hold:true});send(ref(4),ref(4),{},.8,.1);
 assert.equal(signals,baseSignals+2);
 send(ref(3));assert.equal(signals,baseSignals+3);
-assert(!practiceWords.echo);
+assert.equal(practiceWords.echo,"2:282:3");
 verify(10);
 const panel={hidden:false},isHidden=()=>state.hide;
 state.notes={};state.hide=true;state.replayMask=true;
@@ -172,24 +213,24 @@ practiceWords.correct.add("2:282:6");practiceWords.hints.add("2:282:11");expose(
 const durable=JSON.stringify(state),baseWrites=writes;
 const credit=[...practiceWords.correct].join(),hints=[...practiceWords.hints].join();
 send(ref(4));verify(10);
-assert.equal(classes("reciting"),"4");
-assert.equal(classes("word-hidden"),"5,6,7,8,9,10,11,12");
+assert.equal(classes("reciting"),"10");assert.equal(classes("repeating"),"4");
+assert.equal(classes("word-hidden"),"5,6,7,8,9,11,12");
 assert(other.row.every(c=>!c.node.flags.has("word-hidden")));
 hint();
-assert.equal(classes("word-hidden"),"6,7,8,9,10,11,12");
-send(ref(5));verify(10);assert.equal(classes("reciting"),"5");
+assert.equal(classes("word-hidden"),"6,7,8,9,11,12");
+send(ref(5));verify(10);assert.equal(classes("repeating"),"5");
 assert.equal(JSON.stringify(state),durable);assert.equal(writes,baseWrites);
 assert.equal([...practiceWords.correct].join(),credit);
 assert.equal([...practiceWords.hints].join(),hints);
 state.hide=false;paint();
-assert.equal(classes("word-hidden"),"");assert.equal(classes("reciting"),"5");
+assert.equal(classes("word-hidden"),"");assert.equal(classes("reciting"),"10");assert.equal(classes("repeating"),"5");
 state.hide=true;send(ref(10));verify(10);
 assert.equal(classes("reciting"),"10");assert.equal(classes("word-hidden"),"12");
 send(ref(5));send(ref(11));verify(11);assert(!practiceWords.echo);
 assert.equal(classes("reciting"),"11");
 state.page=2;resetWords("2:283");beginWordTracking(true);send(ref(5,283));
 const lastPageState=JSON.stringify(state);
-send(ref(3));assert.equal(visual,1);assert.equal(classes("reciting"),"3");
+send(ref(3));assert.equal(visual,1);assert.equal(classes("repeating"),"3");assert.equal(classes("reciting"),"");
 assert.equal(JSON.stringify(state),lastPageState);
 send(ref(2,283));assert.equal(visual,null);assert.equal(JSON.stringify(state),lastPageState);
 send(ref(4));assert.equal(visual,1);clearReplayView();

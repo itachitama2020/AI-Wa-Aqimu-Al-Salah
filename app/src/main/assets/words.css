@@ -24,5 +24,17 @@ main[data-mode] [data-token].reciting path {
   stroke-linejoin:round;
 }
 main[data-theme=night] [data-token].reciting path {fill:#fff17b!important}
+main [data-token].repeating{
+  filter:drop-shadow(0 0 95px #00cfff) drop-shadow(0 0 175px #2196ff);
+}
+main[data-mode] [data-token].repeating path{
+  fill:#43d9ff!important;
+  stroke:#002b70!important;
+  stroke-width:1.45px!important;
+  vector-effect:non-scaling-stroke;
+  paint-order:stroke fill;
+  stroke-linejoin:round;
+}
+main[data-theme=night] [data-token].repeating path{fill:#86eaff!important}
 main:not([data-mode=print]) .ayahPolygon{pointer-events:none}
 main [data-token]{pointer-events:bounding-box}

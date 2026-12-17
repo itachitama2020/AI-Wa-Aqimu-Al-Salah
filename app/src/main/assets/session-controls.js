@@ -5,11 +5,16 @@ window.sessionControls=(()=>{
   const mic=document.getElementById("mic");
   const pause=document.getElementById("pauseRecitation");
   const end=document.getElementById("endRecitation");
-  pause.onclick=()=>window.stopRecitation(true);
-  end.onclick=()=>window.stopRecitation(false);
+  pause.onclick=()=>{if(!pause.hidden)window.stopRecitation(true);};
+  end.onclick=()=>{if(!end.hidden)window.stopRecitation(false);};
   function update(status,paused,testing){
+    const stopping=status==="stopping";
     const active=status==="active" && !testing;
     const focused=group.contains(document.activeElement);
+    group.setAttribute("aria-busy",String(stopping || status==="loading"));
+    mic.disabled=stopping || testing;
+    if(stopping)mic.setAttribute("aria-label","جارٍ الإيقاف");
+    else if(status==="loading")mic.setAttribute("aria-label","إلغاء التحميل");
     mic.hidden=active;
     mic.classList.toggle("resume",status==="idle" && paused);
     if(status==="idle")mic.setAttribute("aria-label",paused?"استئناف التسميع":"ابدأ التسميع");
@@ -45,7 +50,7 @@ window.sessionControls=(()=>{
     }
     drawCue();
     toggle("replayMask","إعادة إخفاء الآية عند تكرارها",()=>{clearReplayView();paint();});
-    body.append(element("p","يتبع التظليل نطقك عند الرجوع. في وضع الإخفاء تنكشف كلمات الآية من جديد دون تغيير آخر موضع وصلت إليه."));
+    body.append(element("p","الذهبي يثبّت آخر كلمة وصلت إليها، والأزرق يتبعك عند الإعادة. فعّل هذا الخيار لإعادة إخفاء بقية الآية أثناء تكرارها في وضع الإخفاء."));
     const option=element("label","إظهار زر الإيقاف المؤقت");
     option.className="feedback-option";
     const showPause=element("input");

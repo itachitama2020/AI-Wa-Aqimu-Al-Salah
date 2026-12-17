@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private val recordings by lazy { Recordings(this, ui, ::message) }
     private val cues by lazy { SessionCue(applicationContext) }
     private var engine: Tilawa? = null
+    private var preparing: Deferred<Tilawa>? = null
     private var stop: (suspend () -> Unit)? = null
     private var abandonRecognition: (() -> Unit)? = null
     private var examExited = false
@@ -40,6 +41,7 @@ class MainActivity : Activity() {
     private var keepReaderAwake = false
     private var closing = false
     private var pageLoaded = false
+    private fun screenInteractive() = getSystemService(PowerManager::class.java)?.isInteractive != false
     private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
     @Volatile private var updateAction: Job? = null
     @Volatile private var watchingUpdates = false
@@ -61,9 +63,11 @@ class MainActivity : Activity() {
         // a pending swipe/recitation without waiting for a suspended JS timer.
         if (pageLoaded) evaluate("window.flushReaderSave?.()")
         // Screen-off can leave the activity paused before onStop arrives.
-        if ((stop != null || startJob?.isActive == true) &&
-            getSystemService(PowerManager::class.java)?.isInteractive == false)
+        if (!screenInteractive()) {
             finishSession(background = true)
+            verseTools.stop()
+            recordings.stopPlayback()
+        }
         super.onPause()
     }
 
@@ -195,8 +199,16 @@ class MainActivity : Activity() {
             if (data.length > 24000) return
             runOnUiThread {
                 // The WebView asks for its book list while loading, possibly before onStart.
-                if (closing || (!started && action != "list")) return@runOnUiThread
+                if (closing) return@runOnUiThread
+                if (!started && action != "list") {
+                    if (action == "play") verseTools.handle("inactive", data)
+                    return@runOnUiThread
+                }
                 if (action == "play") {
+                    if (!screenInteractive()) {
+                        verseTools.handle("inactive", data)
+                        return@runOnUiThread
+                    }
                     if (stop != null || permissionAction != null || startJob?.isCompleted == false ||
                         finishJob?.isCompleted == false) {
                         verseTools.handle("busy", data)
@@ -286,12 +298,23 @@ class MainActivity : Activity() {
             val silenceSeconds = nextSilenceSeconds
             nextSilenceSeconds = 0
             runOnUiThread {
-                if (!started && !closing) {
+                if ((!started || !screenInteractive()) && !closing) {
                     evaluate("listenState('idle')")
                     return@runOnUiThread
                 }
-                if (closing || startJob?.isCompleted == false || stop != null ||
-                    finishJob?.isCompleted == false || permissionAction != null) return@runOnUiThread
+                if (closing) return@runOnUiThread
+                // A duplicate tap must not orphan a loading UI or reset a live
+                // session. The owner will deliver its final idle notification.
+                if (finishJob?.isCompleted == false || stop != null ||
+                    startJob?.isCompleted == false || permissionAction != null) {
+                    val state = when {
+                        finishJob?.isCompleted == false -> "stopping"
+                        stop != null -> "active"
+                        else -> "loading"
+                    }
+                    evaluate("listenState('$state')")
+                    return@runOnUiThread
+                }
                 if (backups.inProgress) {
                     evaluate("listenState('idle')")
                     readerError("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
@@ -305,7 +328,13 @@ class MainActivity : Activity() {
                     begin(surah, first, last, pronunciation, free, silenceSeconds, sound)
                 } else {
                     permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound) }
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                    try {
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                    } catch (_: RuntimeException) {
+                        permissionAction = null
+                        evaluate("listenState('idle')")
+                        readerError("تعذّر طلب إذن الميكروفون. تحقّق من إعدادات التطبيق.")
+                    }
                 }
             }
         }
@@ -322,12 +351,40 @@ class MainActivity : Activity() {
                 if (permissionAction != null) {
                     permissionAction = null
                     evaluate("listenState('idle')")
+                } else if (stop == null && startJob?.isCompleted != false && finishJob?.isCompleted != false) {
+                    evaluate("listenState('idle')")
                 } else finishSession()
             }
         }
     }
 
+    // The initial model may require a download. A cancelled tap must not hold
+    // the controls until it finishes or start a second competing download.
+    private suspend fun readyEngine(): Tilawa {
+        engine?.let { return it }
+        val pending = preparing?.takeUnless { it.isCancelled } ?: ui.async {
+            withTimeoutOrNull(180_000L) {
+                Tilawa.create(applicationContext, TilawaOptions(telemetry = false, recordEvidence = false))
+                    .also { engine = it }
+            } ?: error("model startup timeout")
+        }.also { preparing = it }
+        // The SDK may perform blocking I/O during its own cancellation. Bound
+        // the caller's wait independently of the download cleanup.
+        return withTimeoutOrNull(180_000L) { pending.await() } ?: error("model not ready")
+    }
+
+    private fun retireEngine(active: Tilawa) {
+        if (engine !== active) return
+        engine = null
+        preparing = null
+        ui.launch { runCatching { withTimeoutOrNull(5_000L) { active.dispose() } } }
+    }
+
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean) {
+        if (!started || closing || !screenInteractive()) {
+            evaluate("listenState('idle')")
+            return
+        }
         examExited = false
         recordings.stopPlayback()
         verseTools.stop()
@@ -335,14 +392,18 @@ class MainActivity : Activity() {
         message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
         startJob = ui.launch {
             try {
-                val active = engine ?: Tilawa.create(applicationContext, TilawaOptions(
-                    telemetry = false,
-                    recordEvidence = false
-                )).also { engine = it }
+                val active = readyEngine()
                 val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
-                val session = withContext(NonCancellable) {
-                    if (free) active.startFreeRecitation(policy)
-                    else active.startMemorization(Passage(surah, first, last), policy)
+                val session = try {
+                    withTimeoutOrNull(20_000L) {
+                        if (free) active.startFreeRecitation(policy)
+                        else active.startMemorization(Passage(surah, first, last), policy)
+                    } ?: error("session startup timeout")
+                } catch (failure: Exception) {
+                    // A cancelled SDK request may still open a remote session.
+                    // Dispose its owner instead of reusing an ambiguous engine.
+                    retireEngine(active)
+                    throw failure
                 }
                 val collect = ui.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
@@ -359,6 +420,7 @@ class MainActivity : Activity() {
                 }
                 try {
                     ensureActive()
+                    check(started && !closing && screenInteractive())
                     val mic = recordings.listen(session, silenceSeconds, { cues.play(sound) }, { id ->
                         if (stop != null && !examExited && recordings.currentId == id)
                             evaluate("window.silencePause?.(${JSONObject.quote(id)})")
@@ -371,8 +433,11 @@ class MainActivity : Activity() {
                         try {
                             mic.stop { if (!closing) cues.play(sound) }
                             // A stalled event stream must not leave the mic button disabled forever.
-                            if (withTimeoutOrNull(10000L) { collect.join() } == null)
+                            if (withTimeoutOrNull(2_000L) { collect.join() } == null)
                                 error("event drain timeout")
+                        } catch (failure: Exception) {
+                            retireEngine(active)
+                            throw failure
                         } finally {
                             abandonRecognition = null
                             collect.cancel()
@@ -387,7 +452,11 @@ class MainActivity : Activity() {
                     throw failure
                 }
             } catch (cancel: CancellationException) {
-                throw cancel
+                // A cancelled SDK deferred is distinct from cancelling this
+                // Activity's startup, for which finishSession owns the idle.
+                ensureActive()
+                evaluate("listenState('idle')")
+                if (!examExited) readerError("تعذّرت تهيئة التسميع. أعد المحاولة.")
             } catch (failure: Exception) {
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 evaluate("listenState('idle')")
@@ -397,6 +466,11 @@ class MainActivity : Activity() {
     }
 
     private fun finishSession(background: Boolean = false) {
+        if (background && permissionAction != null) {
+            permissionAction = null
+            evaluate("listenState('idle')")
+            return
+        }
         if (finishJob?.isCompleted == false) return
         val startup = startJob
         val close = stop
@@ -450,10 +524,12 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         closing = true
+        preparing?.cancel()
+        verseTools.close()
         finishSession()
         ui.launch {
             finishJob?.join()
-            try { engine?.dispose() } finally { ui.cancel() }
+            try { runCatching { withTimeoutOrNull(5_000L) { engine?.dispose() } } } finally { ui.cancel() }
         }
         web.removeJavascriptInterface("Host")
         (web.parent as? FrameLayout)?.removeView(web)
