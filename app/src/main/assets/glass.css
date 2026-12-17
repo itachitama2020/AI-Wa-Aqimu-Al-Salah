@@ -23,7 +23,7 @@ body[data-ui=dark] #panelBody .mode-switch button[aria-pressed=true]{background:
 #reader:not([data-theme=night])[data-mode=color] [data-token]:not(.verse-mark) path:is([fill="#ff0080"]){fill:#be005f}
 #reader:not([data-theme=night])[data-mode=color] [data-token]:not(.verse-mark) path:is([fill="#f40000"]){fill:#bb1212}
 /* Off-screen rows stay searchable and scrollable in long indexes. */
-.navigator .picker>.entry{content-visibility:auto;contain-intrinsic-block-size:auto 26px}
+.navigator .picker .page-chunk.eager{content-visibility:visible}
 body[data-ui]{
  --shell:#f3eee3;--panel:#f8f5ed;--paper:#f7f2e6;--card:#fffef9;--ink:#15382e;
  --trim:#d1c8b7;--accent:#105744;--pale:#e0f0e6;--edge:#e2dccc;--muted:#496359;
@@ -158,8 +158,8 @@ body[data-ui=dark] #panelBody button.primary:not(.exam-mic){background:#e8c981;c
  padding-inline-start:44px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23897044%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%203a7%207%200%201%201%200%2014a7%207%200%201%201%200-14zm5%2012%206%206%22%2F%3E%3C%2Fsvg%3E");background-repeat:no-repeat;background-size:22px;background-position:right 13px center
 }
 #panelBody .picker{gap:0;box-shadow:var(--bloom);background:var(--card);border:1px solid var(--edge)}
-#panelBody .picker>.entry{border:none;border-radius:0;border-bottom:1px solid var(--edge);padding-block:12px;font-weight:500}
-#panelBody .picker>.entry[aria-current=true]{border-inline-start:4px solid #d4ad67;color:var(--leaf);background:var(--wood);font-weight:700}
+#panelBody .picker .entry{border:none;border-radius:0;border-bottom:1px solid var(--edge);padding-block:12px;font-weight:500}
+#panelBody .picker .entry[aria-current=true]{border-inline-start:4px solid #d4ad67;color:var(--leaf);background:var(--wood);font-weight:700}
 #panelBody .review-grid button,#panelBody .review-modes :is(button,select){border:1px solid var(--trim);color:var(--ink);font-weight:600}
 #panelBody .review-grid [aria-pressed=true],#panelBody .review-modes :is(.chosen,[aria-pressed=true]){
  border-color:var(--moss);background:var(--wood);color:var(--leaf);box-shadow:none

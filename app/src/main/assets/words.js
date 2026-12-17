@@ -30,7 +30,7 @@ function removeLiveError(id){
 }
 const practiceWords = {
   next: null, first: null, correct: new Set(), baseline: new Map(),
-  pending: new Map(), hints: new Set(), evidence: new Set()
+  pending: new Map(), retryable: new Set(), hints: new Set(), evidence: new Set()
 };
 function refOf(token) {
   if (!token) return null;
@@ -49,6 +49,7 @@ function resetWords(key, restore = false) {
   w.correct.clear();
   w.baseline.clear();
   w.pending.clear();
+  w.retryable.clear();
   w.evidence.clear();
   w.hints.clear();
   clearLiveErrors();
@@ -216,9 +217,11 @@ function shadeWord(node, score) {
   shade.setAttribute("fill", score < 0 ? "var(--skipped)" : "var(--incorrect)");
   shade.setAttribute("opacity", (isHidden() ? .17 : .055) + Math.abs(score) * (isHidden() ? .064 : .023));
 }
+let paintPending=false;
 function paint() {
-  // Hidden SVGs have no geometry. closeScreen paints after fitting the visible page.
-  if(!panel.hidden)return;
+  // Changes made while away from the reader need just one paint on return.
+  paintPending=!panel.hidden;
+  if(paintPending)return;
   const w = practiceWords;
   const focus = tokenOf(current);
   const onPage = focus && pageMap()[state.page].includes(keyFrom(current));
@@ -313,10 +316,14 @@ function engineEvent(raw) {
   if (window.exam?.capturing()) {window.exam.event(event);return;}
   if (listener !== "active" && listener !== "stopping") return;
   const w = practiceWords;
+  // Only consecutive position packets may bridge a missing observation.
+  // An intervening checker update does not break that sequence.
+  const gap = w.gap;
+  if (event.type === "position") w.gap = null;
   if (event.type === "position" && event.withdrawn?.length) {
     for (const ref of event.withdrawn) {
       const token = tokenOf(ref);
-      w.evidence.delete(token);
+      if (w.evidence.delete(token)) w.retryable.add(token);
       if (token && w.correct.delete(token)) rescore(token);
     }
     w.gap = null;
@@ -367,7 +374,7 @@ function engineEvent(raw) {
       rememberRecording(key,key);
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
-        [...w.pending.values()].some(item=>item.token===token))) return;
+        (w.retryable.has(token) || [...w.pending.values()].some(item=>item.token===token)))) return;
     let cursor = w.next;
     // A hint may be recited itself or followed by the next word. A match
     // beyond the boundary of another surah cannot bypass its opening.
@@ -387,6 +394,13 @@ function engineEvent(raw) {
       for (let i=0;i<8 && probe && probe!==token;i++) probe=following(probe);
       if (probe===token) cursor=token;
     }
+    // A precise chunk may contain both words after the gap in one packet.
+    // Only the observed words earn credit. Never bridge two missing words.
+    if (!relocation && exactSpan && position>orderOf(spanStart) &&
+        following(cursor)===spanStart && best.span.start.surah===best.word.surah) {
+      w.retryable.add(cursor);
+      cursor=spanStart;
+    }
     if (!relocation && exactSpan && orderOf(spanStart)<=orderOf(cursor) &&
         orderOf(cursor)<position && best.span.start.surah===best.word.surah) {
       while (cursor && cursor !== token && steps.length < 80) {
@@ -395,13 +409,17 @@ function engineEvent(raw) {
       }
     }
     if (cursor !== token) {
-      steps.length = 0;
-      const gap = w.gap;
-      if (gap && gap.expected === w.next && following(gap.heard) === token && !relocation) {
+      // A truncated long span is not evidence of a one-word omission.
+      if (steps.length || relocation) return;
+      const credible = best.per===0 || (best.per==null ? best.confidence>=.45 :
+        Number.isFinite(best.per) && best.per>=0 && best.per<=.15 && best.confidence>=.6);
+      if (!credible) return;
+      if (!event.withdrawn?.length && gap && gap.expected === w.next && following(gap.heard) === token) {
         // Two consecutive matches beyond one missing observation are enough
         // to resume. Do not mark the uncertain or omitted word correct.
+        w.retryable.add(gap.expected);
         steps.push(gap.heard);
-      } else if (cursor && following(cursor) === token && !relocation) {
+      } else if (cursor && following(cursor) === token) {
         w.gap = {expected:w.next, heard:token};
         return;
       } else return;
@@ -423,6 +441,7 @@ function engineEvent(raw) {
           state.errors = state.errors.filter(e=>e.id!==id);
         }
       } else if (blockers.length) continue;
+      w.retryable.delete(step);
       w.correct.add(step);
       rescore(step);
     }

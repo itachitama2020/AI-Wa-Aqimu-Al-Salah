@@ -20,8 +20,19 @@ const server=createServer(async (req,res)=>{
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={service:(...args)=>window.serviceArgs=args,initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
+ await page.addInitScript(()=>window.readerUnavailable=()=>{
+   const main=document.getElementById("readingView");
+   return main.inert && (getComputedStyle(main).display==="none" ||
+     getComputedStyle(main).contentVisibility==="hidden") &&
+     document.getElementById("panel").contains(document.elementFromPoint(innerWidth/2,innerHeight/2));
+ });
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ if(process.argv.includes("--navigation-only")){
+   await require('./navigation-stress.cjs')(page);
+   assert.deepEqual(errors,[]);
+   return;
+ }
  await require('./reader-regression-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./activity-review-test.cjs')(page);
@@ -35,7 +46,7 @@ const server=createServer(async (req,res)=>{
    for(let i=0;i<16;i++){
      const t=performance.now();
      get("savedVerses").click();
-     assert(!panel.hidden && reader.offsetWidth===0 && body.querySelectorAll(".entry").length===81,"bookmark bounds");
+     assert(!panel.hidden && readerUnavailable() && body.querySelectorAll(".entry").length===81,"bookmark bounds");
      times.push(performance.now()-t);
      [...body.children].find(el=>el.textContent==="عرض المزيد").click();
      assert(document.activeElement===body.querySelectorAll(".entry")[40],"focus first appended bookmark");
@@ -206,8 +217,8 @@ const server=createServer(async (req,res)=>{
  check(current.ayah===3 && current.word===3,"repeated words rewound");
  pos(112,4,1);pos(112,4,2);
  check(current.ayah===4 && current.word===2 && !practiceWords.correct.has("112:3:4"),"weak consecutive position");
- showMenu();check(!reader.getClientRects().length && !get("mic").getClientRects().length,"menu separation");
- showSettings();check(panel.offsetHeight===innerHeight && !reader.getClientRects().length,"settings separation");
+ showMenu();check(readerUnavailable() && !get("mic").checkVisibility(),"menu separation");
+ showSettings();check(panel.offsetHeight===innerHeight && readerUnavailable(),"settings separation");
  showUpdates();closeOpenPanel();check(get("panelTitle").textContent==="الإعدادات","settings back");
  closeOpenPanel();check(current.word===2 && visible().includes("112:3:3"),"return to reading");
  emit({type:"position",state:"lost"});pos(2,255,7);check(state.page===604 && current.word===2,"unrelated relocation");
@@ -229,7 +240,7 @@ const server=createServer(async (req,res)=>{
    for(let i=0;i<50&&!el(".exam-actions .primary");i++)await new Promise(r=>setTimeout(r,10));
    check(listener==="idle" && el(".exam-mic svg") && el(".exam-add") && el(".exam-help svg"),"direct question and dock");
    el(".exam-actions .primary").click();
-   check(!reader.getClientRects().length && listener==="active","separate exam");
+   check(readerUnavailable() && listener==="active","separate exam");
  };
  await launch();
  const key=args[0]+":"+args[1];

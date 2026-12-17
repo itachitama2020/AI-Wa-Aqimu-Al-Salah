@@ -148,36 +148,37 @@
     }
     return entries.length > 0 && record(entries,completed);
   }
-  function showBookmarks() {
-    openPanel("العلامات المحفوظة", showMenu);
+  function showBookmarks(back=showMenu) {
+    const reopen=()=>showBookmarks(back);
+    openPanel("العلامات المحفوظة", back);
     title("علامات القراءة");
     const keysHere=pageMap()[state.page];
     const key = keysHere.includes(state.selection)?state.selection:keysHere[0];
     if (!state.marks.includes(key)) button("حفظ موضعي · " + verseLabel(key), () => {
-      if (commit({marks:[...state.marks,key]})) { paint(); showBookmarks(); }
+      if (commit({marks:[...state.marks,key]})) { paint(); reopen(); }
     }, row(), "primary");
     if (!state.marks.length) info("اضغط على آية لحفظ موضعها أو إضافة ملاحظة.");
     pagedRows([...state.marks].reverse(),mark=>{
       const line = row();
       button(verseLabel(mark) + " · ص " + arabic(pageFor(mark)), () => selectVerse(mark), line, "entry");
       button("إزالة", () => {
-        if (commit({marks:state.marks.filter(x => x !== mark)})) { paint(); showBookmarks(); }
+        if (commit({marks:state.marks.filter(x => x !== mark)})) { paint(); reopen(); }
       }, line).setAttribute("aria-label", "إزالة علامة " + verseLabel(mark));
     });
     title("الأقسام");
-    button("＋ قسم جديد", () => editCollection(), row());
+    button("＋ قسم جديد", () => editCollection(null,reopen), row());
     pagedRows(Object.entries(state.lists),([name,keys])=>{
       const line = row();
-      button(name + " · " + arabic(keys.length), () => showList(name,keys), line,"entry");
-      button("تعديل", () => editCollection(name), line).setAttribute("aria-label","تعديل " + name);
+      button(name + " · " + arabic(keys.length), () => showList(name,keys,reopen), line,"entry");
+      button("تعديل", () => editCollection(name,reopen), line).setAttribute("aria-label","تعديل " + name);
     });
     title("الملاحظات");
-    pagedRows(Object.entries(state.notes),([id,note])=>
-      button(verseLabel(id) + " · " + note, () => verseMenu(id, showBookmarks), row(),"entry"));
-    button("ملاحظة على " + verseLabel(key), () => verseMenu(key,showBookmarks), row());
+    pagedRows(Object.keys(state.notes),id=>
+      button(verseLabel(id) + " · " + state.notes[id], () => verseMenu(id, reopen), row(),"entry"));
+    button("ملاحظة على " + verseLabel(key), () => verseMenu(key,reopen), row());
   }
-  function editCollection(previous) {
-    openPanel(previous ? "تعديل القسم" : "قسم جديد", showBookmarks);
+  function editCollection(previous,back) {
+    openPanel(previous ? "تعديل القسم" : "قسم جديد", back);
     const name = field("اسم القسم", previous || "");
     name.maxLength = 50;
     const surah = field("إضافة سورة إلى القسم", "", "select", [["","بدون إضافة"], ...Object.entries(Quran.chapters)]);
@@ -193,14 +194,16 @@
         }
       }
       if (previous) delete lists[previous];
-      if (commit({lists:{...lists,[id]:keys}})) showBookmarks();
+      if (commit({lists:{...lists,[id]:keys}})) back();
     },row(),"primary");
   }
   // Daily credit counts distinct completed pages, not visits or partial audio.
   function completedToday(a) {
-    const byPlan = new Map(), today = day(new Date());
+    const byPlan = new Map(), midnight = new Date();
+    const start = midnight.setHours(0,0,0,0);
+    const end = midnight.setDate(midnight.getDate()+1);
     for (const e of a.history) {
-      if (!e.plan || e.mode === "browse" || e.partial || day(new Date(e.date)) !== today) continue;
+      if (!e.plan || e.mode === "browse" || e.partial || !(e.date>=start && e.date<end)) continue;
       if (!byPlan.has(e.plan)) byPlan.set(e.plan, new Set());
       const pages = byPlan.get(e.plan);
       for (let n=e.from;n<=e.to;n++) pages.add(n);
@@ -308,7 +311,7 @@
   window.cancelGoals=()=>clearTimeout(goalTimer);
   function todayCard(container=body, previous=null) {
     clearTimeout(goalTimer);
-    const a=data(), today=completedToday(a);
+    const a=data();
     const card=element("section"); card.className="today-card";
     card.setAttribute("aria-label","أهداف اليوم");
     const head=element("div"); head.className="goal-head";
@@ -317,7 +320,10 @@
     card.append(head);
     const plans=a.plans.filter(p=>!p.archived);
     if (!plans.length) card.append(element("p","أضف وردك الأول للقراءة أو الحفظ أو المراجعة."));
-    planBatches(card,plans,p=>goalLine(card,p,today));
+    if(plans.length){
+      const today=completedToday(a);
+      planBatches(card,plans,p=>goalLine(card,p,today));
+    }
     button("＋ إضافة خطة",()=>editPlan(null,showMenu),card,"goal-add");
     if (previous) previous.replaceWith(card);
     else container.append(card);

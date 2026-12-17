@@ -68,5 +68,32 @@ assert.equal(practiceWords.replay,null);
 practiceWords.hints.add("2:282:3");expose("2:282:3");
 send(ref(4));verify(4);
 assert(!practiceWords.correct.has("2:282:3"));
+// A one-word gap needs uninterrupted evidence. A direct retry after the
+// boundary has moved repairs only that word and never rewinds the marker.
+function anchor10(){
+  resetWords("2:282");beginWordTracking(true);
+  send(ref(10));verify(10);
+}
+for(const interrupt of [()=>send(ref(70)),()=>send(ref(12),ref(12),{hold:true}),
+    ()=>send(ref(12),ref(12),{state:"ambiguous"}),()=>send(ref(12),ref(12),{spanHold:true}),
+    ()=>send(ref(12),ref(12),{state:"lost"})]){
+  anchor10();send(ref(12));interrupt();send(ref(13));verify(10);
+}
+anchor10();send(ref(12),ref(12),{},.9,.01);send(ref(13));verify(10);
+anchor10();send(ref(12));send(ref(13),ref(13),{},.9,.01);verify(10);
+anchor10();send(ref(13),ref(12),{},0);verify(13);
+assert(!practiceWords.correct.has("2:282:11"));
+assert(practiceWords.correct.has("2:282:12"));
+send(ref(11),ref(11),{},0);verify(13);
+assert(practiceWords.correct.has("2:282:11"));
+engineEvent(JSON.stringify({type:"position",withdrawn:[ref(12)]}));
+assert(!practiceWords.correct.has("2:282:12"));
+send(ref(12),ref(12),{},0);verify(13);
+assert(practiceWords.correct.has("2:282:12"));
+send(ref(5),ref(5),{},0);verify(13);
+assert(!practiceWords.correct.has("2:282:5"));
+anchor10();send(ref(12));send(ref(13));verify(13);
+assert(!practiceWords.correct.has("2:282:11"));
+anchor10();send(ref(14),ref(13),{},0);verify(10);
 `,context);
 console.log("Replay, retained anchor, confidence, gaps, holds and page boundaries passed");

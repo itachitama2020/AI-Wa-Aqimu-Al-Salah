@@ -7,7 +7,8 @@ main[data-theme=blue]{--shell:#cdddeb;--card:#f4f8fb;--paper:#cdebf9;--ink:#253d
 main[data-theme=sand]{--shell:#e0cdb4;--card:#fff4e5;--paper:#f4e2ca;--ink:#3c2719;--trim:#a98664;--accent:#754a28;--panel:#453122;--pale:#f8debd}
 main[data-theme=night]{color-scheme:dark;--shell:#10231f;--card:#18312a;--paper:#000000;--ink:#f3e9d2;--trim:#54786b;--accent:#dfc282;--panel:#10231f;--pale:#eed7a1}
 main[data-theme=ivory]{--shell:#e7dfcc;--card:#fffef6;--paper:#fffdf4;--ink:#211c13;--trim:#ac9d75;--accent:#6b4a1e;--panel:#352d1d;--pale:#f5e4bc}
-body{margin:0;position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh;background:var(--shell);color:var(--ink);font-family:QuranNumbers,Plex,Tahoma,Arial,sans-serif}
+#readingView{display:grid;position:relative;height:100%;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+body{margin:0;position:relative;height:100vh;height:100dvh;background:var(--shell);color:var(--ink);font-family:QuranNumbers,Plex,Tahoma,Arial,sans-serif}
 body{--shell:#eef3ef;--card:#fff;--paper:#f5f8f6;--accent:#17604f;--ink:#173830;--trim:#a4b9ae;--pale:#c5e8d9;--panel:#f7faf7}
 body[data-ui=dark]{color-scheme:dark;--shell:#12211f;--card:#1d302e;--paper:#152625;--accent:#9cdcc5;--ink:#edf8ef;--trim:#68847a;--panel:#142522}
 body[data-ui=calm]{--shell:#bacac1;--card:#e7ede4;--paper:#f5f2e5;--accent:#285446;--ink:#203831;--trim:#758a7d;--panel:#c5d5ca}
@@ -56,8 +57,13 @@ input,select,textarea{width:100%;background:var(--paper);color:var(--ink);border
 .page-map button{padding:0;min-height:48px;font-size:0.75rem}.page-map button[data-score=clean]{background:#c2e5c6;color:#153926}.page-map button[data-score=review]{background:#ffdeb2;color:#492c08}
 .verse{font-family:serif;font-size:22px}.entry{text-align:start;white-space:normal;overflow-wrap:anywhere}
 @media(min-width:640px){body{width:min(100%,640px);margin:auto}}
-body.in-settings{display:block;width:100%;max-width:none;background:var(--panel)}
-body.in-settings>:not(#panel){display:none}
+body.in-settings>#readingView{display:none}
+body.in-settings>#panel{position:fixed;inset:0;z-index:10}
+/* Preserve the expensive SVG layout. The opaque screen fills the viewport
+   even on tablets, with the original display:none fallback for older WebViews. */
+@supports(content-visibility:hidden){
+ body.in-settings>#readingView{display:grid;content-visibility:hidden;pointer-events:none}
+}
 #panel[hidden]{display:none}
 #panel{height:100%;overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--ink)}
 #panel .sheet-heading{top:0;padding-block:10px;border-bottom:1px solid var(--trim);margin-bottom:12px;background:var(--panel)}
@@ -107,6 +113,9 @@ footer button,#mic{width:min(100%,68px)}
 .navigator .sheet{display:flex;flex-direction:column;height:100%;padding-block:6px}
 .navigator #panelBody{flex:1;min-height:0;display:flex;flex-direction:column}
 .navigator #panelBody>.picker{flex:1;min-height:96px;max-height:none;align-content:start;overflow-y:auto}
+.navigator #panelBody>.picker{display:block;contain:layout paint}
+.navigator .picker .entry{display:block;width:100%}
+.navigator .picker .page-chunk{content-visibility:auto;contain-intrinsic-block-size:auto 1060px}
 .navigator #panelBody>:not(.picker){flex-shrink:0}
 .navigator .row{margin-block:4px}
 .navigator .sheet-heading{top:-6px}
