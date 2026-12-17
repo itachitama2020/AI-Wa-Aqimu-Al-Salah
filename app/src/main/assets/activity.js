@@ -44,11 +44,60 @@
     body.append(wrapper);
     return el;
   }
-  function cleanActivity() {
-    if (!stateReadable || !state.activity) return;
+  // Keep distinct local days, plans and completion states separate. Sweep range
+  // boundaries so a 604-page reading needs two events, not 604 page records.
+  function summarize(entries) {
+    const groups=new Map(), summaries=[];
+    for(const e of entries){
+      const key=JSON.stringify([day(new Date(e.date)),e.plan,e.mode,e.kind,!!e.partial]);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(e);
+    }
+    for(const group of groups.values()){
+      if(group.length===1){summaries.push(group[0]);continue;}
+      const events=[];
+      for(const e of group)events.push([e.from,1,e],[e.to+1,-1,e]);
+      events.sort((a,b)=>a[0]-b[0]);
+      const active=new Set();
+      let start=events[0][0], last, count=0, latest=0;
+      for(const [page,change,e] of events){
+        if(page>start && count>0){
+          if(last && last.to===start-1 && (last.count||1)===count){
+            last.to=page-1;last.date=Math.max(last.date,latest);
+          }else{
+            last={...group[0],from:start,to:page-1,date:latest};
+            if(count>1)last.count=count;else delete last.count;
+            summaries.push(last);
+          }
+        }
+        start=page;
+        count+=change*(e.count||1);
+        if(change>0){
+          active.add(e);latest=Math.max(latest,e.date);
+        }else{
+          active.delete(e);
+          if(latest===e.date){
+            latest=0;
+            for(const other of active)latest=Math.max(latest,other.date);
+          }
+        }
+      }
+    }
+    return summaries;
+  }
+  const newest=(a,b)=>b.date-a.date;
+  let cleanedDay;
+  function cleanActivity(force=false) {
+    if (!stateReadable || !state.activity?.history?.length)return;
+    const today=day(new Date());
+    if(!force && cleanedDay===today)return;
     const a = data(), cutoff = since(new Date(), "year");
-    const history = a.history.filter(e => e.date >= cutoff);
-    if (history.length !== a.history.length) store({...a, history});
+    const history=summarize(a.history.filter(e=>e.date>=cutoff)).sort(newest);
+    if((history.length!==a.history.length || history.some((e,i)=>{
+      const old=a.history[i];
+      return e!==old && ["date","from","to","count","partial","plan","kind","mode"].some(field=>old[field]!==e[field]);
+    })) && !store({...a,history}))return;
+    cleanedDay=today;
   }
   function record(entries, completed = null) {
     const a = data(), totals = {...a.totals};
@@ -69,7 +118,17 @@
       }
     }
     const cutoff = since(new Date(), "year");
-    const history = added.concat(a.history).filter(e => e.date >= cutoff).sort((x,y) => y.date - x.date);
+    // Each call records one day, including backdated manual additions.
+    const stamp=new Date(added[0].date);
+    const start=stamp.setHours(0,0,0,0), end=stamp.setDate(stamp.getDate()+1);
+    const history=[];
+    for(const e of a.history){
+      if(e.date<cutoff)continue;
+      if(e.date>=start && e.date<end)added.push(e);
+      else history.push(e);
+    }
+    for(const summary of summarize(added))history.push(summary);
+    history.sort(newest);
     return store({...a, plans, totals, history});
   }
   function trackedPage(a,page) {
@@ -127,7 +186,12 @@
       const id = name.value.trim(), lists = {...state.lists};
       if (!id || (id !== previous && owns(lists,id))) return notice("اكتب اسمًا جديدًا لهذا القسم.");
       const keys = previous ? [...lists[previous]] : [];
-      if (surah.value && !keys.includes(surah.value + ":1")) keys.push(surah.value + ":1");
+      if (surah.value) {
+        const existing = new Set(keys);
+        for (const key of allKeys) {
+          if (key.startsWith(surah.value+":") && !existing.has(key)) keys.push(key);
+        }
+      }
       if (previous) delete lists[previous];
       if (commit({lists:{...lists,[id]:keys}})) showBookmarks();
     },row(),"primary");
@@ -169,19 +233,22 @@
     const a = data();
     if (store({...a,active:a.active===p.id ? "" : a.active,plans:a.plans.filter(x=>x.id!==p.id)})) back();
   }
+  function planBatches(parent,plans,append){
+    pagedRows(plans,append,parent,24,"goal-batch");
+  }
   function showArchive(back) {
     openPanel("أرشيف الخطط",back,true);
     const archived=data().plans.filter(p=>p.archived);
     if (!archived.length) info("لا توجد خطط مؤرشفة.");
     const refresh=()=>showArchive(back);
-    for (const p of archived) {
+    planBatches(body,archived,p=>{
       title(p.name);
       info(p.kind + " · " + range(p));
       bar("الإنجاز",p.done.length,p.to-p.from+1);
       const actions=row();
       button("استعادة",()=>archivePlan(p,refresh),actions);
       button("حذف",()=>deletePlan(p,refresh),actions);
-    }
+    });
   }
   function goalLine(card,p,allToday) {
     const wrap=element("div"), line=element("div"), actions=element("div");
@@ -238,6 +305,7 @@
     },true);
   }
   let goalTimer;
+  window.cancelGoals=()=>clearTimeout(goalTimer);
   function todayCard(container=body, previous=null) {
     clearTimeout(goalTimer);
     const a=data(), today=completedToday(a);
@@ -249,7 +317,7 @@
     card.append(head);
     const plans=a.plans.filter(p=>!p.archived);
     if (!plans.length) card.append(element("p","أضف وردك الأول للقراءة أو الحفظ أو المراجعة."));
-    for (const p of plans) goalLine(card,p,today);
+    planBatches(card,plans,p=>goalLine(card,p,today));
     button("＋ إضافة خطة",()=>editPlan(null,showMenu),card,"goal-add");
     if (previous) previous.replaceWith(card);
     else container.append(card);
@@ -266,7 +334,7 @@
     button("＋ خطة جديدة", () => editPlan(), row(),"primary");
     if (a.plans.some(p=>p.archived)) button("الأرشيف",()=>showArchive(showPlans),row());
     info("التسميع الكامل للصفحة والقراءة المضافة يحدّثان إنجاز الخطة. يُسجّل التصفح دون إتمام الصفحة.");
-    for (const p of a.plans.filter(x=>!x.archived)) {
+    planBatches(body,a.plans.filter(x=>!x.archived),p=>{
       const active = p.id === a.active;
       title(p.name + (active ? " · نشطة" : ""));
       info(p.kind + " · " + range(p) + " · الصفحات يوميًا " + arabic(p.daily || 1));
@@ -279,7 +347,7 @@
       button("تعديل", () => editPlan(p),line).setAttribute("aria-label","تعديل " + p.name);
       button("أرشفة",()=>archivePlan(p,showPlans),line);
       button("إضافة قراءة", () => manual(p.id,showPlans),row()).setAttribute("aria-label","إضافة قراءة إلى " + p.name);
-    }
+    });
     button("سجل القراءة", showHistory, row());
   }
   function editPlan(old,back=showPlans) {
@@ -301,8 +369,10 @@
       if (!p.name || !p.kind || p.kind.includes("|")) return notice("أدخل اسم الخطة ونوعها دون الرمز | في النوع.");
       if (!valid(p.from) || !valid(p.to) || p.from > p.to) return notice("أدخل نطاق صفحات صحيحًا من ١ إلى ٦٠٤.");
       if (!valid(p.daily) || p.daily>p.to-p.from+1) return notice("أدخل عددًا يوميًا من صفحة واحدة إلى عدد صفحات الخطة.");
-      p.done = (old?.done || []).filter(n => n >= p.from && n <= p.to);
-      if (old && p.done.length < old.done.length && !confirm("سيُستبعد إنجاز الصفحات خارج النطاق الجديد من هذه الخطة. متابعة؟")) return;
+      // The microphone can finish while this form is open. Merge the latest progress.
+      const done = old ? a.plans.find(item=>item.id===old.id)?.done || [] : [];
+      p.done = done.filter(n => n >= p.from && n <= p.to);
+      if (p.done.length < done.length && !confirm("سيُستبعد إنجاز الصفحات خارج النطاق الجديد من هذه الخطة. متابعة؟")) return;
       const plans = old ? a.plans.map(x => x.id === p.id ? p : x) : [p,...a.plans];
       if (store({...a, plans, active:old ? a.active : p.id})) back();
     }, row(),"primary");
@@ -344,7 +414,7 @@
       ["month","آخر شهر"],["year","آخر عام"],["day","يوم محدد"]]);
     const picked = field("اختر اليوم",day(new Date()),"date");
     picked.max = picked.value; picked.min = day(new Date(since(new Date(),"year")));
-    info("تُحفظ التفاصيل لعام وتبقى الإحصائيات بعد ذلك.");
+    info("يضمّ كل ملخّص يومي الصفحات المتتالية ذات التكرار نفسه مع وقت آخر قراءة. تبقى الملخّصات عامًا والإحصائيات بعده.");
     const list = element("div"); list.className = "stack"; body.append(list);
     const fmt = new Intl.DateTimeFormat("ar-IQ",{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     function refresh() {
@@ -357,7 +427,7 @@
       function batch(offset) {
         for (const e of matches.slice(offset,offset+40)) {
           const p = a.plans.find(x=>x.id === e.plan);
-          const label = [fmt.format(e.date),modes[e.mode],e.partial?"جزئي":"",p?.name,e.kind,range(e)].filter(Boolean).join(" · ");
+          const label = [fmt.format(e.date),modes[e.mode],e.partial?"جزئي":"",p?.name,e.kind,range(e),e.count>1?"التكرار "+arabic(e.count):""].filter(Boolean).join(" · ");
           button(label,()=>jump(e.from),list,"entry");
         }
         if (offset+40 < matches.length)
@@ -413,6 +483,6 @@
     draw();
   }
   Object.assign(window,{todayCard,showBookmarks,showPlans,showHistory,showActivity,logVoice,logBrowse,cleanActivity});
-  setTimeout(cleanActivity,0);
+  if(state.activity?.history?.length)setTimeout(cleanActivity,0);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) cleanActivity(); });
 })();

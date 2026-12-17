@@ -29,6 +29,8 @@ internal class Recordings(
     private val message: (String) -> Unit
 ) {
     private val dir = File(activity.filesDir, "recordings")
+    private val ranges = activity.getSharedPreferences("recording-ranges", 0)
+    private val verseKey = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
     private val references = activity.getSharedPreferences("reference-audio", 0)
     @Volatile var currentId = ""
         private set
@@ -38,10 +40,22 @@ internal class Recordings(
     private fun files() = dir.listFiles()?.filter { RECORD.matches(it.name) && it.isFile }
         ?.sortedByDescending { it.name }.orEmpty()
 
+    // Called once after the recording and recognizer have finished. Never
+    // attach a late event to a different session or create orphan metadata.
+    fun saveRange(id: String, first: String, last: String) {
+        if (id.isEmpty() || id != currentId || !verseKey.matches(first) || !verseKey.matches(last)) return
+        if (files().none { it.name.startsWith(id + "_") }) return
+        ranges.edit().putString(id, "$first|$last").apply()
+    }
+
     fun list(): String = JSONArray().apply {
         for (file in files().take(100)) {
+            val id = file.name.substringBefore('_')
+            val position = ranges.getString(id, null)
             put(JSONObject()
-                .put("id", file.name.substringBefore('_'))
+                .put("id", id)
+                .put("first", position?.substringBefore('|'))
+                .put("last", position?.substringAfter('|'))
                 .put("date", file.name.substringBefore('-').toLong())
                 .put("duration", file.nameWithoutExtension.substringAfter('_').toLong()))
         }
@@ -127,7 +141,15 @@ internal class Recordings(
                     }
                     check(tmp.renameTo(complete))
                     // Keep this successful capture even if the phone clock was set backwards.
-                    files().filter { it != complete }.drop(99).forEach { it.delete() }
+                    val older = files().filter { it != complete }
+                    older.drop(99).forEach { it.delete() }
+                    val retained = older.take(99).mapTo(mutableSetOf(id)) { it.name.substringBefore('_') }
+                    val obsolete = ranges.all.keys - retained
+                    if (obsolete.isNotEmpty()) {
+                        val edit = ranges.edit()
+                        obsolete.forEach { edit.remove(it) }
+                        edit.apply()
+                    }
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -197,12 +219,19 @@ internal class Recordings(
 
     private var player: MediaPlayer? = null
     private var clipStop: Job? = null
+    private var pendingOpen: Job? = null
+    private var prepareTimer: Job? = null
 
     fun stopPlayback() {
+        pendingOpen?.cancel()
+        pendingOpen = null
+        prepareTimer?.cancel()
+        prepareTimer = null
         clipStop?.cancel()
         clipStop = null
-        player?.release()
+        val old = player
         player = null
+        old?.release()
     }
 
     fun segment(verse: String, from: Int, to: Int) {
@@ -233,7 +262,7 @@ internal class Recordings(
                     val uri = references.getString(id, null) ?: return message("اختر أولًا ملف تلاوة لهذه الآية.")
                     val start = references.getInt("$id.start",0)
                     val end = references.getInt("$id.end",0)
-                    play(null,start,end) { setDataSource(activity, Uri.parse(uri)) }
+                    openReference(Uri.parse(uri), start, end)
                 }
                 "play", "clip", "share" -> {
                     val file = files().firstOrNull { it.name.substringBefore('_') == id }
@@ -278,40 +307,84 @@ internal class Recordings(
         }
     }
 
-    private fun play(at: Int?, from: Int = 0, to: Int = 0, source: MediaPlayer.() -> Unit) {
-        val media = MediaPlayer()
-        player = media
-        media.setOnCompletionListener { if (it === player) stopPlayback() }
-        media.setOnErrorListener { p, _, _ ->
-            if (p === player) {
-                stopPlayback()
-                message("تعذّر تشغيل الصوت. تحقق من الملف.")
-            }
-            true
+    // A document provider may fetch audio from the cloud. Never query it on the UI
+    // thread. Keep ownership of the descriptor here even if the screen is closed.
+    private fun openReference(uri: Uri, start: Int, end: Int) {
+        val resolver = activity.applicationContext.contentResolver
+        prepareTimer = ui.launch {
+            delay(35000)
+            stopPlayback()
+            message("تأخر فتح التلاوة. تحقق من اتصالك أو جرّب ملفًا محليًا.")
         }
-        media.setOnPreparedListener { p ->
-            if (p !== player) return@setOnPreparedListener
-            if (at == null && to == 0) p.start()
-            else {
-                if (to > p.duration + 500 || (at != null && (at < 0 || at > p.duration + 500))) {
-                    stopPlayback()
-                    message("توقيت المقطع غير متاح.")
-                    return@setOnPreparedListener
-                }
-                p.setOnSeekCompleteListener { ready ->
-                    if (ready === player) {
-                        ready.start()
-                        clipStop = ui.launch {
-                            val finish = if (at != null) at + 2000L else to.toLong()
-                            delay((finish - ready.currentPosition).coerceAtLeast(100))
-                            if (ready === player) stopPlayback()
+        pendingOpen = ui.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(resolver.openAssetFileDescriptor(uri, "r")).use { asset ->
+                        withContext(Dispatchers.Main.immediate) {
+                            ensureActive()
+                            prepareTimer?.cancel()
+                            play(null, start, end) {
+                                if (asset.declaredLength < 0) setDataSource(asset.fileDescriptor)
+                                else setDataSource(asset.fileDescriptor, asset.startOffset, asset.declaredLength)
+                            }
                         }
                     }
                 }
-                p.seekTo(if (at == null) from.toLong() else (at - 4000L).coerceAtLeast(0), MediaPlayer.SEEK_CLOSEST)
+            } catch (failure: Exception) {
+                ensureActive()
+                stopPlayback()
+                message("تعذّر فتح التلاوة. تحقق من الملف أو اختره مجددًا.")
             }
         }
+    }
+
+    private fun play(at: Int?, from: Int = 0, to: Int = 0, source: MediaPlayer.() -> Unit) {
+        val media = MediaPlayer()
+        player = media
+        fun failed(reason: String = "تعذّر تشغيل الصوت. تحقق من الملف.") {
+            if (media !== player) return
+            stopPlayback()
+            message(reason)
+        }
+        fun start() {
+            prepareTimer?.cancel()
+            prepareTimer = null
+            media.start()
+        }
+        media.setOnCompletionListener { if (it === player) stopPlayback() }
+        media.setOnErrorListener { _, _, _ -> failed(); true }
+        media.setOnPreparedListener { p ->
+            if (p !== player) return@setOnPreparedListener
+            try {
+                if (at == null && to == 0) start()
+                else {
+                    val duration = p.duration.toLong()
+                    if (duration <= 0 || from >= duration || to > duration + 500 ||
+                        (at != null && (at < 0 || at > duration + 500))) {
+                        failed("توقيت المقطع غير متاح.")
+                        return@setOnPreparedListener
+                    }
+                    p.setOnSeekCompleteListener { ready ->
+                        if (ready !== player) return@setOnSeekCompleteListener
+                        try {
+                            val finish = if (at != null) at + 2000L else to.toLong()
+                            val remaining = (finish - ready.currentPosition).coerceAtLeast(100)
+                            start()
+                            clipStop = ui.launch {
+                                delay(remaining)
+                                if (ready === player) stopPlayback()
+                            }
+                        } catch (_: IllegalStateException) { failed() }
+                    }
+                    p.seekTo(if (at == null) from.toLong() else (at - 4000L).coerceAtLeast(0), MediaPlayer.SEEK_CLOSEST)
+                }
+            } catch (_: IllegalStateException) { failed() }
+        }
         media.source()
+        prepareTimer = ui.launch {
+            delay(35000)
+            failed("تعذّر تجهيز التسجيل. جرّب ملفًا آخر.")
+        }
         media.prepareAsync()
     }
 }

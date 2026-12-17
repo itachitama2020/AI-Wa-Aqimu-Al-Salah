@@ -17,17 +17,18 @@ fun main() = runBlocking {
             val range = it.requestHeaders.getFirst("Range")
             requests.add(range)
             val mode = it.requestURI.path
-            val start = if (mode=="/ignore" || range==null) 0 else range.substringAfter("=").substringBefore("-").toInt()
+            val ignore = mode=="/ignore" || mode=="/fullInterrupted"
+            val start = if (ignore || range==null) 0 else range.substringAfter("=").substringBefore("-").toInt()
             if (mode=="/limit") {
                 it.sendResponseHeaders(429,-1)
                 return@use
             }
-            val status = if(mode=="/ignore") 200 else 206
+            val status = if(ignore) 200 else 206
             val last = if(status==200) data.lastIndex else range!!.substringAfter("-").toInt()
             val pos = if(mode=="/wrong") start-1 else start
             if(status==206) it.responseHeaders.add("Content-Range","bytes $pos-$last/${data.size}")
             it.sendResponseHeaders(status,(last+1-start).toLong())
-            val bytes = if(mode=="/break" && start==0) 81320 else last+1-start
+            val bytes = if((mode=="/break" && start==0) || mode=="/fullInterrupted") 81320 else last+1-start
             runCatching { it.responseBody.use { out -> out.write(data,start,bytes) } }
         }
     }
@@ -44,6 +45,17 @@ fun main() = runBlocking {
         part.writeBytes(data.copyOf(30201))
         receive("ignore")
         check(part.readBytes().contentEquals(data))
+        part.writeBytes(data.copyOf(190000))
+        val dropped = launch {
+            receiveUpdate(part, data.size.toLong(), {
+                (URI("http://127.0.0.1:${server.address.port}/fullInterrupted")
+                    .toURL().openConnection() as HttpURLConnection).apply { readTimeout=2000 }
+            }, { check(it >= 190000L) }, { _, _ -> cancel() })
+        }
+        dropped.join()
+        check(dropped.isCancelled && part.readBytes().contentEquals(data.copyOf(190000)))
+        receive("resume")
+        check(requests.last()=="bytes=190000-384122" && part.readBytes().contentEquals(data))
         part.writeBytes(data.copyOf(8722))
         for(path in listOf("wrong","limit")) {
             check(runCatching { receive(path) }.exceptionOrNull() is UpdateProblem)

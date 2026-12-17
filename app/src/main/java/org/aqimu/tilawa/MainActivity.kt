@@ -39,11 +39,17 @@ class MainActivity : Activity() {
     private var closing = false
     private var pageLoaded = false
     private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
-    private var updateAction: Job? = null
+    @Volatile private var updateAction: Job? = null
+    @Volatile private var watchingUpdates = false
+    internal fun notifyDownload() {
+        if (watchingUpdates && pageLoaded && !closing && UpdateTransfer.foreground === this)
+            evaluate("window.downloadChanged?.()")
+    }
 
     override fun onResume() {
         super.onResume()
         UpdateTransfer.foreground = this
+        notifyDownload()
         offerUpdate()
     }
 
@@ -65,7 +71,9 @@ class MainActivity : Activity() {
     internal fun offerUpdate() {
         if (!canOfferUpdate() || updateAction?.isActive == true || UpdateTransfer.busy) return
         if (ReaderJobs.pendingInstall(this))
-            updateAction = ReaderJobs.action(this, "install", "", ui, ::message)
+            updateAction = ReaderJobs.action(this, "install", "", ui, ::message).also {
+                it.invokeOnCompletion { runOnUiThread { notifyDownload() } }
+            }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -177,7 +185,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun verseAction(action: String, data: String) {
             if (data.length > 24000) return
             runOnUiThread {
-                if (closing || !started) return@runOnUiThread
+                // The WebView asks for its book list while loading, possibly before onStart.
+                if (closing || (!started && action != "list")) return@runOnUiThread
                 if (action == "play") {
                     if (stop != null || permissionAction != null || startJob?.isCompleted == false ||
                         finishJob?.isCompleted == false) {
@@ -197,14 +206,18 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun options(): String = ReaderJobs.options(this@MainActivity)
-        @JavascriptInterface fun downloadState(): String = UpdateTransfer.state(this@MainActivity)
+        @JavascriptInterface fun watchUpdates(enabled: Boolean) { watchingUpdates = enabled }
+        @JavascriptInterface fun downloadState(): String = UpdateTransfer.state(this@MainActivity, updateAction?.isActive == true)
         @JavascriptInterface fun service(action: String, value: String) {
             runOnUiThread {
                 if (started && !closing) {
                     if (action == "backup" && value in listOf("manual", "auto")) backup(value)
                     else if (action == "check" || action == "install") {
-                        if (updateAction?.isActive != true)
-                            updateAction = ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
+                        if (updateAction?.isActive != true) {
+                            updateAction = ReaderJobs.action(this@MainActivity, action, value, ui, ::message).also {
+                                it.invokeOnCompletion { runOnUiThread { notifyDownload() } }
+                            }
+                        }
                     }
                     else ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
                 }
@@ -213,6 +226,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun recordings(): String = recordings.list()
         @JavascriptInterface fun audioTime(): Int = recordings.elapsed
         @JavascriptInterface fun recordingId(): String = recordings.currentId
+        @JavascriptInterface fun recordingRange(id: String, first: String, last: String) = recordings.saveRange(id, first, last)
         @JavascriptInterface fun segment(key: String, from: Int, to: Int) {
             runOnUiThread {
                 if (started && !closing && stop == null && permissionAction == null &&
@@ -283,6 +297,7 @@ class MainActivity : Activity() {
 
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
         examExited = false
+        recordings.stopPlayback()
         verseTools.stop()
         evaluate("listenState('loading')")
         message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
@@ -320,11 +335,13 @@ class MainActivity : Activity() {
                     stop = {
                         try {
                             mic.stop()
-                            collect.join()
+                            // A stalled event stream must not leave the mic button disabled forever.
+                            if (withTimeoutOrNull(10000L) { collect.join() } == null)
+                                error("event drain timeout")
                         } finally {
                             abandonRecognition = null
-                            session.dispose()
                             collect.cancel()
+                            session.dispose()
                         }
                     }
                     evaluate("listenState('active')")
@@ -360,7 +377,7 @@ class MainActivity : Activity() {
                 if (!examExited) readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
                 evaluate("listenState('idle')")
-                web.post { offerUpdate() }
+                if (!closing) web.post { offerUpdate() }
             }
         }
     }
@@ -406,6 +423,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 78) notifyDownload()
         if (code != 1 || permissionAction == null) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (started) runPermissionAction()

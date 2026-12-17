@@ -28,7 +28,7 @@ const defaults = () => ({
 const parse = (text) => { try { return JSON.parse(text) || {}; } catch (_) { return {}; } };
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const validKey = (key) => owns(Quran.verses, key);
+const validKey = (key) => typeof key==='string' && owns(Quran.verses, key);
 const pageNumber = (value) => Math.max(1, Math.min(604, Math.trunc(Number(value) || 1)));
 
 function normalize(input) {
@@ -66,13 +66,9 @@ function normalize(input) {
       name.length > 0 && name.length <= 50 && Array.isArray(keys))
       .map(([name, keys]) => [name, [...new Set(keys.filter(validKey))]]));
   }
-  if (Array.isArray(input.errors)) result.errors = input.errors.filter((error) =>
-    isRecord(error) && validKey(error.key) && Number.isFinite(error.date))
-    .map((error) => ({
-      id: String(error.id || "").slice(0, 120), key: error.key,
-      kind: String(error.kind || "").slice(0, 120), expected: String(error.expected || "").slice(0, 200),
-      date: error.date, word:error.word, recording:error.recording, at:error.at
-    }));
+  if(Array.isArray(input.errors))result.errors=input.errors
+    .filter(e=>e && validKey(e.key) && Number.isSafeInteger(e.date) && e.date>=0)
+    .sort((a,b)=>a.date-b.date).slice(-ERROR_LIMIT).map(errorSummary);
   if (isRecord(input.tested)) result.tested = Object.fromEntries(Object.entries(input.tested)
     .filter(([page, value]) => /^[1-9][0-9]{0,2}$/.test(page) && Number(page) <= 604 &&
       ["clean", "review"].includes(value)));
@@ -87,6 +83,7 @@ function normalize(input) {
   return result;
 }
 
+let migrateErrors=false;
 let stateReadable = true;
 let state;
 try {
@@ -94,6 +91,7 @@ try {
   const initial = JSON.parse(raw);
   if (!isRecord(initial)) throw Error("reader-state");
   state = normalize(initial);
+  migrateErrors=Array.isArray(initial.errors) && JSON.stringify(initial.errors)!==JSON.stringify(state.errors);
 } catch (_) {
   stateReadable = false;
   state = defaults();
@@ -113,11 +111,16 @@ let gesture;
 let suppressClick = false;
 const allKeys = Object.keys(Quran.verses);
 const ordinals = new Map(allKeys.map((key, index) => [key, index]));
+const chapterSizes=new Map();
+for(const key of allKeys){
+  const [chapter,verse]=key.split(":").map(Number);
+  chapterSizes.set(chapter,Math.max(chapterSizes.get(chapter)||0,verse));
+}
 const pageMap = (edition = state.edition) => edition === "print" ? Quran.madinah : Quran.v4;
 // Index each layout once. Preserve the first page for verses spanning a break.
 const pageIndexes=new WeakMap();
-function pageFor(key){
-  const pages=pageMap();
+function pageFor(key,edition=state.edition){
+  const pages=pageMap(edition);
   if(!pageIndexes.has(pages)){
     const index=new Map();
     for(const [page,keys] of Object.entries(pages)){
@@ -133,7 +136,13 @@ const arabic = (number) => numberFormat.format(Number(number));
 const keyFrom = (word) => word ? word.surah + ":" + word.ayah : null;
 
 function isHidden(){return state.hide;}
-function syncLight(){host?.keepAwake?.(state.awake && (panel.hidden || !!window.exam?.capturing()) && !document.hidden);}
+let lightEnabled=false;
+function syncLight(){
+  const next=state.awake && (panel.hidden || !!window.exam?.capturing()) && !document.hidden;
+  if(lightEnabled===next)return;
+  lightEnabled=next;
+  host?.keepAwake?.(next);
+}
 document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
   if (window.verseUI?.dismiss()) return true;
@@ -145,12 +154,14 @@ function closeOpenPanel() {
 
 // Navigation changes are cheap in memory. Batch the durable Android write
 // during successive swipes and flush it on background or before backup.
-let readerSaveTimer=null;
+let readerSaveTimer=null,unsaved=false;
 function queueReaderSave(){
-  clearTimeout(readerSaveTimer);
-  readerSaveTimer=setTimeout(()=>save(),180);
+  unsaved=true;
+  // A single bounded checkpoint for continuous speech. Explicit saves,
+  // leaving the page, stopping and requesting a backup still flush immediately.
+  if(readerSaveTimer===null)readerSaveTimer=setTimeout(()=>save(),listener==="active"?3000:250);
 }
-function flushReaderSave(){if(readerSaveTimer!==null)save();}
+function flushReaderSave(){return !unsaved || save();}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReaderSave();});
 window.addEventListener("pagehide",flushReaderSave);
 function save(value = state) {
@@ -160,11 +171,13 @@ function save(value = state) {
     return false;
   }
   try {
-    const json = JSON.stringify(value);
+    const json = JSON.stringify({...value,errors:value.errors.slice(-ERROR_LIMIT).map(errorSummary)});
     if (!host) localStorage.setItem("reader", json);
     else if (host.save(json) === false) throw Error("save");
+    unsaved=false;
     return true;
   } catch (_) {
+    if(value===state)unsaved=true;
     readerError("تعذر حفظ التغيير. حاول مرة أخرى.");
     return false;
   }
@@ -176,11 +189,18 @@ function commit(changes) {
   return true;
 }
 function applyBackup(value) {
+  let restored;
+  try{restored=JSON.parse(value);}catch(_){}
+  if(!isRecord(restored) || !Object.keys(restored).length){
+    readerError("تعذّر قراءة بيانات النسخة المستعادة.");
+    return;
+  }
+  clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;
   stateReadable = true;
-  state = normalize(parse(value));
+  state = normalize(restored);
   current = null;
-  liveErrors.clear();
-  resetWords(state.selection || pageMap()[state.page][0], true); cleanActivity(); closeScreen();
+  clearLiveErrors();
+  resetWords(state.selection || pageMap()[state.page][0], true); setTimeout(()=>cleanActivity(true),0); closeScreen();
   render();
   notice("استُعيدت الإعدادات وبيانات القراءة.");
 }
@@ -216,11 +236,28 @@ function button(text, action, parent = body, css = "") {
 function row() {
   const node = element("div"); node.className = "row"; body.append(node); return node;
 }
-let readerFocus;
+let readerFocus,previewTimer;
+function leavePanel(){
+  window.cancelGoals?.();
+  if(window.downloadChanged){
+    host?.watchUpdates?.(false);
+    delete window.downloadChanged;
+  }
+  delete window.backupChanged;
+  delete window.refreshRecordings;
+  clearTimeout(previewTimer);
+  if(panel.dataset.audio==="true"){
+    delete panel.dataset.audio;
+    if(listener==="idle")host?.audio?.("stop","",0);
+  }
+}
+
 function closeScreen() {
   window.exam?.leave();
   if (panel.hidden) return;
+  leavePanel();
   panel.hidden = true;
+  syncReadingClock();
   body.replaceChildren();
   clearTimeout(statusTimer);
   document.body.classList.remove("in-settings");
@@ -229,16 +266,22 @@ function closeScreen() {
   if (readerFocus?.isConnected) readerFocus.focus({preventScroll:true});
   // The page might have changed while a settings screen was visible.
   const displayed=reader.querySelector("svg");
-  if(displayed?.dataset.page===String(state.page))fitPage(displayed);
+  if(displayed?.dataset.page===String(state.page)){
+    fitPage(displayed);
+    paint();
+  }
 }
 function openPanel(title, back = null) {
   window.exam?.leave();
+  leavePanel();
   cancelPageGesture();
   window.verseUI?.stop();
   window.verseUI?.dismiss();
   if (panel.hidden) readerFocus = document.activeElement;
   clearTimeout(statusTimer);
   panel.hidden = false;
+  clearTimeout(warmTimer);
+  syncReadingClock();
   panel.classList.remove("navigator");
   document.body.classList.add("in-settings");
   const heading = get("panelTitle");
@@ -316,6 +359,7 @@ function pageDirectory(){
 }
 function warmPages(directory,page){
   clearTimeout(warmTimer);
+  if(!panel.hidden || document.hidden)return;
   warmTimer=setTimeout(()=>{
     if(!panel.hidden || document.hidden || page!==state.page)return;
     const targets=[page+1,page-1].filter(p=>p>=1 && p<=604).map(p=>pagePath(directory,p));
@@ -461,19 +505,27 @@ function listPicker(key, back) {
   }, row(), "primary");
 }
 // Bound synchronous DOM work even for thousands of saved verses.
-function pagedRows(items,append){
+function pagedRows(items,append,parent=body,limit=40,css=""){
   let cursor=0;
-  const more=button("عرض المزيد",next);
-  function next(){
-    const end=Math.min(cursor+40,items.length);
-    while(cursor<end){
-      const last=body.lastChild;
-      append(items[cursor++]);
-      if(last!==body.lastChild)body.insertBefore(body.lastChild,more);
-    }
-    if(cursor===items.length)more.remove();
+  function appendBatch(){
+    const end=Math.min(cursor+limit,items.length);
+    while(cursor<end)append(items[cursor++]);
   }
-  next();
+  appendBatch();
+  if(cursor===items.length)return;
+  const more=button("عرض المزيد",()=>{
+    const tail=parent.lastElementChild;
+    appendBatch();
+    const first=tail.nextElementSibling;
+    // Keep subsequent sections after the newly appended batch.
+    while(tail.nextElementSibling)parent.insertBefore(tail.nextElementSibling,more);
+    if(cursor===items.length)more.remove();
+    if(first){
+      const target=first.matches("button,h3")?first:first.querySelector("button");
+      if(target?.matches("h3"))target.tabIndex=-1;
+      target?.focus();
+    }
+  },parent,css);
 }
 function showMarks() { showBookmarks(); }
 function showList(name, keys) {
@@ -541,7 +593,7 @@ function showPage() {
   field.placeholder = "رقم الصفحة من ١ إلى ٦٠٤"; field.setAttribute("aria-label","رقم الصفحة");
   field.pattern="[0-9٠-٩۰-۹]*";
   body.append(field);
-  let previewTimer;
+
   function submitPage() {
     const n = Number(field.value);
     if (n >= 1 && n <= 604) {
@@ -566,7 +618,7 @@ function showPage() {
     clearTimeout(previewTimer);
     const target=Number(q);
     if(target>=1 && target<=604)previewTimer=setTimeout(()=>{
-      if(!field.isConnected || panel.hidden || field.value!==q)return;
+      if(document.hidden || !field.isConnected || panel.hidden || field.value!==q)return;
       const file=pagePath(pageDirectory(),target);
       if(!readyPages.has(file))loadSource(file);
     },100);
@@ -609,7 +661,12 @@ function choice(label, choices, selected, change) {
   for (const [id, name] of Object.entries(choices)) {
     const option = element("option", name); option.value = id; select.append(option);
   }
-  select.value = selected; select.onchange = () => change(select.value); body.append(select);
+  select.value = selected;
+  select.onchange=()=>{
+    if(change(select.value)===false)select.value=selected;
+    else selected=select.value;
+  };
+  body.append(select);
 }
 function showSettings() {
   openPanel("الإعدادات",null,true);
@@ -656,7 +713,7 @@ function showSettings() {
   help.setAttribute("aria-label","عن التلوين وفحص النطق");
   help.setAttribute("aria-expanded","false");help.setAttribute("aria-controls",helpText.id);
   body.append(helpText);
-  choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(commit({ui}))refreshLabels();});
+  choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
   body.append(element("h3","خلفية المصحف"));
   const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
   for(const [theme,label] of Object.entries(themes)){
@@ -669,14 +726,17 @@ function showSettings() {
   }
   choice("طبعة المصحف", editions, state.edition, (value) => {
     const key = state.selection || pageMap()[state.page][0];
-    state.edition = value; state.page = pageFor(key); save(); render();
+    if(!commit({edition:value,page:pageFor(key,value)}))return false;
+    render();
   });
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
-    if(commit({weight})) refreshLabels();
+    if(!commit({weight}))return false;
+    refreshLabels();
   });
   choice("تباعد أسطر طبعة الكلمات",{auto:"يتكيّف مع مساحة الشاشة",fixed:"الأصلي"},state.spacing?"auto":"fixed",mode=>{
-    if(commit({spacing:mode==="auto"}))fitPage(reader.querySelector("svg"));
+    if(!commit({spacing:mode==="auto"}))return false;
+    fitPage(reader.querySelector("svg"));
   });
   body.append(element("p","يُحفظ التباعد الأصلي في رسم حفص الموحّد. فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
   body.append(element("p", "التسميع عبر Tilawa. نتائج النطق للمراجعة مع معلّم. يجري التعرف محليًا بعد تنزيل النموذج أول مرة."));
@@ -686,7 +746,10 @@ function backup(action) {
     notice("أوقف التسميع أولًا لاستخدام النسخ والاستعادة.");
     return;
   }
-  flushReaderSave();
+  if(action==="upload" && (!stateReadable || !flushReaderSave())){
+    notice("تعذّر حفظ آخر التغييرات. لم تُرفع نسخة قديمة.");
+    return;
+  }
   host?.backup(action);
 }
 function modeSwitch(label,auto,change){
@@ -730,7 +793,11 @@ function showBackups() {
   const prefs=parse(host?.options?.());
   const draw=modeSwitch("طريقة النسخ",prefs.backup==="auto",value=>{
     if(listener!=="idle"){draw(parse(host?.options?.()).backup==="auto");notice("أوقف التسميع أولًا.");return;}
-    flushReaderSave();
+    if(value && (!stateReadable || !flushReaderSave())){
+      draw(parse(host?.options?.()).backup==="auto");
+      notice("تعذّر حفظ آخر التغييرات. أعد المحاولة بعد معالجة مشكلة الحفظ.");
+      return;
+    }
     host?.service("backup",value?"auto":"manual");
   });
   const date=element("p");date.id="lastBackup";date.setAttribute("role","status");
@@ -755,7 +822,10 @@ function showSharing(){
 function showUpdates(){
   openPanel("تحديثات التطبيق",showSettings,true);
   const prefs=parse(host?.options?.());
-  const check=button("تحديث",()=>host?.service("check",""),row(),"primary download-action");
+  const check=button("تحديث",()=>{
+    check.disabled=true;
+    host?.service("check","");
+  },row(),"primary download-action");
   check.insertAdjacentHTML("beforeend",'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>');
   const notify=element("label","تنبيه عند توفر تحديث");
   notify.className="feedback-option";
@@ -781,7 +851,7 @@ function showUpdates(){
   const alerts=button("تفعيل إشعارات التنزيل",()=>host?.service("notifications",""),row());
   body.append(element("p","يستمر التنزيل في الخلفية ويُستأنف عند انقطاع الشبكة. بعد التحقق من الملف، تفتح شاشة التثبيت عند وجود التطبيق في الواجهة. وافق إذا طلب أندرويد ذلك. الفحص التلقائي والتنبيه مجدولان كل ١٢ ساعة. التنزيل التلقائي عبر شبكة غير محدودة."));
   function refreshDownload(){
-    if(panel.hidden || !status.isConnected)return;
+    if(document.hidden || panel.hidden || !status.isConnected)return;
     const info=parse(host?.downloadState?.());
     const active=info.percent>=0;
     const text=active?info.retrying || (info.percent===100?"جارٍ التحقق من الملف…":"جارٍ التنزيل في الخلفية"):
@@ -793,36 +863,63 @@ function showUpdates(){
     status.hidden=!text;
     progress.hidden=!active;
     if(active)progress.value=info.percent;
-    check.disabled=active;
+    check.disabled=active || info.checking===true;
     check.dataset.ready=String(!!info.ready);
     note.hidden=alerts.parentElement.hidden=info.visible!==false;
-    setTimeout(refreshDownload,1000);
   }
+  window.downloadChanged=refreshDownload;
+  host?.watchUpdates?.(true);
   refreshDownload();
+}
+let recordingPosition=null;
+function rememberRecording(first,last){
+  if(!recordingPosition || !validKey(last))return;
+  recordingPosition.first ||= validKey(first)?first:last;
+  recordingPosition.last=last;
+}
+function recordingLabel(item,date){
+  const when=date.toLocaleDateString("ar-IQ",{year:"numeric",month:"short",day:"numeric"});
+  if(!validKey(item.first)||!validKey(item.last))return when;
+  const label=key=>{
+    const [s,a]=key.split(":");
+    return Quran.chapters[s].replace(/^\S+\s+/u,"")+" "+arabic(a);
+  };
+  return when+" · "+label(item.first)+(item.first===item.last?"":" إلى "+label(item.last));
 }
 function showRecordings(){
   openPanel("التسجيلات الصوتية",showMenu);
+  panel.dataset.audio="true";
   body.append(element("p","تُحفظ آخر ١٠٠ جلسة على هذا الجهاز فقط."));
   const day=element("input");day.type="date";day.setAttribute("aria-label","يوم التسجيل");body.append(day);
   button("إيقاف التشغيل",()=>host?.audio("stop","",0),row());
   const list=element("div");body.append(list);
   day.onchange=()=>{
     list.replaceChildren();
-    for(const item of JSON.parse(host?.recordings?.()||"[]")){
+    let recordings;
+    try{recordings=JSON.parse(host?.recordings?.()||"[]");}catch(_){}
+    if(!Array.isArray(recordings)){
+      list.append(element("p","تعذّر قراءة قائمة التسجيلات. أعد فتحها للمحاولة."));
+      return;
+    }
+    for(const item of recordings){
+      if(!item?.id || !Number.isFinite(item.duration) || !Number.isFinite(item.date))continue;
       const date=new Date(item.date);
+      if(!Number.isFinite(date.getTime()))continue;
       if(day.value && day.value!==new Date(item.date-date.getTimezoneOffset()*60000).toISOString().slice(0,10)) continue;
-      list.append(element("h3",date.toLocaleString("ar-IQ")+" · "+arabic(Math.round(item.duration/1000))+" ث"));
+      list.append(element("h3",recordingLabel(item,date)));
       const line=element("div");line.className="row";list.append(line);
       button("تشغيل",()=>host.audio("play",item.id,0),line);
       button("مشاركة",()=>host.audio("share",item.id,0),line);
     }
     if(!list.childElementCount)list.append(element("p","لا توجد تسجيلات هنا."));
-  };day.onchange();
+  };
+  window.refreshRecordings=day.onchange;
+  day.onchange();
 }
 const types = {wrong_word:"كلمة خاطئة",omitted_word:"كلمة متروكة",skipped_passage:"تجاوز مقطع",added_word:"كلمة زائدة", omission: "تجاوز", insertion: "زيادة", substitution: "استبدال" };
 function describeError(error) {
   const kind = types[error.kind] || "ملاحظة تسميع";
-  return kind + (error.expected ? " · المتوقع " + error.expected : "");
+  return kind+(error.word?" · الكلمة "+arabic(error.word):"");
 }
 function showStats() {
   openPanel("تقدّم القراءة والحفظ",showMenu);
@@ -845,12 +942,14 @@ function showStats() {
     cell.setAttribute("aria-label", "صفحة " + arabic(page) + "، " + status);
   }
 }
-function showErrors(offset = 0) {
+function showErrors() {
   openPanel("متتبع الأخطاء", showMenu);
+  panel.dataset.audio="true";
   button("إيقاف الصوت",()=>host?.audio("stop","",0),row());
-  if (!state.errors.length) body.append(element("p", "سيظهر هنا ما يرصد المحرك أثناء التسميع."));
+  body.append(element("p","يُحفظ ملخّص آخر ١٠ أخطاء مؤكدة فقط، دون نصّ التلاوة."));
+  if (!state.errors.length) body.append(element("p", "لا توجد أخطاء محفوظة."));
   const history = state.errors.slice().reverse();
-  for (const error of history.slice(offset, offset + 60)) {
+  for (const error of history) {
     const line = row();
     button(verseLabel(error.key) + " · " + describeError(error), () => selectVerse(error.key), line, "entry");
     if(error.recording){
@@ -859,7 +958,8 @@ function showErrors(offset = 0) {
       button("اختيار تلاوة الآية من ملف",()=>host.audio("import",error.key,0),controls);
       button("سماع التلاوة المقارنة",()=>host.audio("reference",error.key,0),controls);
       button("تحديد موضع المقارنة",()=>{
-        openPanel("مقطع التلاوة · "+verseLabel(error.key),()=>showErrors(offset));
+        openPanel("مقطع التلاوة · "+verseLabel(error.key),showErrors);
+        panel.dataset.audio="true";
         body.append(element("p","لملف سورة كاملة، حدّد ثانية بداية المقطع المطابق ونهايته. اتركهما فارغين لسماع الملف كاملًا."));
         const fields=["البداية بالثواني","النهاية بالثواني"].map(label=>{
           const input=element("input");input.inputMode="numeric";input.placeholder=label;input.setAttribute("aria-label",label);
@@ -874,13 +974,11 @@ function showErrors(offset = 0) {
     }
     const remove = button("حذف", () => {
       const errors = state.errors.filter((entry) => entry !== error);
-      if (commit({errors})) showErrors(Math.min(offset, Math.max(0, errors.length - 1)));
+      if (commit({errors})) showErrors();
     }, line);
     remove.setAttribute("aria-label", "حذف " + describeError(error) + "، " + verseLabel(error.key));
   }
-  const navigation = row();
-  if (offset > 0) button("أحدث", () => showErrors(Math.max(0, offset - 60)), navigation);
-  if (history.length > offset + 60) button("أقدم", () => showErrors(offset + 60), navigation);
+
 }
 let readerOrigin=null;
 function start(key, free = false) {
@@ -891,13 +989,13 @@ function start(key, free = false) {
   }
   window.verseUI?.stop();
   const [surah, ayah] = key.split(":").map(Number);
-  const last = allKeys.filter((item) => item.startsWith(surah + ":")).length;
+  const last = chapterSizes.get(surah);
   readerOrigin={page:state.page,selection:state.selection};
   visited = new Set();
   if (!free) resetWords(key);
   else {
     // Session evidence is temporary. The reading position and hints survive a pause.
-    liveErrors.clear();
+    clearLiveErrors();
     practiceWords.pending.clear();
     practiceWords.evidence.clear();
     practiceWords.correct.clear();
@@ -910,6 +1008,15 @@ function start(key, free = false) {
   host.start(surah, ayah, last, state.pronunciation,free);
 }
 function listenState(value) {
+  if(value==="active" && !recordingPosition && host?.recordingRange){
+    const id=host.recordingId();
+    if(id)recordingPosition={id};
+  }else if(value==="idle" && recordingPosition){
+    const {id,first,last}=recordingPosition;
+    recordingPosition=null;
+    if(first && last)host.recordingRange(id,first,last);
+    window.refreshRecordings?.();
+  }
   const testing=!!window.exam?.capturing();
   let returned=false;
   if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
@@ -927,7 +1034,7 @@ function listenState(value) {
     state.page=readerOrigin.page;state.selection=readerOrigin.selection;
     pageSince=Date.now();lastBrowse=null;
     readerOrigin=null;
-    liveErrors.clear();
+    clearLiveErrors();
     for(const field of ["correct","pending","baseline","evidence"])practiceWords[field].clear();
     practiceWords.gap=null;
     save();
@@ -1092,15 +1199,35 @@ get("mic").onclick = () => {
   else start(state.selection || pageMap()[state.page][0],true);
 };
 let lastBrowse=null, pageSince=Date.now();
-setInterval(() => {
-  if (!document.hidden && panel.hidden && stateReadable) {
-    if(listener==="idle" && !isHidden() && Date.now()-pageSince>=12000 && lastBrowse!==state.page){logBrowse(state.page);lastBrowse=state.page;}
-    state.readingSeconds += 15;
-    if (listener === "active") state.listeningSeconds += 15;
-    save();
+let readingTimer=null;
+function syncReadingClock(){
+  const visible=!document.hidden && panel.hidden && stateReadable;
+  if(!visible){
+    clearInterval(readingTimer);readingTimer=null;
+    pageSince=Date.now();
+    return;
   }
-}, 15000);
+  if(readingTimer!==null)return;
+  pageSince=Date.now();
+  readingTimer=setInterval(()=>{
+    if(reader.getAttribute("aria-busy") || !reader.querySelector("svg"))return;
+    state.readingSeconds+=15;
+    if(listener==="active")state.listeningSeconds+=15;
+    unsaved=true;
+    if(listener==="idle" && !isHidden() && Date.now()-pageSince>=12000 && lastBrowse!==state.page){
+      if(logBrowse(state.page))lastBrowse=state.page;
+    }
+  },15000);
+}
+document.addEventListener("visibilitychange",()=>{
+  syncReadingClock();
+  if(document.hidden){
+    cancelPageGesture();clearTimeout(warmTimer);clearTimeout(previewTimer);
+  }else window.downloadChanged?.();
+});
+syncReadingClock();
 setupReview();
 resetWords(state.selection||pageMap()[state.page][0], true);
 render();
+if(migrateErrors)queueReaderSave();
 if (!stateReadable) readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");

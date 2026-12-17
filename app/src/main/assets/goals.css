@@ -23,3 +23,6 @@
 .today-card .goal-add{border-top:1px solid var(--trim);border-radius:0;width:100%}
 .today-card button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .today-card .goal-open[aria-current=true] .goal-name::before{content:"";display:inline-block;width:.48em;height:.48em;margin-inline-end:.4em;vertical-align:middle;background:var(--accent);border-radius:50%}
+#panelBody label[hidden]{display:none}
+#panelBody .goal-batch{width:100%;font-weight:600}
+.today-card .goal-batch{color:inherit}

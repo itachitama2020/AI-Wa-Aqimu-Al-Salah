@@ -58,7 +58,8 @@
     shell.append(hero);
     if(listener!=="idle" && !window.exam?.capturing()){shell.append(element("p","أوقف التسميع في المصحف أولًا ثم عد إلى الاختبار."));return;}
     const list=element("div");list.className="exam-list";shell.append(list);
-    for(const group of [...groups].sort((a,b)=>Number(b.id===active)-Number(a.id===active))){
+    const sorted=[...groups].sort((a,b)=>Number(b.id===active)-Number(a.id===active));
+    function appendGroup(group){
       const line=element("div");line.className="exam-item";list.append(line);
       const choose=button("",()=>{
         if(listener!=="idle" && !window.exam?.capturing())return;
@@ -69,6 +70,7 @@
       hold(choose,()=>editGroup(group));
       button("تعديل",()=>editGroup(group),line).setAttribute("aria-label","تعديل "+group.name);
     }
+    pagedRows(sorted,appendGroup,list,24,"exam-more");
     const dock=element("div");dock.className="exam-group-dock";shell.append(dock);
     button("＋",addReviewGroup,dock,"exam-add").setAttribute("aria-label","إضافة مجموعة جديدة");
   }

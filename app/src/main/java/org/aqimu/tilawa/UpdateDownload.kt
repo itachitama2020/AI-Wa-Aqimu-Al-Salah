@@ -49,7 +49,7 @@ internal suspend fun receiveUpdate(
             val code = conn.responseCode
             val append = code == 206
             val end = when (code) {
-                200 -> size // No range support: truncate only after opening a valid response.
+                200 -> size // No range support: replay from byte zero without truncating a good prefix.
                 206 -> {
                     val header = conn.getHeaderField("Content-Range").orEmpty()
                     val range = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matchEntire(header)
@@ -72,8 +72,12 @@ internal suspend fun receiveUpdate(
             val free = part.parentFile!!.usableSpace + if (append) 0L else offset
             if (free < needed) throw UpdateProblem("مساحة التخزين غير كافية. أفرغ ${(needed-free)/1_000_000+1} م.ب. إضافية.")
             conn.inputStream.use { input ->
-                if (append && part.length() != offset) throw IOException("Partial changed")
-                FileOutputStream(part, append).use { output ->
+                if (part.length() != offset) throw IOException("Partial changed")
+                // A server may ignore Range, then drop the replacement stream before
+                // reaching our saved offset. Keep the existing suffix in that case.
+                // Final SHA-256 and APK signature checks still run on the entire file.
+                RandomAccessFile(part, "rw").use { output ->
+                    output.seek(count)
                     val job = currentCoroutineContext()
                     while (count < end) {
                         job.ensureActive()
@@ -82,7 +86,7 @@ internal suspend fun receiveUpdate(
                         if (count + n > end) throw UpdateProblem("تجاوز حجم التنزيل الحجم المتوقع.")
                         output.write(buffer, 0, n)
                         count += n
-                        progress(count)
+                        if (count > offset) progress(count)
                     }
                 }
             }

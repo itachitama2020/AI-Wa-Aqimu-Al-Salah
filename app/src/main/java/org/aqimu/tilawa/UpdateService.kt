@@ -71,9 +71,11 @@ internal object UpdateTransfer {
     @Volatile private var failure = ""
     @Volatile private var retrying = ""
 
-    fun state(c: Context): String {
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private fun changed() { main.post { foreground?.notifyDownload() } }
+    fun state(c: Context, checking: Boolean): String {
         val nm = c.getSystemService(NotificationManager::class.java)
-        return JSONObject().put("percent", percent).put("amount", amount).put("failed", failure.isNotEmpty())
+        return JSONObject().put("checking", checking).put("percent", percent).put("amount", amount).put("failed", failure.isNotEmpty())
             .put("reason",failure).put("retrying",retrying)
             .put("ready", if (busy) "" else ReaderJobs.ready(c)?.tag ?: "")
             .put("visible", nm.areNotificationsEnabled() &&
@@ -108,6 +110,7 @@ internal object UpdateTransfer {
         retrying = ""
         amount = ""
         percent = 0
+        changed()
         try {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "تنزيل التحديثات", NotificationManager.IMPORTANCE_LOW))
             nm.cancel(RESULT)
@@ -122,6 +125,7 @@ internal object UpdateTransfer {
             withContext(Dispatchers.IO) {
                 ReaderJobs.download(c, r, { attempt, reason ->
                     retrying = "$reason إعادة المحاولة $attempt من 3…"
+                    changed()
                 }) { bytes ->
                     if (bytes > 0) retrying = ""
                     val value = (bytes * 100 / r.size).toInt()
@@ -132,6 +136,7 @@ internal object UpdateTransfer {
                     amount = if (bytes < 1000000) String.format(locale, "%d ك.ب. من %.1f م.ب.", bytes / 1000, r.size / 1e6)
                         else String.format(locale, "%.1f من %.1f م.ب.", bytes / 1e6, r.size / 1e6)
                     percent = value
+                    changed()
                     val title = if (value == 100) "اكتمل التنزيل، جارٍ التحقق…"
                         else String.format(locale, "تنزيل التحديث %s · %d٪", r.tag, value)
                     runCatching {
@@ -155,6 +160,7 @@ internal object UpdateTransfer {
                 retrying = ""
                 percent = -1
                 claimed.set(false)
+                changed()
             }
         }
         withContext(Dispatchers.Main.immediate) {

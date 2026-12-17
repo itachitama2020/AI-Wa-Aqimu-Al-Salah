@@ -28,5 +28,11 @@ fun main() {
     check(key(update = "notify") != key())
     check(key(update = "auto") != key())
     check(key(backup = "manual") != key())
-    println("Passed: 96 backup windows, 2 update windows, duplicate suppression, clock rollback and change detection")
+    check(SchedulePolicy.pauseAfterRestore("A", "B", "auto"))
+    check(SchedulePolicy.pauseAfterRestore("A", null, null))
+    check(SchedulePolicy.pauseAfterRestore("A", "A", "manual"))
+    check(!SchedulePolicy.pauseAfterRestore("A", "A", "auto"))
+    check(!SchedulePolicy.pauseAfterRestore("A", "A", null))
+    check(!SchedulePolicy.pauseAfterRestore(null, "A", "auto"))
+    println("Passed: backup/update windows, duplicates, clock rollback, change detection and Drive restore account isolation")
 }

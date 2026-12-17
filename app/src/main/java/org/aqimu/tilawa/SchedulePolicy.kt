@@ -12,6 +12,10 @@ internal object SchedulePolicy {
         previous <= 0 || previous - now >= period ||
             (now / period != previous / period && now - previous >= period - 60_000L)
 
+    // Restoring cannot authorize an account, and a missing source identity fails closed.
+    fun pauseAfterRestore(currentOwner: String?, sourceOwner: String?, savedMode: String?): Boolean =
+        currentOwner != null && (currentOwner != sourceOwner || savedMode == "manual")
+
     // Never hash savedAt, account identity or temporary download status.
     fun fingerprint(reader: String, update: String, backup: String): String {
         val hash = MessageDigest.getInstance("SHA-256")

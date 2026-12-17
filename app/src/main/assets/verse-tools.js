@@ -28,9 +28,18 @@
     if(kind!=="playing")requests.delete(id);
     receive?.(kind,value);
   };
-  native("list",{},(kind,ids)=>{
-    if(kind==="list")for(const name of ids.split(","))if(owns(names,name))available.add(name);
-  });
+  let booksLoaded=false;
+  function loadBooks(container,done){
+    native("list",{},(kind,ids)=>{
+      if(kind==="list"){
+        booksLoaded=true;
+        for(const name of ids.split(","))if(owns(names,name))available.add(name);
+      }
+      if(!container.isConnected)return;
+      if(booksLoaded)done();
+      else container.textContent="تعذّر فتح قائمة التفاسير. أعد المحاولة.";
+    });
+  }
   // Work in page coordinates so selection follows zoom without allocating a
   // target per word. Do the geometry pass only on a hold or selection edit.
   function lineRuns(svg){
@@ -268,6 +277,10 @@
   }
   function library(){
     openPanel("التفسير ومعاني الكلمات",showSettings);
+    if(!booksLoaded){
+      const wait=element("p","جارٍ فتح الكتب…");
+      body.append(wait);loadBooks(wait,library);return;
+    }
     body.append(element("p","اختر كتابًا لتنزيله والرجوع إليه دون إنترنت. المصدر الموسوعة القرآنية · quranpedia.net"));
     const entries=new Map();
     function refreshBooks(){
@@ -287,6 +300,10 @@
   function commentary(key,source=available.has(state.commentary)?state.commentary:
     available.values().next().value || state.commentary){
     const box=card("تفسير الآية","commentary-card");
+    if(!booksLoaded){
+      const wait=element("p","جارٍ فتح الكتب…");
+      box.append(wait);loadBooks(wait,()=>commentary(key));return;
+    }
     const select=element("select");select.setAttribute("aria-label","كتاب التفسير");
     for(const [id,label] of Object.entries(names))select.add(new Option(label+(available.has(id)?"":" · تنزيل"),id));
     select.value=source;

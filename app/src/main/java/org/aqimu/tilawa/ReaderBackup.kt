@@ -35,10 +35,12 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
     }
 
     fun merge(current: JSONObject, imported: JSONObject): String {
-        if (imported.has("page")) {
+        // Older snapshots may contain a page but no preferences for experimental
+        // features. Keep local choices instead of resetting unrelated switches.
+        if (imported.has("pronunciation") && !imported.has("speechDefaults"))
             current.remove("speechDefaults")
-            current.remove("colorReading")
-            current.remove("colorOmissions")
+        if (imported.has("page")) {
+            if (current.opt("page") != imported.opt("page")) current.remove("selection")
             current.remove("lastWord")
             current.remove("hintFrom")
             current.remove("shownThrough")
@@ -78,7 +80,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "lists" -> record(value, strict) { name, verses ->
                     if (name.isNotBlank() && name.length <= 50) array(verses, strict, ::verse) else null
                 }
-                "errors" -> array(value, strict, ::error)
+                "errors" -> recentErrors(value, strict)
                 "tested" -> record(value, strict) { page, status ->
                     val number = page.toIntOrNull()
                     if (number != null && number in 1..604 && page == number.toString())
@@ -95,15 +97,32 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
 
     private fun verse(value: Any?): String? = (value as? String)?.takeIf(isVerse)
 
+    // Keep only ten summaries even when importing a large legacy archive.
+    // Equal timestamps retain their original order.
+    private fun recentErrors(value: Any, strict: Boolean): JSONArray? {
+        val items = value as? JSONArray ?: return null
+        val recent = mutableListOf<JSONObject>()
+        for (i in 0 until items.length()) {
+            val item = error(items.get(i))
+            require(!strict || item != null)
+            if (item == null) continue
+            val date = item.getLong("date")
+            val at = recent.indexOfFirst { it.getLong("date") > date }
+            if (at < 0) recent.add(item) else recent.add(at, item)
+            if (recent.size > 10) recent.removeAt(0)
+        }
+        return JSONArray(recent)
+    }
+
+    private val kinds = setOf("wrong_word", "omitted_word", "skipped_passage", "added_word",
+        "omission", "insertion", "substitution")
+
     private fun error(value: Any?): JSONObject? {
         val item = value as? JSONObject ?: return null
         val key = verse(item.opt("key")) ?: return null
         val date = integer(item.opt("date"), wholeNumbers) ?: return null
-        val id = optionalErrorText(item, "id", 120) ?: return null
-        val kind = optionalErrorText(item, "kind", 120) ?: return null
-        val expected = optionalErrorText(item, "expected", 200) ?: return null
-        return JSONObject().put("key", key).put("date", date)
-            .put("id", id).put("kind", kind).put("expected", expected).apply {
+        val kind = item.optString("kind").takeIf { it in kinds } ?: "other"
+        return JSONObject().put("key", key).put("date", date).put("kind", kind).apply {
                 integer(item.opt("word"), 1L..500L)?.let { put("word", it) }
                 val recording = item.optString("recording")
                 if (recording.matches(Regex("[0-9]{13}-[a-f0-9]{32}"))) {
@@ -153,6 +172,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                     put("name", requireNotNull(boundedText(item.get("name"), 60)))
                     put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
                 } else {
+                    if (item.has("count")) put("count", requireNotNull(integer(item.opt("count"), 1L..9_007_199_254_740_991L)))
                     if (item.has("partial")) put("partial", item.get("partial") as Boolean)
                     put("date", requireNotNull(integer(item.opt("date"), 0L..253402300799999L)))
                     put("mode", requireNotNull(choice(item.get("mode"), mode)))
@@ -167,12 +187,6 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
             .put("totals", requireNotNull(record(data.opt("totals") ?: JSONObject(), true) { name, count ->
                 if (bucket.matches(name)) integer(count, wholeNumbers) else null
             }))
-    }
-
-    private fun optionalErrorText(item: JSONObject, key: String, max: Int): String? {
-        val value = item.opt(key)
-        if (value == null || value === JSONObject.NULL) return ""
-        return (value as? String)?.take(max)
     }
 
     private fun array(value: Any, strict: Boolean, map: (Any) -> Any?): JSONArray? {

@@ -216,6 +216,8 @@
       if(end===undefined && from!==undefined && ordinal(best.word)>hi)end=q.tokens.length-1;
     }
     if(e.state==="locked" && !e.hold && !e.spanHold && end>=q.prompt){
+      const begin=credible && from<=end ? Math.max(from,q.prompt) : end;
+      rememberRecording(q.tokens[begin].key,q.tokens[end].key);
       // Position spans are provisional tracking evidence. Only a confirmed
       // checker event costs a word, even when the recognizer revises a span.
       if(credible && from<=end){

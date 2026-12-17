@@ -74,6 +74,9 @@ class Backups(
             }
             Files.move(temporary.toPath(), readerFile.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            // The legacy fallback can contain full error transcripts. Only retire
+            // that key once the replacement state is durable.
+            if (preferences.contains("data")) preferences.edit().remove("data").apply()
         } finally {
             temporary.delete()
         }
@@ -139,8 +142,8 @@ class Backups(
                 val owner = drive.owner()
                 val data = snapshot(action == "auto")
                 drive.upload(data.pack(archive))
+                ReaderJobs.cloudSaved(activity, owner, data.fingerprint, switchingAccount = action == "auto")
                 if (action == "auto") ReaderJobs.enableCloud(activity, owner)
-                ReaderJobs.cloudSaved(activity, owner, data.fingerprint)
             }
             null
         }
@@ -169,7 +172,12 @@ class Backups(
                     .create()
                 dialog.setOnDismissListener {
                     busy = false
-                    chosen?.let { snapshot -> transfer { archive.unpack(drive.download(snapshot.id)) } } ?: changed()
+                    chosen?.let { snapshot ->
+                        transfer {
+                            val sourceOwner = if (ReaderJobs.cloudOwner(activity) == null) null else drive.owner()
+                            RestoreCandidate(archive.unpack(drive.download(snapshot.id)), sourceOwner)
+                        }
+                    } ?: changed()
                 }
                 dialog.show()
                 showing = true
@@ -194,7 +202,9 @@ class Backups(
         message(error)
     }
 
-    private fun transfer(action: () -> JSONObject?) {
+    private data class RestoreCandidate(val data: JSONObject, val owner: String?)
+
+    private fun transfer(action: () -> RestoreCandidate?) {
         if (busy) return
         busy = true
         ui.launch {
@@ -223,11 +233,11 @@ class Backups(
         }
     }
 
-    private fun confirmRestore(imported: JSONObject) {
+    private fun confirmRestore(imported: RestoreCandidate) {
         var confirmed = false
         val dialog = AlertDialog.Builder(activity)
             .setTitle("استعادة النسخة")
-            .setMessage("ستُستبدل الإعدادات وبيانات القراءة الموجودة في الملف بما فيها وضع التحديث. لن يُفعّل النسخ السحابي تلقائيًا من ملف. تبقى الحقول الغائبة كما هي.")
+            .setMessage("ستُستبدل الإعدادات وبيانات القراءة الموجودة في الملف بما فيها وضع التحديث. تبقى الحقول الغائبة كما هي. لن يُفعّل النسخ التلقائي من ملف، وسيتوقف إذا كان حساب الاستعادة مختلفًا عن حساب النسخ.")
             .setNegativeButton("إلغاء", null)
             .setPositiveButton("استعادة") { _, _ ->
                 confirmed = true
@@ -237,17 +247,28 @@ class Backups(
         dialog.show()
     }
 
-    private fun restore(imported: JSONObject) {
+    private fun restore(candidate: RestoreCandidate) {
         restoring = true
         ui.launch {
             val value = try {
                 withContext(Dispatchers.IO) {
+                    val imported = candidate.data
                     val update = imported.remove("updateMode") as? String
                     val backup = imported.remove("backupMode") as? String
-                    val merged = synchronized(storageLock) {
-                        archive.merge(archive.sanitize(readStored(), strict = false), imported).also(::write)
+                    // Serialize with all uploads. A scheduled task must never see restored
+                    // data while it can still submit that data to a different Drive account.
+                    val merged = synchronized(uploadLock) {
+                        val data = synchronized(storageLock) {
+                            val result = archive.merge(archive.sanitize(readStored(), strict = false), imported)
+                            if (SchedulePolicy.pauseAfterRestore(ReaderJobs.cloudOwner(activity), candidate.owner, backup))
+                                ReaderJobs.manualBackup(activity, persistBeforeRestore = true)
+                            write(result)
+                            result
+                        }
+                        ReaderJobs.clearCloudError(activity)
+                        data
                     }
-                    runCatching { ReaderJobs.restoreModes(activity, update, backup) }.onFailure {
+                    runCatching { ReaderJobs.restoreUpdateMode(activity, update) }.onFailure {
                         ReaderJobs.cloudError(activity, "استُعيدت بيانات القراءة وتعذّرت جدولة الخدمات. راجع الإعدادات.")
                     }
                     merged

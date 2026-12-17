@@ -22,6 +22,10 @@ const server=createServer(async (req,res)=>{
  page.on('console',m=>{if(/content.security.policy/i.test(m.text()))errors.push(m.text())}); await page.addInitScript(()=>window.Host={service:(...args)=>window.serviceArgs=args,initial:()=>"{}",save:x=>{window.latest=JSON.parse(x);return true},start:(...args)=>{window.args=args;listenState("active")},finishListening:()=>listenState("idle"),keepAwake:on=>{window.awake=on}})
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ await require('./reader-regression-test.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ await require('./activity-review-test.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./verse-selection-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  const stress=await page.evaluate(async()=>{
@@ -34,6 +38,7 @@ const server=createServer(async (req,res)=>{
      assert(!panel.hidden && reader.offsetWidth===0 && body.querySelectorAll(".entry").length===81,"bookmark bounds");
      times.push(performance.now()-t);
      [...body.children].find(el=>el.textContent==="عرض المزيد").click();
+     assert(document.activeElement===body.querySelectorAll(".entry")[40],"focus first appended bookmark");
      assert(body.querySelectorAll(".entry").length===121,"bookmark next batch");
      closeScreen();get("settings").click();closeScreen();get("locationPicker").click();showPage();
      body.querySelectorAll(".picker button")[i%2?603:2].click();
@@ -136,6 +141,7 @@ const server=createServer(async (req,res)=>{
    check(get("stopVerse").hidden && calls.filter(c=>c.action==="play").map(c=>c.key).join()==="1:1,1:1,1:3,1:3,1:1,1:1,1:3,1:3","repeat order");
    Host.verseAction=(action,raw)=>{
      const {key,id}=JSON.parse(raw);
+     if(action==="list")verseReply(id,"list","");
      if(action==="download")verseReply(id,"download","");
      if(action==="read")verseReply(id,"read","شرح "+key);
    };

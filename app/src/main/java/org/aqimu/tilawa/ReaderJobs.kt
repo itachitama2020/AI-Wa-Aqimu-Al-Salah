@@ -81,9 +81,7 @@ class ReaderJobs : JobService() {
             .toString()
         fun updateMode(c: Context) = prefs(c).getString("update", "manual") ?: "manual"
 
-        fun restoreModes(c: Context, update: String?, backup: String?) {
-            // A restored preference must never grant consent to upload to Drive.
-            if (backup == "manual") manualBackup(c)
+        fun restoreUpdateMode(c: Context, update: String?) {
             if (update != null && update != updateMode(c)) {
                 prefs(c).edit().putString("update", update).apply()
                 schedule(c, "update")
@@ -94,9 +92,9 @@ class ReaderJobs : JobService() {
             cloud(c).getString("savedOwner", null) == owner &&
                 cloud(c).getString("fingerprint", null) == fingerprint
 
-        fun cloudSaved(c: Context, owner: String, fingerprint: String) {
+        fun cloudSaved(c: Context, owner: String, fingerprint: String, switchingAccount: Boolean = false) {
             val changes = cloud(c).edit().putLong("last", System.currentTimeMillis()).remove("error")
-            if (cloudOwner(c) == null || owner == cloudOwner(c)) {
+            if (switchingAccount || cloudOwner(c) == null || owner == cloudOwner(c)) {
                 changes.putString("savedOwner", owner).putString("fingerprint", fingerprint)
             }
             changes.apply()
@@ -104,9 +102,16 @@ class ReaderJobs : JobService() {
         fun cloudError(c: Context, reason: String) {
             cloud(c).edit().putString("error", reason).apply()
         }
-        fun manualBackup(c: Context) {
-            cloud(c).edit().remove("owner").remove("error").apply()
-            c.getSystemService(JobScheduler::class.java).cancel(BACKUP)
+        fun clearCloudError(c: Context) {
+            cloud(c).edit().remove("error").apply()
+        }
+        fun manualBackup(c: Context, persistBeforeRestore: Boolean = false) {
+            val edit = cloud(c).edit().remove("owner").remove("error")
+            // On the IO dispatcher, durably revoke the old destination before
+            // replacing the reader state, including if the process is killed.
+            if (persistBeforeRestore) check(edit.commit()) else edit.apply()
+            // Without an owner even an already queued job returns without uploading.
+            runCatching { c.getSystemService(JobScheduler::class.java).cancel(BACKUP) }
         }
         fun enableCloud(c: Context, owner: String) {
             cloud(c).edit().putString("owner", owner).apply()

@@ -2,6 +2,32 @@
 
 // Tilawa ref-v3 is one-based. V4 has one final numbered medallion per verse.
 // The last two reference tokens of 37:130 share one printed group.
+const ERROR_LIMIT=10;
+const errorKinds=new Set(["wrong_word","omitted_word","skipped_passage","added_word","omission","insertion","substitution"]);
+function errorSummary(e){
+  const item={key:e.key,date:e.date,kind:errorKinds.has(e.kind)?e.kind:"other"};
+  if(Number.isInteger(e.word)&&e.word>=1&&e.word<=500)item.word=e.word;
+  if(typeof e.recording==="string" && /^\d{13}-[a-f0-9]{32}$/.test(e.recording)){
+    item.recording=e.recording;
+    item.at=Number.isInteger(e.at)&&e.at>=0?e.at:0;
+  }
+  return item;
+}
+// Temporary session references support corrections without scanning older errors.
+const errorsByWord=new Map();
+function clearLiveErrors(){
+  liveErrors.clear();
+  errorsByWord.clear();
+}
+function removeLiveError(id){
+  const previous=liveErrors.get(id);
+  if(!previous)return;
+  const key=previous.key+":"+previous.word;
+  const group=errorsByWord.get(key);
+  group.delete(id);
+  if(!group.size)errorsByWord.delete(key);
+  liveErrors.delete(id);
+}
 const practiceWords = {
   next: null, first: null, correct: new Set(), baseline: new Map(),
   pending: new Map(), hints: new Set(), evidence: new Set()
@@ -25,7 +51,7 @@ function resetWords(key, restore = false) {
   w.pending.clear();
   w.evidence.clear();
   w.hints.clear();
-  liveErrors.clear();
+  clearLiveErrors();
   w.gap = null;
   w.replay = null;
   w.through = null;
@@ -191,18 +217,24 @@ function shadeWord(node, score) {
   shade.setAttribute("opacity", (isHidden() ? .17 : .055) + Math.abs(score) * (isHidden() ? .064 : .023));
 }
 function paint() {
+  // Hidden SVGs have no geometry. closeScreen paints after fitting the visible page.
+  if(!panel.hidden)return;
   const w = practiceWords;
   const focus = tokenOf(current);
   const onPage = focus && pageMap()[state.page].includes(keyFrom(current));
   const through = onPage ? orderOf(w.through) : -1;
   const listening = listener === "active" || listener === "stopping";
   const masked = isHidden();
-  const errors = new Map();
-  if (listening) for (const err of liveErrors.values()) {
-    const omission = isOmission(err.kind);
-    if (omission ? state.colorOmissions : state.colorReading)
-      errors.set(err.key+":"+err.word, omission ? "skip" : "bad");
-  }
+  const showErrors=listening && errorsByWord.size && (state.colorOmissions || state.colorReading);
+  const feedback=token=>{
+    const group=errorsByWord.get(token);
+    let result="";
+    if(group)for(const error of group.values()){
+      const skip=isOmission(error.kind);
+      if(skip?state.colorOmissions:state.colorReading)result=skip?"skip":"bad";
+    }
+    return result;
+  };
   for (const {key,row} of paintRows) {
     const marked = state.marks.includes(key) || Boolean(state.notes[key]);
     for (const cell of row) {
@@ -211,7 +243,7 @@ function paint() {
       const active = listening && cursor;
       const correct = w.correct.has(token) && (!partner || w.correct.has(partner));
       const hidden = masked && !cursor && cell.end>through && !correct && !w.hints.has(token);
-      const color = listening ? errors.get(token) || (partner && errors.get(partner)) ||
+      const color = listening ? (showErrors && (feedback(token) || (partner && feedback(partner)))) ||
         (active ? "here" : correct ? "right" : "") : "";
       const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden);
       const previous = cell.flags;
@@ -262,13 +294,16 @@ function isOmission(kind) {
 // Recalculate from the pre-session value. Repeated position updates and
 // suspected/confirmed/resolved transitions never multiply a single mistake.
 function rescore(token) {
+  if(!state.colorOmissions && !state.colorReading)return;
   const w = practiceWords;
   state.practice ||= {};
   if (!w.baseline.has(token)) w.baseline.set(token, state.practice[token] || 0);
   const before = w.baseline.get(token);
-  const mistakes = [...liveErrors.values()].filter(err => err.key + ":" + err.word === token);
-  const score = mistakes.length ? (isOmission(mistakes[mistakes.length - 1].kind) ? -1 : 1) *
-    Math.min(8, Math.abs(before) + mistakes.length * 2)
+  const mistakes=errorsByWord.get(token);
+  const omission=mistakes?isOmission([...mistakes.values()].at(-1).kind):before<0;
+  if(omission?!state.colorOmissions:!state.colorReading)return;
+  const score = mistakes ? (omission ? -1 : 1) *
+    Math.min(8, Math.abs(before) + mistakes.size * 2)
     : before - (w.correct.has(token) ? Math.sign(before) : 0);
   if (score) state.practice[token] = score;
   else delete state.practice[token];
@@ -328,6 +363,8 @@ function engineEvent(raw) {
           best.per>=0 && best.per<=.15 && best.confidence>=.6))) w.replay = token;
       w.gap = null;
     }
+    if(earlier && typeof rememberRecording==="function" && best.per===0 && !relocation)
+      rememberRecording(key,key);
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
         [...w.pending.values()].some(item=>item.token===token))) return;
@@ -382,7 +419,7 @@ function engineEvent(raw) {
       if (blockers.length && retry) {
         for (const [id] of blockers) {
           w.pending.delete(id);
-          liveErrors.delete(id);
+          removeLiveError(id);
           state.errors = state.errors.filter(e=>e.id!==id);
         }
       } else if (blockers.length) continue;
@@ -398,7 +435,9 @@ function engineEvent(raw) {
     }
     w.replay = null;
     w.next = following(token);
+    if(typeof rememberRecording==="function")rememberRecording(exactSpan && !relocation && orderOf(spanStart)<=position ? keyFrom(best.span.start) : key,key);
     remember(best.word);
+    queueReaderSave();
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
     if (state.page !== page) jump(page, key, true);
@@ -418,21 +457,32 @@ function engineEvent(raw) {
     if (w.locating) return;
     const chapter=current?.surah || Number(w.first?.split(":")[0]);
     if (chapter && chapter!==event.location.surah && !w.evidence.has(token))return;
+    const rawKind=event.class || event.errorClass;
+    const kind=errorKinds.has(rawKind)?rawKind:"other";
+    const prior=liveErrors.get(id);
+    if(prior && prior.key===key && prior.word===event.location.word &&
+        (event.state==="suspected" || prior.kind===kind))return;
     const at = w.pending.get(id)?.at ?? (Number.isSafeInteger(event.timeMs) && event.timeMs >= 0
       ? event.timeMs : host?.audioTime?.() || 0);
     w.pending.set(id, {token, at});
     if (w.correct.delete(token)) rescore(token);
     if (event.state === "suspected") { paint(); return; }
-    const kind = event.class || event.errorClass;
-    const mistake = {id, key, word:event.location.word, at, recording:host?.recordingId?.() || "",
-      kind: typeof kind === "string" ? kind.slice(0, 120) : "",
-      expected: typeof event.expected === "string" ? event.expected.slice(0, 200) : "", date:Date.now()};
-    liveErrors.set(id, mistake);
-    state.errors = [...state.errors.filter(error => error.id !== id), mistake];
-    notice(describeError(isHidden() ? {...mistake, expected:""} : mistake));
+    const mistake={id,key,word:event.location.word,at,recording:host?.recordingId?.() || "",kind,date:Date.now()};
+    if(prior){
+      removeLiveError(id);
+      rescore(prior.key+":"+prior.word);
+    }
+    liveErrors.set(id,mistake);
+    if(!errorsByWord.has(token))errorsByWord.set(token,new Map());
+    errorsByWord.get(token).set(id,mistake);
+    state.errors=[...state.errors.filter(error=>error.id!==id),mistake].slice(-ERROR_LIMIT);
+    notice(describeError(mistake));
   } else if (event.state === "resolved" || event.state === "uncertain") {
+    const prior=liveErrors.get(id);
+    if(!prior && !w.pending.has(id) && !w.evidence.has(token))return;
     w.pending.delete(id);
-    liveErrors.delete(id);
+    removeLiveError(id);
+    if(prior && (prior.key!==key || prior.word!==event.location.word))rescore(prior.key+":"+prior.word);
     state.errors = state.errors.filter(error => error.id !== id);
     if (event.state === "resolved" && w.evidence.has(token) &&
         ![...w.pending.values()].some(item => item.token === token)) {
@@ -444,6 +494,6 @@ function engineEvent(raw) {
     }
   } else return;
   rescore(token);
-  save();
+  queueReaderSave();
   paint();
 }
