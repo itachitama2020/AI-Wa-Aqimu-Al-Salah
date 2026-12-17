@@ -21,6 +21,7 @@ const editions = {
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
+  stopMode:"both", silenceSeconds:0,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy",
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
@@ -36,6 +37,9 @@ function normalize(input) {
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
   if(["original","medium","bold","heavy"].includes(input.weight))result.weight=input.weight;
+  if(["pause","both","end"].includes(input.stopMode))result.stopMode=input.stopMode;
+  if(Number.isInteger(input.silenceSeconds) && input.silenceSeconds>=10 && input.silenceSeconds<=60)
+    result.silenceSeconds=input.silenceSeconds;
   result.awake=input.awake===true;
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
@@ -198,9 +202,11 @@ function applyBackup(value) {
   clearTimeout(readerSaveTimer);readerSaveTimer=null;unsaved=false;
   stateReadable = true;
   state = normalize(restored);
+  pausedSession=null;
+  window.sessionControls.update(listener,false,false);
   current = null;
   clearLiveErrors();
-  resetWords(state.selection || pageMap()[state.page][0], true); setTimeout(()=>cleanActivity(true),0); closeScreen();
+  resetWords(state.selection || pageMap()[state.page][0]); setTimeout(()=>cleanActivity(true),0); closeScreen();
   render();
   notice("استُعيدت الإعدادات وبيانات القراءة.");
 }
@@ -312,7 +318,7 @@ function jump(page, key = null, keepReview = false, swipe = false) {
   }
   state.page = pageNumber(page); pageSince=Date.now(); lastBrowse=null;
   state.selection = key;
-  if (!keepReview || listener === "idle") {
+  if ((!keepReview || listener === "idle") && !(pausedSession && listener==="idle")) {
     resetWords(key || pageMap()[state.page][0]);
     practiceWords.locating = !!practiceWords.free;
   }
@@ -342,7 +348,7 @@ function refreshLabels() {
   get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(state.page),get("hizbText").getAttribute("aria-label"),"فتح الفهرس"].join("، "));
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(state.page));
   get("hide").setAttribute("aria-pressed", isHidden());
-  get("hint").disabled = !isHidden();
+  get("hint").disabled = !isHidden() || !!(pausedSession && current && !keys.includes(keyFrom(current)));
   get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
 }
 // Reuse the displayed SVG and its word lookup maps when reversing a swipe
@@ -729,6 +735,7 @@ function showSettings() {
     };
     item.append(toggle);body.append(item);
   }
+  window.sessionControls.settings();
   const helpText=element("p","تلوين الأخطاء والنسيان وفحص النطق ميزات تجريبية لا تزال قيد التطوير.");
   helpText.id="speechHelp";helpText.hidden=true;
   const help=button("؟",()=>{
@@ -1004,7 +1011,16 @@ function showErrors() {
   }
 
 }
-let readerOrigin=null;
+let readerOrigin=null, pausedSession=null, stopIntent=null, activePassage=null;
+window.stopRecitation=pause=>{
+  if(!readerOrigin || stopIntent || !["active","loading"].includes(listener))return;
+  stopIntent=pause?"pause":"end";
+  host.finishListening();
+};
+window.silencePause=id=>{
+  if(listener==="active" && readerOrigin && activePassage?.timeout &&
+      id && recordingPosition?.id===id)window.stopRecitation(true);
+};
 function start(key, free = false) {
   if (listener !== "idle" || !host || !validKey(key)) return;
   if(host.options && !parse(host.options()).audioNotice){
@@ -1012,25 +1028,23 @@ function start(key, free = false) {
     host.service("audioNotice","seen");
   }
   window.verseUI?.stop();
-  const [surah, ayah] = key.split(":").map(Number);
-  const last = chapterSizes.get(surah);
-  readerOrigin={page:state.page,selection:state.selection};
-  visited = new Set();
-  if (!free) resetWords(key);
-  else {
-    // Session evidence is temporary. The reading position and hints survive a pause.
-    clearLiveErrors();
-    practiceWords.pending.clear();
-    practiceWords.retryable.clear();
-    practiceWords.evidence.clear();
-    practiceWords.correct.clear();
-    practiceWords.baseline.clear();
-    practiceWords.gap = null;
+  const resume=free && pausedSession;
+  if(resume){
+    key=resume.key;free=resume.free;
+  }else{
+    pausedSession=null;
+    resetWords(key);
   }
+  const [surah, ayah] = key.split(":").map(Number);
+  readerOrigin=resume?.origin || {page:state.page,selection:state.selection};
+  activePassage={key,free,timeout:state.silenceSeconds};
+  stopIntent=null;
+  visited=new Set();
   beginWordTracking(free);
-  sessionId = Date.now().toString(36);
-  paint();
-  host.start(surah, ayah, last, state.pronunciation,free);
+  sessionId=Date.now().toString(36);
+  listenState("loading");
+  host.silenceTimeout?.(activePassage.timeout);
+  host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free);
 }
 function listenState(value) {
   if(value==="active" && !recordingPosition && host?.recordingRange){
@@ -1043,6 +1057,7 @@ function listenState(value) {
     window.refreshRecordings?.();
   }
   const testing=!!window.exam?.capturing();
+  if(!testing && value==="active")pausedSession=null;
   let returned=false;
   if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
 
@@ -1055,13 +1070,20 @@ function listenState(value) {
     }
   }
   if(!testing && value==="idle" && readerOrigin){
-    returned=state.page!==readerOrigin.page;
-    state.page=readerOrigin.page;state.selection=readerOrigin.selection;
+    // A pause ends the physical recording, not the reading position.
+    // Preserve accepted words across segments so a page can still be completed.
+    if(stopIntent==="pause" || (pausedSession && listener==="loading" && !stopIntent)){
+      pausedSession={...activePassage,origin:readerOrigin};
+      practiceWords.gap=null;
+      practiceWords.replay=null;
+    }else{
+      pausedSession=null;
+      returned=state.page!==readerOrigin.page;
+      state.page=readerOrigin.page;state.selection=readerOrigin.selection;
+      resetWords(state.selection || pageMap()[state.page][0]);
+    }
     pageSince=Date.now();lastBrowse=null;
-    readerOrigin=null;
-    clearLiveErrors();
-    for(const field of ["correct","pending","retryable","baseline","evidence"])practiceWords[field].clear();
-    practiceWords.gap=null;
+    readerOrigin=activePassage=stopIntent=null;
     save();
   }
   listener = value;
@@ -1078,6 +1100,7 @@ function listenState(value) {
   mic.classList.toggle("running",value!=="idle");
   mic.ariaLabel = ({idle: "ابدأ التسميع", loading: "إلغاء التحميل", active: "أوقف التسميع", stopping: "جارٍ الإيقاف"})[value];
   mic.disabled = value === "stopping";
+  window.sessionControls.update(value,!!pausedSession,testing);
   if(testing)window.exam.listen(value);
 }
 let tapTimer, tapPoint;
@@ -1220,7 +1243,7 @@ get("hide").onclick = () => {
     queueReaderSave();
 };
 get("mic").onclick = () => {
-  if (listener !== "idle") host?.finishListening();
+  if (listener !== "idle") window.stopRecitation(state.stopMode==="pause" && listener==="active");
   else start(state.selection || pageMap()[state.page][0],true);
 };
 let lastBrowse=null, pageSince=Date.now();
@@ -1252,7 +1275,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 syncReadingClock();
 setupReview();
-resetWords(state.selection||pageMap()[state.page][0], true);
+resetWords(state.selection||pageMap()[state.page][0]);
 render();
 if(migrateErrors)queueReaderSave();
 if (!stateReadable) readerError("تعذر قراءة بياناتك المحفوظة. يمكنك متابعة القراءة، لكن حفظ التغييرات متوقف.");

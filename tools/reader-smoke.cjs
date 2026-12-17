@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|(glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|(session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative)));
  } catch {res.statusCode=404;res.end();}
@@ -190,7 +190,7 @@ const server=createServer(async (req,res)=>{
  state.colorReading=state.colorOmissions=false;paint();
  emit({type:"position",state:"locked",observed:[{word:ref(112,1,3),per:0}]});
  check(current.word===4 && visible().length===4 && !liveErrors.size && !state.errors.length,"single retry");
- pos(112,1,4);pos(112,2,2);pos(112,3,1);
+ pos(112,1,4);pos(112,2,2);pos(112,3,1,{observed:[{word:ref(112,3,1),per:0}]});
  check(current.ayah===3 && current.word===1 && !practiceWords.correct.has("112:2:1"),"context");
  get("hint").click();pos(112,3,3);
  check(current.word===3 && !practiceWords.correct.has("112:3:2"),"hint resume");
@@ -198,8 +198,8 @@ const server=createServer(async (req,res)=>{
  emit({type:"position",state:"lost"});pos(2,255,7);pos(2,255,8);
  check(state.page===604 && current.ayah===3 && current.word===3,"lost moved to different surah");
  state.tested[604]="review";
- get("mic").click();check(state.tested[604]==="review","partial cannot clear review");
- check(state.page===1 && listener==="idle","restored original page");
+ get("pauseRecitation").click();check(state.tested[604]==="review","partial cannot clear review");
+ check(state.page===604 && listener==="idle" && pausedSession,"paused in place");
  const waitPage=async p=>{
    for(let i=0;i<160;i++){
      if(reader.firstElementChild?.dataset.page===String(p))return;
@@ -207,7 +207,7 @@ const server=createServer(async (req,res)=>{
    }
    throw Error("not loaded "+p);
  };
- await waitPage(1);check(!reader.querySelector(".reciting,[data-feedback=right],[data-feedback=here]"),"idle colors");
+ await waitPage(604);check(!reader.querySelector(".reciting,[data-feedback=right],[data-feedback=here]"),"idle colors");
  get("mic").click();await wait();check(visible().includes("112:3:3"),"session resume");
  emit({...error,id:"absent",state:"resolved",location:ref(114,6,1)});
  check(!practiceWords.correct.has("114:6:1"),"resolved without evidence");
@@ -226,8 +226,9 @@ const server=createServer(async (req,res)=>{
  pos(113,1,2);pos(113,1,3);
  pos(113,1,1,{relocated:{from:ref(112,4,5),to:ref(113,1,1)}});
  check(current.surah===112 && current.word===5,"cross chapter relocation");
- pos(113,1,1);check(current.surah===113 && current.word===1,"natural next chapter");
- get("mic").click();await waitPage(1);
+ pos(113,1,1,{observed:[{word:ref(113,1,1),per:0}]});check(current.surah===113 && current.word===1,"natural next chapter");
+ get("endRecitation").click();await waitPage(1);
+ check(!current && !state.lastWord && !state.shownThrough && !visible().length,"final clears position");
  get("hint").click();check(state.shownThrough==="1:1:1" && !state.lastWord,"off page hint");
  const firstPage=state.page;
  const groups=[{id:'test1',name:"اختبار",kind:'review',keys:["2:21","2:24"]}];
@@ -291,7 +292,7 @@ const server=createServer(async (req,res)=>{
  if(window.voiceFixture) check(!!el(".exam-score"),"recorded engine events");
  closeScreen();
  if(isHidden())get("hide").click();
- start("112:1");check(!args[4],"fixed");get("mic").click();
+ start("112:1");check(!args[4],"fixed");get("endRecitation").click();
  notice("هذا اختبار");
  check(!get("status"),"no bottom notification bar");
  check([...document.querySelectorAll('footer button')].filter(b=>b.getClientRects().length).length===5,"five buttons");

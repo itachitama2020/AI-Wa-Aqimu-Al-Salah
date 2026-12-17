@@ -352,12 +352,18 @@ function engineEvent(raw) {
     const steps = [];
     const position = orderOf(token);
     if (!current && position<orderOf(w.first)) return;
+    const lowError = Number.isFinite(best.per) && best.per>=0 && best.per<=.15;
+    const clear = best.per===0 || ((best.per==null || lowError) && best.confidence>=.8);
+    const usable = clear || (best.per==null ? best.confidence>=.45 : lowError && best.confidence>=.6);
+    const continuous = usable && !event.withdrawn?.length && !relocation && gap && gap.expected===w.next;
+    const supportsPrevious = continuous && following(gap.heard)===token;
     // A cross-chapter jump must not be inferred from a repeated phrase,
     // a gap or a relocalization. Only a continuous, explicit opening counts.
     if (current && best.word.surah!==current.surah) {
       const opening=best.word.surah+":1:1";
       if (relocation || w.next!==opening ||
-          (token!==opening && !(exactSpan && spanStart===opening))) return;
+          (token!==opening && !(exactSpan && spanStart===opening) &&
+           !(supportsPrevious && gap.heard===opening))) return;
     }
     const repeated = position <= orderOf(w.through);
     const anchor = tokenOf(current);
@@ -411,18 +417,25 @@ function engineEvent(raw) {
     if (cursor !== token) {
       // A truncated long span is not evidence of a one-word omission.
       if (steps.length || relocation) return;
-      const credible = best.per===0 || (best.per==null ? best.confidence>=.45 :
-        Number.isFinite(best.per) && best.per>=0 && best.per<=.15 && best.confidence>=.6);
-      if (!credible) return;
-      if (!event.withdrawn?.length && gap && gap.expected === w.next && following(gap.heard) === token) {
-        // Two consecutive matches beyond one missing observation are enough
-        // to resume. Do not mark the uncertain or omitted word correct.
-        w.retryable.add(gap.expected);
-        steps.push(gap.heard);
-      } else if (cursor && following(cursor) === token) {
-        w.gap = {expected:w.next, heard:token};
-        return;
+      if (!usable) return;
+      if (supportsPrevious || (continuous && gap.heard===token && clear)) {
+        if (gap.prior) steps.push(...gap.prior);
+        if (supportsPrevious) steps.push(gap.heard);
+        if (gap.expected!==(steps[0] || token)) w.retryable.add(gap.expected);
+      } else if (following(cursor) === token) {
+        if (!clear) {
+          w.gap = {expected:w.next, heard:token};
+          return;
+        }
+        // Strong recognition of 12 may bridge 11, but cannot certify it.
+        w.retryable.add(cursor);
       } else return;
+    }
+    // Acquisition has no anchor. During continuous recitation, don't expose
+    // an uncertain opening until the next word corroborates it.
+    if (current && !earlier && best.word.word===1 && !clear) {
+      if (usable && !relocation) w.gap={expected:w.next,heard:token,prior:steps};
+      return;
     }
     if (!earlier) w.gap = null;
     steps.push(token);

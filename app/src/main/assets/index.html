@@ -17,6 +17,7 @@
 <script defer src="headings.js"></script>
 <script defer src="review.js"></script>
 <script defer src="words.js"></script>
+<script defer src="session-controls.js"></script>
 <script defer src="reader.js"></script>
 <script defer src="activity.js"></script>
 <script defer src="verse-tools.js"></script>
@@ -44,7 +45,11 @@
   <button id="review" aria-label="مراجعة الحفظ" aria-description="اضغط مطولًا للمجموعات"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M16 5v7l2-1.5 2 1.5V5"/></svg></button>
   <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14Q7 5 14 5T26 14Q21 23 14 23T2 14Z"/><circle cx="14" cy="14" r="4"/><path class="slash" d="M4 3L24 25"/></svg></button>
   <button id="stopVerse" hidden aria-label="إيقاف التلاوة">■</button>
+  <div id="sessionButtons">
   <button id="mic" aria-label="ابدأ التسميع"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5H19V19H5Z"/></svg></button>
+  <button hidden id="pauseRecitation" aria-label="إيقاف مؤقت"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
+  <button hidden id="endRecitation" aria-label="إنهاء التسميع"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg></button>
+  </div>
   <button id="hint" aria-label="تلميح كلمة واحدة"><svg viewBox="0 0 40 28" aria-hidden="true"><path d="M14 14Q19 5 26 5T38 14Q33 23 26 23T14 14Z"/><circle cx="26" cy="14" r="4"/><path d="M10 8L2 14L10 20Z" fill="currentColor" stroke-width="1"/></svg></button>
   <button id="pronounce" aria-label="فحص النطق" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m4-8v12m4-15v15m4-12v6m4-4v3m-4 6 3 3 5-6"/></svg></button>
  </nav>

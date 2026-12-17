@@ -62,7 +62,7 @@ internal class Recordings(
     }.toString()
 
     @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    fun listen(session: TilawaSession, onFailure: () -> Unit): Capture {
+    fun listen(session: TilawaSession, silenceSeconds: Int, onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
@@ -76,13 +76,15 @@ internal class Recordings(
         }
         elapsed = 0
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(mic, session, currentId, onFailure)
+        return Capture(mic, session, currentId, silenceSeconds, onSilence, onFailure)
     }
 
     inner class Capture(
         private val mic: AudioRecord,
         private val session: TilawaSession,
         id: String,
+        silenceSeconds: Int,
+        onSilence: (String) -> Unit,
         private val onFailure: () -> Unit
     ) {
         private val audio = Channel<ShortArray>(100)
@@ -162,6 +164,7 @@ internal class Recordings(
 
         private val reader = ui.launch(Dispatchers.IO) {
             try {
+                val silence = if (silenceSeconds in 10..60) SilenceDetector(RATE, silenceSeconds) else null
                 while (running && isActive) {
                     val block = ShortArray(RATE / 10)
                     var count = 0
@@ -184,6 +187,9 @@ internal class Recordings(
                     if (!recognition.trySend(data).isSuccess) {
                         interrupt("تأخّر التعرّف عن التلاوة. يُحفظ التسجيل ويمكنك استئناف التسميع.")
                         break
+                    }
+                    if (running && silence?.accept(data) == true) {
+                        ui.launch { if (running) onSilence(id) }
                     }
                 }
             } catch (_: Exception) {

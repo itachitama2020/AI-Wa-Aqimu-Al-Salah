@@ -134,7 +134,7 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "reader.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "quran.js", "reader.js", "session-controls.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
@@ -255,7 +255,16 @@ class MainActivity : Activity() {
             }
         }
 
+        // Calls on this WebView bridge are serialized. Consume on entry, including
+        // rejected starts, so an exam never inherits the reader's timeout.
+        private var nextSilenceSeconds = 0
+        @JavascriptInterface fun silenceTimeout(seconds: Int) {
+            nextSilenceSeconds = if (seconds in 10..60) seconds else 0
+        }
+
         @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+            val silenceSeconds = nextSilenceSeconds
+            nextSilenceSeconds = 0
             runOnUiThread {
                 if (!started && !closing) {
                     evaluate("listenState('idle')")
@@ -268,11 +277,14 @@ class MainActivity : Activity() {
                     readerError("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
                     return@runOnUiThread
                 }
-                if (surah !in 1..114 || first !in 1..286 || last !in first..286) return@runOnUiThread
+                if (surah !in 1..114 || first !in 1..286 || last !in first..286) {
+                    evaluate("listenState('idle')")
+                    return@runOnUiThread
+                }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    begin(surah, first, last, pronunciation, free)
+                    begin(surah, first, last, pronunciation, free, silenceSeconds)
                 } else {
-                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds) }
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 }
             }
@@ -295,7 +307,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean) {
+    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int) {
         examExited = false
         recordings.stopPlayback()
         verseTools.stop()
@@ -327,7 +339,10 @@ class MainActivity : Activity() {
                 }
                 try {
                     ensureActive()
-                    val mic = recordings.listen(session) { finishSession() }
+                    val mic = recordings.listen(session, silenceSeconds, { id ->
+                        if (stop != null && !examExited && recordings.currentId == id)
+                            evaluate("window.silencePause?.(${JSONObject.quote(id)})")
+                    }) { finishSession() }
                     abandonRecognition = {
                         collect.cancel()
                         mic.discardRecognition()

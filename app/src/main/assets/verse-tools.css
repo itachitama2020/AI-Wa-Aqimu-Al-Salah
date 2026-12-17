@@ -45,7 +45,7 @@
 #reader .selection-bands{fill:#8267ec;opacity:.25;pointer-events:none}
 #reader[data-theme=night] .selection-bands{fill:#b9b4ff;opacity:.35}
 #stopVerse{background:#a5112c;color:white;font-size:18px;border:none}
-#stopVerse:not([hidden])+#mic{display:none}
+#stopVerse:not([hidden])+#sessionButtons{display:none}
 #stopVerse[hidden],#verseLayer[hidden]{display:none}
 @media(max-height:410px){.verse-card{max-height:94dvh}}
 #reader [data-verse-number]{pointer-events:bounding-box}

@@ -95,5 +95,49 @@ assert(!practiceWords.correct.has("2:282:5"));
 anchor10();send(ref(12));send(ref(13));verify(13);
 assert(!practiceWords.correct.has("2:282:11"));
 anchor10();send(ref(14),ref(13),{},0);verify(10);
+// One strong word beyond a single omission moves the marker immediately.
+for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
+  anchor10();send(ref(12),ref(12),{},per,confidence);verify(12);
+  assert(!practiceWords.correct.has("2:282:11"));
+  assert(practiceWords.correct.has("2:282:12"));
+  send(ref(11),ref(11),{},0);verify(12);
+  assert(practiceWords.correct.has("2:282:11"));
+}
+anchor10();send(ref(13),ref(13),{},0);verify(10);
+anchor10();send(ref(12),ref(12),{},.15,.79);verify(10);
+send(ref(13));verify(13);
+function atEnd(){
+  state.page=1;resetWords("2:282");beginWordTracking(true);
+  send(ref(last));
+}
+const opener=ref(1,283),second=ref(2,283);
+atEnd();send(opener);assert.equal(current.ayah,282);
+send(second);assert.equal(state.lastWord,"2:283:2");
+assert(practiceWords.correct.has("2:283:1"));
+atEnd();send(opener,opener,{},0);assert.equal(state.lastWord,"2:283:1");
+atEnd();send(second,second,{},0);assert.equal(state.lastWord,"2:283:2");
+assert(!practiceWords.correct.has("2:283:1"));
+atEnd();send(opener);send(second,second,{hold:true});send(second);
+assert.equal(current.ayah,282);
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send(opener,opener,{},null,.47);assert.equal(state.lastWord,"2:283:1");
+for (const confirm of [1,2]) {
+  state.page=1;resetWords("2:282");beginWordTracking(true);
+  send(ref(last-2));send(ref(last));send(opener);
+  assert.equal(current.word,last-2);
+  send(ref(confirm,283),ref(confirm,283),{},0);
+  assert.equal(state.lastWord,"2:283:"+confirm);
+  assert(practiceWords.correct.has("2:282:"+last));
+  assert(!practiceWords.correct.has("2:282:"+(last-1)));
+}
+// The next chapter starts only after its opening is observed.
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send(ref(wordCount("2:286"),286));
+const chapter3=word=>({surah:3,ayah:1,word});
+send({surah:3,ayah:2,word:1},undefined,{},0);
+assert.equal(current.surah,2);
+send(chapter3(1));assert.equal(current.surah,2);
+send({surah:3,ayah:2,word:1},undefined,{},0);
+assert.equal(state.lastWord,"3:2:1");
 `,context);
 console.log("Replay, retained anchor, confidence, gaps, holds and page boundaries passed");

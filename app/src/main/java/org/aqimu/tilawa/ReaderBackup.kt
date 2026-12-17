@@ -56,6 +56,8 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "ui" -> choice(value, setOf("light", "dark", "calm"))
                 "updateMode" -> choice(value, setOf("manual", "notify", "auto"))
                 "backupMode" -> choice(value, setOf("manual", "auto"))
+                "stopMode" -> choice(value, setOf("pause", "both", "end"))
+                "silenceSeconds" -> integer(value, 0L..60L)?.takeIf { it == 0L || it >= 10L }
                 "activity" -> activity(value)
                 "review" -> review(value)
                 "awake", "spacing" -> value as? Boolean
