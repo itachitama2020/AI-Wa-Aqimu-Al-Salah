@@ -1,6 +1,7 @@
 main{--right:#006533;--here:#004cb3;--incorrect:#ae1228;--skipped:#7922a4}
 main[data-theme=night]{--right:#72ed9e;--here:#74c9ff;--incorrect:#ff98a1;--skipped:#e4acff}
-main .word-hidden path{visibility:hidden}
+main .word-hidden path,main .gold-covered path,main .gold-covered .memory-shade{visibility:hidden}
+main .gold-mask{fill:#ffc928;pointer-events:none}
 main .memory-shade{pointer-events:none}
 main [data-feedback=right] path{fill:var(--right)!important}
 main [data-feedback=here] path{fill:var(--here)!important}

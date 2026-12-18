@@ -7,12 +7,30 @@ window.sessionControls=(()=>{
   const end=document.getElementById("endRecitation");
   pause.onclick=()=>{if(!pause.hidden)window.stopRecitation(true);};
   end.onclick=()=>{if(!end.hidden)window.stopRecitation(false);};
-  function update(status,paused,testing){
+  function update(status,paused,testing,pausing=false){
     const stopping=status==="stopping";
     const active=status==="active" && !testing;
     const focused=group.contains(document.activeElement);
     group.setAttribute("aria-busy",String(stopping || status==="loading"));
     mic.dataset.phase=status;
+    // Keep the visible controls in their existing slots until native idle.
+    // A second stopping acknowledgement must not move the ring to the mic.
+    const waiting=stopping && !testing;
+    const busy=waiting && mic.hidden ? (pausing && !pause.hidden ? pause : end) :
+      (waiting || status==="loading") && !testing ? mic : null;
+    for(const button of [mic,pause,end]){
+      if(button===busy)button.setAttribute("aria-busy","true");
+      else button.removeAttribute("aria-busy");
+    }
+    pause.disabled=waiting;
+    end.disabled=waiting || status==="loading";
+    if(waiting){
+      mic.disabled=true;
+      busy.setAttribute("aria-label",pausing?"جارٍ الإيقاف المؤقت":"جارٍ الإيقاف");
+      return;
+    }
+    pause.setAttribute("aria-label","إيقاف مؤقت");
+    end.setAttribute("aria-label","إنهاء التسميع");
     mic.classList.toggle("running",active);
     mic.disabled=stopping || testing;
     if(active)mic.setAttribute("aria-label","أوقف التسميع");
@@ -22,7 +40,7 @@ window.sessionControls=(()=>{
     mic.classList.toggle("resume",status==="idle" && paused);
     if(status==="idle")mic.setAttribute("aria-label",paused?"استئناف التسميع":"ابدأ التسميع");
     pause.hidden=!active || state.stopMode==="end";
-    end.hidden=!active && !(paused && status==="idle" && !testing);
+    end.hidden=!active && !(paused && (status==="idle" || status==="loading") && !testing);
     group.parentElement.classList.toggle("two-actions",!end.hidden && (!pause.hidden || !mic.hidden));
     if(focused && !group.contains(document.activeElement)){
       (active ? (pause.hidden?end:pause) : mic).focus({preventScroll:true});
@@ -52,8 +70,8 @@ window.sessionControls=(()=>{
       btn.dataset.cue=value;
     }
     drawCue();
-    toggle("replayMask","إعادة إخفاء الآية عند تكرارها",()=>{clearReplayView();paint();});
-    body.append(element("p","الذهبي يثبّت آخر كلمة وصلت إليها، والأزرق يتبعك عند الإعادة. فعّل هذا الخيار لإعادة إخفاء بقية الآية أثناء تكرارها في وضع الإخفاء."));
+    toggle("replayMask","إخفاء الآية عند التكرار",()=>{clearReplayView();paint();});
+    body.append(element("p","هذا الخيار لإعادة إخفاء بقية الآية أثناء تكرارها."));
     const option=element("label","إظهار زر الإيقاف المؤقت");
     option.className="feedback-option";
     const showPause=element("input");

@@ -403,18 +403,19 @@ header #locationPicker:active{background-color:#ffffff20}
 .print-line .gold{background:#ffd533;box-shadow:0 0 5px #ffbe10}
 .print-line .blue{background:#8adfff}
 .print-line .read{color:#006238}
-/* While stopping the red stop action is gone. Keep the microphone visible
-   but inactive until its previous owner has actually finished. */
-#mic[data-phase="stopping"],#mic[data-phase="loading"]{position:relative;opacity:1}
-#mic:is([data-phase="stopping"],[data-phase="loading"])::before{
-  content:"";position:absolute;inset:3px;border-radius:inherit;
-  border:2px solid transparent;border-inline-start-color:currentColor;
-  border-top-color:currentColor;animation:mic-wait .85s linear infinite
+/* Animate only the icon. Never inherit the dimensions of a pill button. */
+:is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true]{position:relative;opacity:1}
+:is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true] :is(svg,span){visibility:hidden}
+:is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true]::before{
+  content:"";position:absolute;inset:0;margin:auto;pointer-events:none;
+  box-sizing:border-box;width:22px;height:22px;border-radius:50%;
+  border:2.5px solid currentColor;border-top-color:transparent;
+  animation:mic-wait .8s linear infinite
 }
-#mic[data-phase="loading"] svg{display:none}
-#mic[data-phase="loading"]::after{content:"×";font-size:1.6rem;line-height:1}
 @keyframes mic-wait{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){#mic[data-phase]::before{animation:none}}
+@media(prefers-reduced-motion:reduce){
+  :is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true]::before{animation:none}
+}
 #panelBody .edition-card{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:10px}
 .edition-card h3{grid-column:1/-1;text-align:start;margin:0}
 #panelBody .edition-thumb{display:block;width:100%;padding:0;background:#fff;overflow:hidden;border:1px solid var(--edge);border-radius:8px;aspect-ratio:700/1116}

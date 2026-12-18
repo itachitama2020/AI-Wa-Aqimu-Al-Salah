@@ -33,7 +33,12 @@ module.exports=async page=>{
    check(color("2:283:6")==="here" && color("2:283:2")==="echo" && color("2:283:3")==="right","two cursors");
    state.replayMask=true;speak("2:283",3);
    check(color("2:283:6")==="here" && !reader.querySelector(".reciting.word-hidden") && reader.querySelector('[data-token="2:283:4"].word-hidden'),"gold retained when masked");
+   const gold=reader.querySelector('[data-token="2:283:6"]');
+   const covered=()=>gold.querySelector(".gold-mask");
+   check(covered() && getComputedStyle(covered()).opacity==="1" && covered().getBBox().width>0 &&
+     [...gold.querySelectorAll("path")].every(p=>getComputedStyle(p).visibility==="hidden"),"opaque gold mask");
    get("hide").click();
+   check(!covered() && getComputedStyle(gold.querySelector("path")).visibility==="visible","restore gold letters");
    check(!reader.querySelector(".word-hidden") && color("2:283:3")==="echo","unmasked replay");
    get("hide").click();speak("2:283",7);
    check(!reader.querySelector(".repeating") && color("2:283:7")==="here","resume");
@@ -52,6 +57,15 @@ module.exports=async page=>{
      color(marker(n))==="here" && practiceWords.next===marker(n+1) &&
      reader.querySelector('[data-token="'+marker(n+1)+'"].word-hidden');
    speak("2:283",9);speak("2:283",10);
+   speak("2:283",9);
+   check(reader.querySelector(".gold-mask"),"mask before explicit hint");
+   hint();
+   check(!reader.querySelector(".gold-mask") && state.lastWord===marker(10) &&
+     practiceWords.next===marker(11) && reader.querySelector('[data-token="2:283:11"].word-hidden'),"hint reveals only covered word");
+   speak("2:283",6);
+   check(reader.querySelector(".gold-mask"),"mask restored on another replay");
+   speak("2:282",last-1);
+   check(!practiceWords.echo && state.lastWord===marker(10) && state.page===49,"do not cross two rows");
    for(const n of [12,14]){
     speak("2:283",n);
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&

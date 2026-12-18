@@ -273,17 +273,21 @@ function followReadingPosition(){
   if(state.selection!==target){state.selection=target;refreshLabels();}
   return false;
 }
-function shadeWord(node, score) {
-  let shade = node.querySelector(".memory-shade");
-  if (!score) { shade?.remove(); return; }
+function wordRect(node, name) {
+  let shade=node.querySelector("."+name);
   if (!shade) {
     const box = node.getBBox();
     shade = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     for (const name of ["x", "y", "width", "height"]) shade.setAttribute(name, box[name]);
     shade.setAttribute("rx", 240);
-    shade.classList.add("memory-shade");
+    shade.classList.add(name);
     node.prepend(shade);
   }
+  return shade;
+}
+function shadeWord(node, score) {
+  if (!score) { node.querySelector(".memory-shade")?.remove(); return; }
+  const shade=wordRect(node,"memory-shade");
   shade.setAttribute("fill", score < 0 ? "var(--skipped)" : "var(--incorrect)");
   shade.setAttribute("opacity", (isHidden() ? .17 : .055) + Math.abs(score) * (isHidden() ? .064 : .023));
 }
@@ -333,9 +337,17 @@ function paint() {
         cell.end>replayEnd : cell.end>through && !correct && !w.hints.has(token));
       const color = active ? "here" : echo ? "echo" : listening ?
         (showErrors && (feedback(token) || (partner && feedback(partner)))) || (correct ? "right" : "") : "";
-      const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden) + 8*Number(echo);
+      // Only an explicit replay hint can uncover the gold marker early.
+      const cover=!!(active && masked && state.replayMask && replay &&
+        (!w.echoHint || orderOf(w.echoHint)<cell.end));
+      const flags = Number(active) + 2*Number(hidden) + 4*Number(marked && !hidden) + 8*Number(echo) + 16*Number(cover);
       const previous = cell.flags;
       if (previous!==flags) {
+        if((previous ^ flags) & 16){
+          if(cover)wordRect(node,"gold-mask");
+          else node.querySelector(".gold-mask")?.remove();
+          node.classList.toggle("gold-covered",cover);
+        }
         node.classList.toggle("reciting", active);
         node.classList.toggle("repeating", echo);
         node.classList.toggle("word-hidden", hidden);
@@ -526,7 +538,9 @@ function engineEvent(raw) {
     const earlier = position <= orderOf(anchor);
     // Replay is anchored to the gold word, never to the last blue word.
     // Repeating in steps cannot walk the reader back across more ayahs.
-    if(earlier && ordinals.get(key)+1<ordinals.get(keyFrom(current))){
+    const anchorIndex=earlier ? ordinals.get(keyFrom(current)) : -1;
+    if(earlier && ordinals.get(key)!==anchorIndex &&
+        (ordinals.get(key)+1!==anchorIndex || current.word>replayLimits[anchorIndex])){
       if(w.echo){clearReplayView();paint();}
       w.replay=null;
       return;

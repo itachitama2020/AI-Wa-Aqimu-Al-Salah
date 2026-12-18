@@ -217,7 +217,9 @@
     const live=!!capture && capture.a===a;
     const label=ending?"جارٍ الإيقاف…":live?(listener==="active"?"إيقاف مؤقت":"إلغاء التهيئة"):(next>q.prompt?"متابعة التسميع":"بدء التسميع");
     a.mic.setAttribute("aria-label",label);
-    a.mic.classList.toggle("is-listening",live);
+    a.mic.classList.toggle("is-listening",live && listener!=="loading");
+    if(ending || (live && listener==="loading"))a.mic.setAttribute("aria-busy","true");
+    else a.mic.removeAttribute("aria-busy");
     a.mic.disabled=a.finish.disabled=a.skip.disabled=ending;
     a.help.disabled=a.ayah.disabled=ending || next>=tokens.length;
     const s=session;

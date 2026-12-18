@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const context = vm.createContext({assert, window:{}, console});
-for (const name of ["quran", "words"]) {
+for (const name of ["quran", "replay-lines", "words"]) {
   vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../app/src/main/assets", name+".js"), "utf8"),context);
 }
 vm.runInContext(`
@@ -345,7 +345,7 @@ const displayPage=()=>visual || state.page;
 window.showReplayPage=page=>visual=page;
 const makeRow=(key,count)=>({key,row:Array.from({length:count},(_,i)=>{
   const flags=new Set();
-  return {token:key+":"+(i+1),end:orderOf(key+":"+(i+1)),node:{dataset:{},flags,classList:{
+  return {token:key+":"+(i+1),end:orderOf(key+":"+(i+1)),node:{dataset:{},flags,querySelector:()=>({remove(){}}),classList:{
     toggle:(name,on)=>on?flags.add(name):flags.delete(name)
   }}};
 })});
@@ -357,6 +357,7 @@ const durable=JSON.stringify(state),baseWrites=writes;
 const credit=[...practiceWords.correct].join(),hints=[...practiceWords.hints].join();
 send(ref(4));verify(10);
 assert.equal(classes("reciting"),"10");assert.equal(classes("repeating"),"4");
+assert.equal(classes("gold-covered"),"10");
 assert.equal(classes("word-hidden"),"5,6,7,8,9,11,12");
 assert(other.row.every(c=>!c.node.flags.has("word-hidden")));
 hint();
@@ -366,7 +367,7 @@ assert.equal(JSON.stringify(state),durable);assert.equal(writes,baseWrites);
 assert.equal([...practiceWords.correct].join(),credit);
 assert.equal([...practiceWords.hints].join(),hints);
 state.hide=false;paint();
-assert.equal(classes("word-hidden"),"");assert.equal(classes("reciting"),"10");assert.equal(classes("repeating"),"5");
+assert.equal(classes("word-hidden"),"");assert.equal(classes("gold-covered"),"");assert.equal(classes("reciting"),"10");assert.equal(classes("repeating"),"5");
 state.hide=true;send(ref(10));verify(10);
 assert.equal(classes("reciting"),"10");assert.equal(classes("word-hidden"),"12");
 send(ref(5));send(ref(11));verify(11);assert(!practiceWords.echo);
@@ -379,6 +380,21 @@ send(ref(2,283));assert.equal(visual,null);assert.equal(JSON.stringify(state),la
 send(ref(4));assert.equal(visual,1);clearReplayView();
 assert.equal(visual,null);assert(!practiceWords.echo);
 assert.equal(JSON.stringify(state),lastPageState);
+// The gold word alone fixes the limit, even when stepping backwards.
+paint=()=>{};
+for(const [ayah,limit] of [[283,9],[284,14]]){
+  const key="2:"+ayah,prev=ref(1,ayah-1);
+  assert.equal(replayLimits[ordinals.get(key)],limit);
+  resetWords(key);beginWordTracking(true);
+  send(ref(limit,ayah));send(prev);
+  assert.equal(practiceWords.echo,tokenOf(prev));
+  send(ref(limit+1,ayah));send(ref(1,ayah));
+  assert.equal(practiceWords.echo,key+":1");
+  send(prev);
+  assert(!practiceWords.echo);
+  assert.equal(state.lastWord,key+":"+(limit+1));
+  send(ref(limit+2,ayah));assert.equal(state.lastWord,key+":"+(limit+2));
+}
 // One lock per word, with no previous word in the span or future
 // confirmation. Simulate a breath at each verse and each chapter.
 resetWords("1:1");beginWordTracking(true);

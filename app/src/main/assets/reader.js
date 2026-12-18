@@ -1291,7 +1291,7 @@ window.stopRecitation=pause=>{
   stopIntent=pause?"pause":"end";
   // Lock the buttons before the asynchronous Android acknowledgement. Keep
   // the real listener state until its last recognition events are drained.
-  window.sessionControls.update("stopping",false,false);
+  window.sessionControls.update("stopping",false,false,!!pause);
   watchStop();
   try{host.finishListening(listenerOwner,!!pause);}
   catch(_){
@@ -1355,7 +1355,7 @@ function listenState(value) {
     listener=value;
     get("pronounce").disabled=value!=="idle";
     get("review").disabled=value!=="idle";
-    window.sessionControls.update(value,!!pausedSession,testing && value!=="idle");
+    window.sessionControls.update(value,!!pausedSession,testing && value!=="idle",stopIntent==="pause");
     window.printFollow?.();
     if(value==="stopping")watchStop();
     if(testing)window.exam.listen(value);

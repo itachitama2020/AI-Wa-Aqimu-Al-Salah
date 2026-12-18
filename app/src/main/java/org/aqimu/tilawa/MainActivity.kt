@@ -193,7 +193,7 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "print-data.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "quran.js", "print-data.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> when {
                         PREVIEW.matches(path) -> "image/png"

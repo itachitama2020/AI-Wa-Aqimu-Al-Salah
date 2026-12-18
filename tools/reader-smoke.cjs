@@ -15,7 +15,7 @@ const server=createServer(async (req,res)=>{
     res.setHeader("Content-Type","image/svg+xml");
     return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 345 550"><path class="ayahPolygon" surah="96" ayah="1" d="M10 10h325v530H10Z" fill-opacity="0"/></svg>');
   }
-  if(!/^(index\.html|previews\/[a-z-]+\.png|(print-data|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.png':'image/png','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative.replace("pages/mono/","pages/tajweed/"))));
  } catch {res.statusCode=404;res.end();}
@@ -347,16 +347,29 @@ const server=createServer(async (req,res)=>{
    let stops=0;
    Host.checkListening=()=>{};
    Host.finishListening=()=>{stops++;listenState("stopping");};
+   function ring(btn,before){
+     const box=btn.getBoundingClientRect(),css=getComputedStyle(btn,"::before");
+     check(box.x===before.x && box.y===before.y && box.width===before.width && box.height===before.height,"busy moved "+btn.id);
+     check(btn.getAttribute("aria-busy")==="true" && css.width===css.height && parseFloat(css.width)===22 && css.borderRadius==="50%","round waiting icon "+btn.id);
+     check(getComputedStyle(btn).transform==="none" && css.animationName===(matchMedia("(prefers-reduced-motion: reduce)").matches?"none":"mic-wait"),"icon only "+btn.id);
+     for(const icon of btn.querySelectorAll("svg,span"))check(getComputedStyle(icon).visibility==="hidden","old glyph showing");
+   }
    for(let i=0;i<100;i++){
      Host.start=()=>{if(i%2)listenState("active");};
      start("112:1");
      const ticket=stopTicket,priorOwner=listenerOwner;
-     window.stopRecitation(false);
+     const pausing=i%4===3 && !get("pauseRecitation").hidden;
+     const target=get(i%2?(pausing?"pauseRecitation":"endRecitation"):"mic");
+     const before=target.getBoundingClientRect();
+     if(i<4&&i%2===0)ring(target,before);
+     window.stopRecitation(pausing);
+     if(i<4)ring(target,before);
      for(let j=0;j<5;j++){get("mic").click();window.stopRecitation(false);start("112:1");}
      check(stops===i+1 && get("mic").disabled,"stop flood "+i);
      listenState("active");
      check(listener==="stopping","late activation");
      window.reconcileListening(ticket,"idle");
+     check(!get("sessionButtons").querySelector('[aria-busy="true"]'),"stale spinner");
      check(listener==="idle"&&!activePassage&&!get("mic").hidden&&!get("mic").disabled&&!get("mic").classList.contains("running"),"mic reset "+i);
      start("112:1");
      window.reconcileListening(ticket,"idle");
