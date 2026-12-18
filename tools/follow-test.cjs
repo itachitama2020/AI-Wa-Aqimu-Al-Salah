@@ -62,10 +62,24 @@ module.exports=async page=>{
     check(anchored(14) && !practiceWords.correct.has(marker(n)) &&
       !reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"two-word gap bridged "+n);
    }
-   for(const n of [16,18,20,22,24,26,28,30]){
+   for(const n of [16,18,20,22,24]){
     speak("2:283",n);
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)),"isolated gap recovery "+n);
    }
+   const relock=n=>{
+     const word={surah:2,ayah:283,word:n};
+     engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,
+       observed:[{word,per:0}],relocated:{from:{...word,word:6},to:word}}));
+   };
+   engineEvent(JSON.stringify({type:"position",state:"lost"}));
+   relock(25);check(anchored(25),"relock at next hidden word");
+   relock(27);check(anchored(27) && !practiceWords.correct.has(marker(26)),"fast relock after one omission");
+   get("hint").click();
+   check(state.shownThrough===marker(28) && state.lastWord===marker(27),"keep gold after hint");
+   get("pauseRecitation").click();get("mic").click();await at(49);
+   relock(31);check(state.lastWord===marker(27),"two consecutive hidden words skipped");
+   relock(30);check(anchored(30) && !practiceWords.correct.has(marker(28)) &&
+      !practiceWords.correct.has(marker(29)),"relock after pause and hint");
    get("endRecitation").click();
    state.hide=false;state.replayMask=false;
    jump(2);await at(2);get("mic").click();await at(2);

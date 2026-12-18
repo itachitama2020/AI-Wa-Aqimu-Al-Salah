@@ -224,6 +224,13 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                     put("name", requireNotNull(boundedText(item.get("name"), 60)))
                     put("done", requireNotNull(array(item.get("done"), true) { integer(it, from..to) }))
                 } else {
+                    if (item.has("recording") && item.optString("mode") == "voice") {
+                        val refId = item.getString("recording")
+                        require(refId.matches(Regex("[0-9]{13}-[a-f0-9]{32}")))
+                        put("recording",refId)
+                    }
+                    if (item.has("verses")) put("verses",requireNotNull(integer(item.get("verses"),0L..6236L)))
+                    if (item.has("seconds")) put("seconds",requireNotNull(integer(item.get("seconds"),1L..86400L)))
                     if (item.has("minutes")) put("minutes", requireNotNull(integer(item.get("minutes"),1L..1440L)))
                     if (item.has("count")) put("count", requireNotNull(integer(item.opt("count"), 1L..9_007_199_254_740_991L)))
                     if (item.has("partial")) put("partial", item.get("partial") as Boolean)
@@ -235,6 +242,17 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
         val active = data.optString("active")
         require(id.matches(active))
         return JSONObject().put("active", active)
+            .apply {
+                if (data.has("pastDays")) put("pastDays", requireNotNull(record(data.get("pastDays"), true) { stamp, raw ->
+                    val day = java.time.LocalDate.parse(stamp)
+                    require(day.year in 1970..9999)
+                    val numbers = raw as JSONArray
+                    require(numbers.length() == 5)
+                    JSONArray().apply {
+                        for (i in 0..4) put(requireNotNull(integer(numbers.get(i), if (i == 2) 0L..1L else wholeNumbers)))
+                    }
+                }))
+            }
             .put("plans", requireNotNull(array(data.opt("plans") ?: JSONArray(), true) { entry(it, true) }))
             .put("history", requireNotNull(array(data.opt("history") ?: JSONArray(), true) { entry(it, false) }))
             .put("totals", requireNotNull(record(data.opt("totals") ?: JSONObject(), true) { name, count ->

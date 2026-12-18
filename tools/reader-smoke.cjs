@@ -41,6 +41,8 @@ const server=createServer(async (req,res)=>{
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./activity-review-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ await require('./dashboard-test.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await page.evaluate(()=>{
    const chapters=Object.keys(Quran.chapters).flatMap(id=>chapterKeys(id));
    if(chapters.length!==6236 || chapters.some((key,i)=>key!==allKeys[i]))throw Error("chapter index");

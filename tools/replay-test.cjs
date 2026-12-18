@@ -86,6 +86,32 @@ function anchor10(){
   resetWords("2:282");beginWordTracking(true);
   send(ref(10));verify(10);
 }
+const lost=()=>engineEvent(JSON.stringify({type:"position",state:"lost"}));
+const relock=(n,start=n,per=0,confidence=.9)=>send(ref(n),ref(start),
+  {relocated:{from:ref(80),to:ref(n)}},per,confidence);
+for(const pause of [()=>{},lost,()=>beginWordTracking(true),()=>{back(4);lost();}]){
+  anchor10();pause();relock(11);verify(11);
+  anchor10();pause();relock(12);verify(12);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12"]);
+  relock(14);verify(14);relock(17);verify(14);
+  anchor10();pause();relock(12,12,.14,.75);verify(10);
+  send(ref(13));verify(13);
+  assert(!practiceWords.correct.has("2:282:11"));
+  anchor10();pause();relock(14,12);verify(14);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13","2:282:14"]);
+  anchor10();pause();relock(15,13);verify(10);
+  anchor10();pause();relock(12,8,.08,.94);verify(12);
+  assert(!practiceWords.correct.has("2:282:11"));
+  anchor10();expose("2:282:11");expose("2:282:12");pause();
+  relock(15);verify(10);relock(14);verify(14);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:14"]);
+}
+anchor10();lost();send(ref(12),ref(12),{state:"ambiguous"},0);verify(10);
+send(ref(13),ref(13),{},0);verify(13);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13"]);
+anchor10();send(ref(12),ref(12),{state:"ambiguous"},0);lost();relock(13);verify(10);
+anchor10();lost();send(ref(13),ref(13),{state:"ambiguous"},0);relock(14);verify(10);
+anchor10();relock(12,12,.4,.9);verify(10);
 // A user-requested hint allows the next word, never implicit credit for
 // the hint or automatic disclosure of a later unsupported phrase.
 anchor10();
@@ -209,7 +235,30 @@ for (const confirm of ["opening","second","overlap","following"]) {
   assert(practiceWords.correct.has("2:282:"+last));
   assert(!practiceWords.correct.has("2:282:"+(last-1)));
 }
-// The next chapter starts only after its opening is observed.
+// Two reference positions share the final printed word at 37:130.
+state.page=1;resetWords("37:130");beginWordTracking(true);
+send({surah:37,ayah:130,word:3},undefined,{},0);
+send({surah:37,ayah:131,word:3},undefined,{},0);
+assert.equal(state.lastWord,"37:130:3");
+send({surah:37,ayah:131,word:2},undefined,{},0);
+assert.equal(state.lastWord,"37:131:2");
+assert(!practiceWords.correct.has("37:131:1") && !practiceWords.correct.has("37:130:4"));
+// At a chapter boundary the next two positions are still adjacent.
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send({surah:112,ayah:4,word:wordCount("112:4")},undefined,{},0);
+lost();send({surah:113,ayah:1,word:3},undefined,{},0);
+assert.equal(current.surah,112);
+const second113={surah:113,ayah:1,word:2};
+send(second113,undefined,{relocated:{from:current,to:second113}},0);
+assert.equal(state.lastWord,"113:1:2");
+assert(!practiceWords.correct.has("113:1:1"));
+state.page=1;resetWords("2:282");beginWordTracking(true);
+send({surah:112,ayah:4,word:wordCount("112:4")},undefined,{},0);
+practiceWords.hints.add("113:1:1");expose("113:1:1");
+send({surah:113,ayah:1,word:3},undefined,{},0);
+assert.equal(state.lastWord,"113:1:3");
+assert(!practiceWords.correct.has("113:1:1") && !practiceWords.correct.has("113:1:2"));
+// Never bypass a complete opening ayah, even if it contains only one word.
 state.page=1;resetWords("2:282");beginWordTracking(true);
 send(ref(wordCount("2:286"),286));
 const chapter3=word=>({surah:3,ayah:1,word});

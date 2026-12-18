@@ -1013,34 +1013,48 @@ function recordingLabel(item,date){
   };
   return when+" · "+label(item.first)+(item.first===item.last?"":" إلى "+label(item.last));
 }
-function showRecordings(){
-  openPanel("التسجيلات الصوتية",showMenu);
+function recordingList(){
+  try{
+    const items=JSON.parse(host?.recordings?.()||"[]");
+    return Array.isArray(items)?items.slice(0,100).filter(item=>item?.id && Number.isFinite(item.duration) && Number.isFinite(item.date) && Number.isFinite(new Date(item.date).getTime())):null;
+  }catch(_){return null;}
+}
+function audioCard(item,parent,back){
+  const card=element("section");card.className="session-row";parent.append(card);
+  const date=new Date(item.date),seconds=Math.floor(item.duration/1000);
+  card.append(element("strong",recordingLabel(item,date)),element("small",date.toLocaleTimeString("ar-IQ")+" · "+arabic(Math.floor(seconds/60))+" د "+arabic(seconds%60)+" ث"));
+  const controls=element("div");controls.className="row";card.append(controls);
+  button("تشغيل",()=>host.audio("play",item.id,0),controls);
+  button("مشاركة",()=>host.audio("share",item.id,0),controls);
+  const count=state.errors.filter(e=>e.recording===item.id).length;
+  if(count)button("الأخطاء · "+arabic(count),()=>showErrors(item.id,back),card);
+  if(validKey(item.last))button("متابعة القراءة",()=>selectVerse(item.last),card);
+}
+function showRecordings(only="",back=showMenu){
+  openPanel("التسجيلات الصوتية",back);
   panel.dataset.audio="true";
   body.append(element("p","تُحفظ آخر ١٠٠ جلسة على هذا الجهاز فقط."));
   const day=element("input");day.type="date";day.setAttribute("aria-label","يوم التسجيل");body.append(day);
   button("إيقاف التشغيل",()=>host?.audio("stop","",0),row());
   const list=element("div");body.append(list);
+  let recordings;
   day.onchange=()=>{
     list.replaceChildren();
-    let recordings;
-    try{recordings=JSON.parse(host?.recordings?.()||"[]");}catch(_){}
+    recordings??=recordingList();
     if(!Array.isArray(recordings)){
       list.append(element("p","تعذّر قراءة قائمة التسجيلات. أعد فتحها للمحاولة."));
       return;
     }
-    for(const item of recordings){
-      if(!item?.id || !Number.isFinite(item.duration) || !Number.isFinite(item.date))continue;
+    const matches=recordings.filter(item=>{
+      if(typeof only==="string" && only && item.id!==only)return false;
       const date=new Date(item.date);
-      if(!Number.isFinite(date.getTime()))continue;
-      if(day.value && day.value!==new Date(item.date-date.getTimezoneOffset()*60000).toISOString().slice(0,10)) continue;
-      list.append(element("h3",recordingLabel(item,date)));
-      const line=element("div");line.className="row";list.append(line);
-      button("تشغيل",()=>host.audio("play",item.id,0),line);
-      button("مشاركة",()=>host.audio("share",item.id,0),line);
-    }
+      return !day.value || day.value===new Date(item.date-date.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    });
+    pagedRows(matches,item=>audioCard(item,list,()=>showRecordings(only,back)),list,15);
     if(!list.childElementCount)list.append(element("p","لا توجد تسجيلات هنا."));
   };
-  window.refreshRecordings=day.onchange;
+  if(typeof only==="string" && only)day.hidden=true;
+  window.refreshRecordings=()=>{recordings=undefined;day.onchange();};
   day.onchange();
 }
 const types = {wrong_word:"كلمة خاطئة",omitted_word:"كلمة متروكة",skipped_passage:"تجاوز مقطع",added_word:"كلمة زائدة", omission: "تجاوز", insertion: "زيادة", substitution: "استبدال" };
@@ -1069,23 +1083,25 @@ function showStats() {
     cell.setAttribute("aria-label", "صفحة " + arabic(page) + "، " + status);
   }
 }
-function showErrors() {
-  openPanel("متتبع الأخطاء", showMenu);
+function showErrors(recording="",back=showMenu,one=null) {
+  const reopen=()=>showErrors(recording,back,one);
+  openPanel("متتبع الأخطاء",back);
   panel.dataset.audio="true";
   button("إيقاف الصوت",()=>host?.audio("stop","",0),row());
   body.append(element("p","يُحفظ ملخّص آخر ١٠ أخطاء مؤكدة فقط، دون نصّ التلاوة."));
   if (!state.errors.length) body.append(element("p", "لا توجد أخطاء محفوظة."));
-  const history = state.errors.slice().reverse();
+  const history = state.errors.filter(e=>(!one || e===one) && (!recording || e.recording===recording)).reverse();
+  const available=history.some(e=>e.recording)?new Set((recordingList()||[]).map(r=>r.id)):null;
   for (const error of history) {
     const line = row();
     button(verseLabel(error.key) + " · " + describeError(error), () => selectVerse(error.key), line, "entry");
     if(error.recording){
       const controls=row();
-      button("مقطع الخطأ التقريبي",()=>host.audio("clip",error.recording,error.at||0),controls);
+      if(available.has(error.recording))button("مقطع الخطأ التقريبي",()=>host.audio("clip",error.recording,error.at||0),controls);
       button("اختيار تلاوة الآية من ملف",()=>host.audio("import",error.key,0),controls);
       button("سماع التلاوة المقارنة",()=>host.audio("reference",error.key,0),controls);
       button("تحديد موضع المقارنة",()=>{
-        openPanel("مقطع التلاوة · "+verseLabel(error.key),showErrors);
+        openPanel("مقطع التلاوة · "+verseLabel(error.key),reopen);
         panel.dataset.audio="true";
         body.append(element("p","لملف سورة كاملة، حدّد ثانية بداية المقطع المطابق ونهايته. اتركهما فارغين لسماع الملف كاملًا."));
         const fields=["البداية بالثواني","النهاية بالثواني"].map(label=>{
@@ -1101,7 +1117,7 @@ function showErrors() {
     }
     const remove = button("حذف", () => {
       const errors = state.errors.filter((entry) => entry !== error);
-      if (commit({errors})) showErrors();
+      if (commit({errors})) {if(one)back();else reopen();}
     }, line);
     remove.setAttribute("aria-label", "حذف " + describeError(error) + "، " + verseLabel(error.key));
   }
@@ -1156,7 +1172,7 @@ function start(key, free = false) {
     resetWords(key);
   }
   const [surah, ayah] = key.split(":").map(Number);
-  activePassage={key,free,timeout:state.silenceSeconds,hidden:isHidden() && resume?.hidden!==false};
+  activePassage={key,free,credited:resume?.credited || new Set(),timeout:state.silenceSeconds,hidden:isHidden() && resume?.hidden!==false};
   stopIntent=null;
   visited=new Set();
   beginWordTracking(free);
@@ -1174,6 +1190,7 @@ function start(key, free = false) {
 function listenState(value) {
   if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent))return;
   if(value==="loading" && listener==="active")return;
+  const endedRecording=value==="idle"?recordingPosition?.id:null;
   if(value==="active" && !recordingPosition && host?.recordingRange){
     const id=host.recordingId();
     if(id)recordingPosition={id};
@@ -1190,10 +1207,19 @@ function listenState(value) {
 
     for (const error of liveErrors.values()) state.tested[pageFor(error.key)] = "review";
     if(visited.size) {
-      const completed = [...visited].filter(page => pageMap()[page].every(key =>
-        Array.from({length:wordCount(key)},(_,i)=>key+":"+(i+1)).every(token=>practiceWords.correct.has(token))));
-      for (const page of completed) state.tested[page] = "clean";
-      logVoice([...visited],completed,activePassage?.hidden===true,host?.audioTime?.() || 0);
+      const credited=activePassage?.credited || new Set(),completed=[];
+      let verses=0;
+      for(const page of visited){
+        let full=true;
+        for(const key of pageMap()[page]){
+          let n=wordCount(key);
+          while(n && practiceWords.correct.has(key+":"+n))n--;
+          if(n)full=false;
+          else if(!credited.has(key)){credited.add(key);verses++;}
+        }
+        if(full)completed.push(page);
+      }
+      logVoice([...visited],completed,activePassage?.hidden===true,host?.audioTime?.() || 0,endedRecording,verses);
     }
   }
   if(!testing && value==="idle" && activePassage){

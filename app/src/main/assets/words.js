@@ -372,6 +372,7 @@ function hint() {
   if (token === "37:130:3") w.hints.add("37:130:4");
   expose(token === "37:130:3" ? "37:130:4" : token);
   w.locating = false;
+  w.gap = null;
   if(!loading)paint();
   queueReaderSave();
   get("hint").setAttribute("aria-label","تلميح الكلمة التالية");
@@ -395,6 +396,12 @@ function rescore(token) {
     : before - (w.correct.has(token) ? Math.sign(before) : 0);
   if (score) state.practice[token] = score;
   else delete state.practice[token];
+}
+function resumeBoundary(w,anchor) {
+  // Hints disclose words but grant no recitation credit. The two reference
+  // positions printed together at 37:130 share a single visible boundary.
+  if(w.through==="37:130:3")return following("37:130:4");
+  return w.through && w.through!==anchor ? following(w.through) : w.next;
 }
 function engineEvent(raw) {
   const event = parse(raw);
@@ -420,12 +427,27 @@ function engineEvent(raw) {
     w.gap = null;
     return;
   }
+  // After silence a shared phrase can be ambiguous until the following
+  // word. Never move on ambiguity itself. Retain a perfect nearby candidate
+  // for one locked confirmation instead of dropping both words.
+  if(event.type==="position" && event.state==="ambiguous" && current &&
+      !event.hold && !event.spanHold && !event.withdrawn?.length && !event.relocated){
+    const next=resumeBoundary(w,tokenOf(current));
+    const candidate=event.observed?.[0];
+    if(next && candidate?.per===0 && candidate.word?.surah===current.surah){
+      const heard=tokenOf(candidate.word);
+      if(heard && (heard===next || heard===following(next)))
+        w.gap={expected:w.next,heard};
+    }
+    return;
+  }
   if (event.type === "position" && event.state === "locked" && event.observed?.length) {
     const best = event.observed[0];
     const token = tokenOf(best.word);
     if (!token || event.hold || event.spanHold) return;
     const key = keyFrom(best.word);
-    const relocation = event.relocated && tokenOf(event.relocated.from) !== tokenOf(event.relocated.to);
+    const relocatedTo = event.relocated && tokenOf(event.relocated.to);
+    let relocation = event.relocated && tokenOf(event.relocated.from) !== relocatedTo;
     const spanStart = tokenOf(best.span?.start);
     const exactSpan = best.per === 0 && spanStart && tokenOf(best.span?.end) === token;
     if (w.free && w.locating && !current && !w.through) {
@@ -440,13 +462,26 @@ function engineEvent(raw) {
     const lowError = Number.isFinite(best.per) && best.per>=0 && best.per<=.15;
     const clear = best.per===0 || ((best.per==null || lowError) && best.confidence>=.8);
     const usable = clear || (best.per==null ? best.confidence>=.45 : lowError && best.confidence>=.6);
+    // Gold is the last spoken word. A hint can move the visible boundary
+    // farther without granting credit. Resume just after that boundary.
+    const anchor = tokenOf(current);
+    const resumeAt = resumeBoundary(w,anchor);
+    // A relock after a breath can point directly at the first hidden word,
+    // or at the second after one omission. Do not accept a remote relocation
+    // or use an overlapping replay window to justify a longer jump.
+    if(relocation && current && resumeAt && (current.surah===best.word.surah ||
+        (best.per===0 && best.word.surah===current.surah+1 && best.word.ayah===1)) &&
+        !event.withdrawn?.length && (relocatedTo===token || (exactSpan && relocatedTo===spanStart))){
+      const start=exactSpan && orderOf(spanStart)<position ? spanStart : token;
+      if(start===resumeAt || following(resumeAt)===start ||
+          (clear && (token===resumeAt || token===following(resumeAt))))relocation=false;
+    }
     const continuous = usable && !event.withdrawn?.length && !relocation && gap && gap.expected===w.next;
     const exactRun=exactSpan && !relocation && orderOf(spanStart)<position &&
       best.span.start.surah===best.word.surah;
     const supportsPrevious = continuous && (following(gap.heard)===token ||
       (exactRun && following(gap.heard)===spanStart));
     const repeated = position <= orderOf(w.through);
-    const anchor = tokenOf(current);
     const earlier = position <= orderOf(anchor);
     const local=!current || keyFrom(current)===key ||
       Math.abs(pageFor(key)-pageFor(keyFrom(current)))<=1;
@@ -460,7 +495,9 @@ function engineEvent(raw) {
         if (relocation || !local || best.word.surah!==current.surah+1) return;
         const explicit=exactRun && spanStart===opening;
         const corroborated=supportsPrevious && gap.heard===opening;
-        if(!explicit && !corroborated){
+        const missedOpening=resumeAt===opening && best.word.ayah===1 && clear &&
+          (token===following(opening) || (exactRun && spanStart===following(opening)));
+        if(!explicit && !corroborated && !missedOpening && !w.hints.has(opening)){
           if(token!==opening)return;
           if(w.next!==opening){
             if(usable && !event.withdrawn?.length)w.gap={expected:w.next,heard:token};
@@ -494,10 +531,7 @@ function engineEvent(raw) {
     if (earlier && !(best.per===0 && !relocation &&
         (!best.span || spanStart===token) &&
         (missed || w.retryable.has(token) || [...w.pending.values()].some(item=>item.token===token)))) return;
-    let cursor = w.next;
-    // A hint may be recited itself or followed by the next word. A match
-    // beyond the boundary of another surah cannot bypass its opening.
-    if (repeated || (w.through && following(w.through) === token)) cursor = token;
+    let cursor = repeated || token===w.next ? token : resumeAt;
     if (!cursor) return;
     if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
     // Bound each automatic gap, never the number of gaps. Only a precise

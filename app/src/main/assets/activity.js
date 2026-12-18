@@ -50,7 +50,7 @@
     const groups=new Map(), summaries=[];
     for(const e of entries){
       // Splitting overlapping page ranges would duplicate the session duration.
-      if(e.minutes){summaries.push(e);continue;}
+      if(e.minutes || e.seconds || e.recording || e.verses){summaries.push(e);continue;}
       const key=JSON.stringify([day(new Date(e.date)),e.plan,e.mode,e.kind,!!e.partial]);
       if(!groups.has(key))groups.set(key,[]);
       groups.get(key).push(e);
@@ -98,7 +98,7 @@
     if((history.length!==a.history.length || history.some((e,i)=>{
       const old=a.history[i];
       return e!==old && ["date","from","to","count","partial","plan","kind","mode"].some(field=>old[field]!==e[field]);
-    })) && !store({...a,history}))return;
+    })) && !store({...a,history,pastDays:archiveDays(a,cutoff)}))return;
     cleanedDay=today;
   }
   function record(entries, completed = null) {
@@ -160,7 +160,7 @@
         p.done=[];delete p.partialUnits;sharedPages.delete(p.id);
       }
     }
-    return store({...a, plans, totals, history});
+    return store({...a, plans, totals, history,pastDays:archiveDays(a,cutoff)});
   }
   function trackedPage(a,page) {
     return a.plans.find(p=>p.id===a.active && !p.archived && (!p.manzil || p.startDay<=day(new Date())) &&
@@ -184,7 +184,7 @@
     if(audioPage.left.delete(key) && !audioPage.left.size)
       record([{mode:"listen",plan:p.id,from:page,to:page,date:Date.now()}]);
   };
-  function logVoice(pages,completed,hidden=isHidden(),elapsedMs=0) {
+  function logVoice(pages,completed,hidden=isHidden(),elapsedMs=0,recording=null,verses=0) {
     const sorted = [...new Set(pages)].filter(valid).sort((x,y) => x-y);
     const entries = [], date = Date.now(), a = data();
     const p=a.plans.find(x=>x.id===a.active && !x.archived);
@@ -217,9 +217,12 @@
     // Attribute the measured session only once. A session spanning both
     // assigned and unassigned pages must not overcredit a timed goal.
     const minutes=Math.min(1440,Math.floor(elapsedMs/60000));
-    if(minutes>0 && entries.length){
+    if((elapsedMs>0 || recording || verses) && entries.length){
       const summary=entries.find(e=>!e.plan) || entries[0];
-      summary.minutes=minutes;
+      if(minutes)summary.minutes=minutes;
+      if(verses)summary.verses=verses;
+      if(elapsedMs>0)summary.seconds=Math.min(86400,Math.max(1,Math.floor(elapsedMs/1000)));
+      if(typeof recording==="string" && /^[0-9]{13}-[a-f0-9]{32}$/.test(recording))summary.recording=recording;
     }
     return entries.length > 0 && record(entries,[...credit]);
   }
@@ -280,9 +283,10 @@
       if (!e.plan || (e.mode === "browse" && !browsable.has(e.plan)) || !(e.date>=start && e.date<end)) continue;
       if (!byPlan.has(e.plan)) byPlan.set(e.plan,{pages:new Set(),minutes:0});
       const progress=byPlan.get(e.plan);
-      progress.minutes+=e.minutes||0;
+      progress.minutes+=e.seconds?e.seconds/60:e.minutes||0;
       if(!e.partial)for(let n=e.from;n<=e.to;n++)progress.pages.add(n);
     }
+    for(const progress of byPlan.values())progress.minutes=Math.floor(progress.minutes+1e-8);
     return byPlan;
   }
   // A goal's compact definition keeps verse boundaries for shared pages.
@@ -560,8 +564,7 @@
     hero.className="goal-overview";
     hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
     hero.append(element("p",dailyText(p,task)));
-    const meter=element("progress");
-    meter.max=task.size;meter.value=task.size-task.remaining;meter.setAttribute("aria-label","إنجاز الهدف");
+    const meter=rangeMeter(p,today);
     hero.append(meter,element("small",arabic(meter.value)+" من "+arabic(meter.max)+" صفحة"));
     if(task.next===null && !p.repeat && !p.autoCycle){
       button("بدء ختمة جديدة",()=>{
@@ -595,15 +598,19 @@
     }
     if(p.cycles?.length){title("مرات الإتمام الأخيرة");info([...p.cycles].reverse().join(" · "));}
     title("الأيام السبعة الأخيرة");
-    const week=element("div"),summary=element("p");
+    const week=element("div"),summary=element("section");
     week.className="goal-week";summary.className="goal-summary";
     summary.setAttribute("aria-live","polite");
     body.append(week,summary);
-    const history=new Map(),durations=new Map(),weekStart=since(new Date(),"week");
+    const history=new Map(),durations=new Map(),sessions=new Map(),weekStart=since(new Date(),"week");
     for(const e of a.history){
       if(e.date<weekStart || e.plan!==id || (e.mode==="browse" && !p.browse))continue;
       const stamp=day(new Date(e.date));
-      if(!history.has(stamp))history.set(stamp,new Set());
+      if(!history.has(stamp)){
+        history.set(stamp,new Set());
+        sessions.set(stamp,[]);
+      }
+      sessions.get(stamp).push(e);
       const allowed=bounds(p,p.manzil?stamp:"").map;
       if(e.minutes)durations.set(stamp,(durations.get(stamp)||0)+e.minutes);
       if(e.partial)continue;
@@ -618,13 +625,21 @@
       const amount=p.manzil?bounds(p,stamp).order.length:p.repeat?task.size:p.anyAmount?1:p.until?flexibleSize(p,task.size,new Date((p.startDay||stamp)+"T12:00:00")):p.daily||1;
       const target=p.dailyMinutes || (!offset ? task.target || amount : amount);
       const count=p.dailyMinutes?durations.get(stamp)||0:unitCount(p,pages,stamp);
-      const status=count>=target?"مكتمل":count || pages.size?"جزئي":!scheduled?"راحة":offset?"فاتك":"اليوم";
+      const status=count>=target?"مكتمل":count || sessions.has(stamp)?"جزئي":!scheduled?"راحة":offset?"فاتك":"اليوم";
       const text=[weekdays[date.getDay()],stamp,status,arabic(count)+" "+(p.dailyMinutes?"دقيقة":hasUnit(p)?unitNames[p.unit]:"صفحة")].join(" · ");
       const item=button("",()=>{
         for(const cell of week.children)cell.setAttribute("aria-pressed",String(cell===item));
-        const list=[...pages].sort((x,y)=>x-y);
-        summary.textContent=text+(!p.dailyMinutes && durations.has(stamp)?" · "+arabic(durations.get(stamp))+" دقيقة":"")+
-          (list.length?" · الصفحات "+list.map(arabic).join("، "):"");
+        const label=text+(!p.dailyMinutes && durations.has(stamp)?" · "+arabic(durations.get(stamp))+" دقيقة":"");
+        summary.replaceChildren(element("strong",label));
+        const entries=sessions.get(stamp);
+        if(!entries)return;
+        const fmt=new Intl.DateTimeFormat("ar-IQ",{hour:"numeric",minute:"2-digit"});
+        pagedRows(entries,e=>{
+          const description=[modes[e.mode],range(e),e.partial?"جزئي":"",
+            e.mode==="manual" && new Date(e.date).getHours()===0?"":fmt.format(e.date),
+            e.minutes?arabic(e.minutes)+" دقيقة":"",e.count>1?"التكرار "+arabic(e.count):""];
+          button(description.filter(Boolean).join(" · "),()=>jump(e.from),summary,"goal-day-entry");
+        },summary,12,"goal-batch");
       },week);
       item.setAttribute("aria-label",text);
       item.dataset.level=status==="مكتمل"?"complete":status==="جزئي"?"partial":status==="فاتك"?"miss":"empty";
@@ -750,34 +765,56 @@
   let goalTimer;
   // History is replaced after a successful commit. Keep one derived summary
   // for the current local day, never a second copy of the session list.
+  // Once details expire, retain only daily counters. Monthly totals
+  // are independent and must not be increased again during compaction.
+  function addDay(days,e){
+    const key=day(new Date(e.date));
+    const item=days[key]??=[0,0,0,0,0];
+    if(!e.partial)item[0]+=(e.to-e.from+1)*(e.count||1);
+    item[1]+=e.seconds || (e.minutes||0)*60;
+    if(e.mode==="voice"){item[2]=1;item[3]+=e.verses||0;item[4]+=e.seconds|| (e.minutes||0)*60;}
+  }
+  function archiveDays(a,cutoff){
+    let old=a.pastDays;
+    for(const e of a.history)if(e.date<cutoff){
+      if(old===a.pastDays)old={...old};
+      const key=day(new Date(e.date));
+      if(old[key]===a.pastDays?.[key] && old[key])old[key]=old[key].slice();
+      addDay(old,e);
+    }
+    return old;
+  }
   const recent=new WeakMap();
   function activitySummary(history){
-    const now=new Date(),stamp=day(now);
+    const stamp=day(new Date()),past=state.activity?.pastDays;
     const previous=recent.get(history);
-    if(previous?.stamp===stamp)return previous;
-    const midnight=now.setHours(0,0,0,0), days=new Set();
-    let pages=0, minutes=0;
-    for(const e of history){
-      days.add(day(new Date(e.date)));
-      if(e.date>=midnight){
-        if(!e.partial)pages+=(e.to-e.from+1)*(e.count||1);
-        minutes+=e.minutes||0;
-      }
+    if(previous?.stamp===stamp && previous.past===past)return previous;
+    const daily=Object.create(null);
+    for(const e of history)addDay(daily,e);
+    if(past)for(const [key,values] of Object.entries(past)){
+      if(!daily[key])daily[key]=values;
+      else daily[key]=values.map((n,i)=>i===2?Math.max(n,daily[key][i]):n+daily[key][i]);
     }
-    if(!days.has(stamp))now.setDate(now.getDate()-1);
-    let streak=0;
-    while(days.has(day(now))){streak++;now.setDate(now.getDate()-1);}
-    let longest=0;
-    for(const d of days){
-      const cursor=new Date(d+"T12:00:00");
-      cursor.setDate(cursor.getDate()-1);
-      if(days.has(day(cursor)))continue;
-      cursor.setDate(cursor.getDate()+1);
-      let length=0;
-      while(days.has(day(cursor))){length++;cursor.setDate(cursor.getDate()+1);}
-      longest=Math.max(longest,length);
+    const dates=Object.keys(daily).sort(),days=new Set(dates);
+    let recited=0,engaged=0,spoken=0;
+    let streak=0,longest=0,last=-Infinity,total=0;
+    const earned={};
+    for(const key of dates){
+      const n=dayNumber(key),[pages,,voice]=daily[key];
+      streak=n===last+1?streak+1:1;
+      longest=Math.max(longest,streak);last=n;
+      total+=pages;recited+=daily[key][3];engaged+=daily[key][1];spoken+=daily[key][4];
+      if(voice)earned.voice??=key;
+      if(total>=1)earned.first??=key;
+      if(total>=100)earned.hundred??=key;
+      if(total>=604)earned.volume??=key;
+      if(streak>=3)earned.three??=key;
+      if(streak>=7)earned.week??=key;
+      if(streak>=30)earned.month??=key;
     }
-    const result={stamp,pages,minutes,streak,longest,days};
+    if(dayNumber(stamp)-last>1)streak=0;
+    const [pages,seconds]=daily[stamp]||[0,0];
+    const result={total,recited,engaged,spoken,stamp,pages,minutes:Math.floor(seconds/60),seconds,streak,longest,days,daily,earned,past};
     recent.set(history,result);
     return result;
   }
@@ -791,18 +828,208 @@
     }
     container.append(tabs);
   }
+  function headingRow(parent,caption,action){
+    const header=element("div");header.className="metric-heading";
+    header.append(element("h3",caption));
+    if(action)button("عرض الكل",action,header);
+    parent.append(header);
+    return header;
+  }
+  const milestones=[
+    ["first","البداية","أتمّ صفحة واحدة","١"],
+    ["voice","صوتك","سجّل نشاط تسميع صوتي","♫"],
+    ["three","ثلاثة أيام","واصل القراءة ثلاثة أيام متتالية","٣"],
+    ["week","أسبوع","واصل القراءة سبعة أيام متتالية","٧"],
+    ["hundred","مئة صفحة","أتمّ مئة صفحة مع احتساب التكرار","١٠٠"],
+    ["month","ثلاثون يومًا","واصل القراءة ثلاثين يومًا متتالية","٣٠"],
+    ["volume","٦٠٤ صفحات","أتمّ ما يعادل ٦٠٤ صفحات مع احتساب التكرار","۞"]
+  ];
+  function badges(parent,stats,back,all=false){
+    if(!all)headingRow(parent,"الإنجازات",()=>{
+      showAwards(stats,back);
+    });
+    const list=element("div");list.className=all?"awards expanded":"awards";
+    const detail=element("p");detail.setAttribute("role","status");detail.hidden=true;
+    const ordered=[...milestones].sort(([a],[b])=>Number(!!stats.earned[b])-Number(!!stats.earned[a]));
+    for(const [id,name,rule,icon] of ordered){
+      const when=stats.earned[id];
+      const b=button("",()=>{
+        detail.hidden=false;
+        detail.textContent=name+" · "+rule+" · "+(when?"تحقق في "+when:"لم يتحقق بعد");
+        for(const item of list.children)item.setAttribute("aria-pressed",String(item===b));
+      },list);
+      b.dataset.earned=String(!!when);
+      b.setAttribute("aria-label",name+" · "+rule+" · "+(when||"غير مكتسب"));
+      b.append(element("b",icon),element("span",name));
+      if(all && when)b.append(element("small",when));
+    }
+    parent.append(list,detail);
+  }
+  const timeLabel=seconds=>seconds>=3600?arabic(Math.floor(seconds/3600))+" س "+arabic(Math.floor(seconds%3600/60))+" د":
+    seconds>=60?arabic(Math.floor(seconds/60))+" د "+arabic(seconds%60)+" ث":arabic(seconds)+" ث";
+  function activityDates(count){
+    const d=new Date();d.setHours(12,0,0,0);
+    d.setDate(d.getDate()-count+1);
+    return Array.from({length:count},()=>{const key=day(d);d.setDate(d.getDate()+1);return key;});
+  }
+  function calendar(parent,stats){
+    const head=headingRow(parent,"متتبّع النشاط");
+    const cursor=new Date();cursor.setDate(1);
+    const month=element("strong"),grid=element("div");grid.className="month-grid";
+    const prev=button("›",()=>{cursor.setMonth(cursor.getMonth()-1);draw();},head);
+    prev.setAttribute("aria-label","الشهر السابق");
+    head.append(month);
+    const next=button("‹",()=>{cursor.setMonth(cursor.getMonth()+1);draw();},head);
+    next.setAttribute("aria-label","الشهر التالي");
+    parent.append(grid);
+    function draw(){
+      const today=new Date(),start=day(cursor);
+      next.disabled=start.slice(0,7)>=stats.stamp.slice(0,7);
+      prev.disabled=start.slice(0,7)<=day(new Date(since(today,"year"))).slice(0,7);
+      month.textContent=cursor.toLocaleDateString("ar-IQ",{month:"short",year:"numeric"});
+      grid.replaceChildren();
+      for(const name of shortDays)grid.append(element("small",name));
+      for(let i=0;i<cursor.getDay();i++)grid.append(element("i"));
+      const d=new Date(cursor),cutoff=day(new Date(since(today,"year")));
+      for(;d.getMonth()===cursor.getMonth();d.setDate(d.getDate()+1)){
+        const key=day(d),entry=stats.daily[key];
+        const b=button(arabic(d.getDate()),()=>showHistory({stamp:key,back:activityBoard}),grid);
+        b.dataset.level=!entry?"0":entry[0]>=10?"3":entry[0]>=3?"2":"1";
+        b.disabled=key>stats.stamp || key<cutoff;
+        b.setAttribute("aria-label",key+(entry?" · "+arabic(entry[0])+" صفحة · "+timeLabel(entry[1]):""));
+        if(key===stats.stamp)b.setAttribute("aria-current","date");
+      }
+    }
+    draw();
+  }
+  function trend(stats,index,label){
+    const head=headingRow(body,label);
+    const period=element("select");
+    period.setAttribute("aria-label","فترة "+label);
+    for(const n of [3,7,14,30,90,365])period.add(new Option("آخر "+arabic(n)+(n<=7?" أيام":" يومًا"),String(n)));
+    head.append(period);
+    const chart=element("div");chart.className="trend-chart";
+    const caption=element("span");caption.setAttribute("role","status");
+    const box=element("section");box.className="trend-card";box.append(chart,caption);body.append(box);
+    const show=n=>index?timeLabel(n):arabic(n)+" صفحة";
+    period.onchange=()=>{
+      chart.replaceChildren();
+      const dates=activityDates(Number(period.value)),stride=Math.ceil(dates.length/7);
+      const points=[];
+      for(let i=0;i<dates.length;i+=stride){
+        const slice=dates.slice(i,i+stride);
+        const amount=slice.reduce((n,key)=>n+(stats.daily[key]?.[index]||0),0);
+        points.push({amount,from:slice[0],to:slice.at(-1)});
+      }
+      const max=Math.max(1,...points.map(p=>p.amount));
+      caption.textContent="المجموع · "+show(points.reduce((n,p)=>n+p.amount,0));
+      for(const p of points){
+        const text=(p.from===p.to?p.from:p.from+" إلى "+p.to)+" · "+show(p.amount);
+        const b=button("",()=>{caption.textContent=text;},chart);
+        b.setAttribute("aria-label",text);
+        const line=element("i");line.style.height=(p.amount?Math.max(4,Math.round(p.amount/max*80)):2)+"px";
+        b.append(line,element("small",arabic(Number(p.from.slice(-2)))+"/"+arabic(Number(p.from.slice(5,7)))));
+      }
+    };
+    period.onchange();
+  }
+  function memoryKeys(){
+    return state.review?.groups?.find(g=>g.id==="memory")?.keys || [];
+  }
+  function progressGrid(parent,stats,period=0){
+    const grid=element("div");grid.className="progress-grid";
+    const cutoff=period?activityDates(period)[0]:"";
+    let {total,engaged,recited,spoken}=stats;
+    if(cutoff){
+      total=engaged=recited=spoken=0;
+      for(const [key,[pages,t,,v,voice]] of Object.entries(stats.daily)){
+        if(key<cutoff || key>stats.stamp)continue;
+        total+=pages;engaged+=t;recited+=v;spoken+=voice;
+      }
+    }
+    function tile(name,value,icon,go,percent){
+      const b=button("",go,grid);
+      b.append(element("span",icon),element("small",name),element("strong",value));
+      if(percent!=null){
+        const meter=element("progress");meter.max=100;meter.value=percent>100?percent%100||100:percent;
+        meter.setAttribute("aria-label",name);b.append(meter);
+      }
+    }
+    const pct=Math.round(total*10000/604)/100,mem=Math.round(memoryKeys().length*10000/allKeys.length)/100;
+    tile("إتمام المصحف",arabic(pct)+"٪","۞",()=>showProgress("pages"),pct);
+    if(!period)tile("المحفوظات",arabic(mem)+"٪","◈",()=>showProgress("memory"),mem);
+    tile("وقت النشاط",timeLabel(engaged),"◷",()=>showActivity());
+    tile("آيات سُمّعت",arabic(recited),"۝",()=>showHistory({back:activityBoard,source:"voice"}));
+    if(parent===body){
+      tile("وقت التسميع",timeLabel(spoken),"◉",()=>showHistory({back:activityBoard,source:"voice"}));
+      tile("الإنجازات",arabic(Object.values(stats.earned).filter(d=>d>=cutoff).length),"★",()=>showAwards(stats,activityBoard));
+    }
+    parent.append(grid);
+    return grid;
+  }
+  function showAwards(stats,back){
+    openPanel("الإنجازات",back);badges(body,stats,back,true);
+  }
+  function showProgress(kind){
+    const memory=kind==="memory",a=data(),stats=activitySummary(a.history);
+    openPanel(memory?"تقدّم الحفظ":"إتمام المصحف",showMenu);
+    if(!memory){
+      info(arabic(stats.total)+" صفحة مكتملة مع التكرار في السجل · ما يعادل "+arabic(Math.floor(stats.total/604))+" ختمة من حيث المقدار.");
+      info("التغطية أدناه للصفحات المختلفة في آخر عام. تكرار الصفحة لا يملأ موضع صفحة أخرى.");
+      const seen=new Set();
+      for(const e of a.history)if(!e.partial)for(let n=e.from;n<=e.to;n++)seen.add(n);
+      bar("الصفحات المختلفة",seen.size,604);
+      const map=element("div");map.className="page-map";body.append(map);
+      let first=1;
+      const more=button("عرض المزيد",()=>{
+        const stop=Math.min(first+100,605);
+        for(;first<stop;first++){
+          const page=first,b=button(arabic(page),()=>jump(page),map);
+          if(seen.has(page))b.dataset.score="clean";
+          b.setAttribute("aria-label","صفحة "+arabic(page)+(seen.has(page)?" · مكتملة":""));
+        }
+        more.hidden=first>604;
+      },row());
+      more.click();return;
+    }
+    const keys=new Set(memoryKeys());
+    info("بحسب الآيات التي حددتها في «محفوظاتي» داخل الاختبار.");
+    bar("الآيات المحفوظة",keys.size,allKeys.length);
+    button("تعديل محفوظاتي",()=>showReviewGroups(()=>showProgress("memory")),row());
+    const counts=new Map();
+    for(const key of keys){
+      const id=key.split(":")[0];counts.set(id,(counts.get(id)||0)+1);
+    }
+    pagedRows(Object.entries(Quran.chapters),([id,name])=>{
+      const count=counts.get(id)||0,size=chapterSizes.get(Number(id));
+      const b=button(name+" · "+arabic(count)+" من "+arabic(size),()=>selectVerse(id+":1"),row(),"entry");
+      const meter=element("progress");meter.max=size;meter.value=count;b.append(meter);
+    });
+  }
   function activityBoard(){
     cleanActivity();
     openPanel("النشاط",showMenu,true);
     dashboardTabs(body,activityBoard);
     const a=data(),stats=activitySummary(a.history);
     activityStrip(body,a,activityBoard);
-    const sessions=button("",showHistory,row(),"entry");
+    const sessions=button("",()=>showHistory({back:activityBoard}),row(),"entry session-index");
     sessions.append(element("strong","سجل الجلسات"),element("small",arabic(a.history.length)+" ملخّصًا"));
-    title("الإنجازات");
-    info(arabic(stats.days.size)+" يومًا نشطًا في السجل · "+arabic(stats.pages)+" صفحة اليوم"+
-      (stats.minutes?" · "+arabic(stats.minutes)+" دقيقة مسجّلة":""));
-    button("عرض الإحصائيات والإنجازات",showActivity,row());
+    badges(body,stats,activityBoard);
+    calendar(body,stats);
+    trend(stats,0,"الصفحات");trend(stats,1,"وقت النشاط");
+    title("الإحصائيات");
+    const tabs=element("div");tabs.className="metric-tabs";body.append(tabs);
+    let grid;
+    for(const [label,n] of [["اليوم",1],["أسبوع",7],["شهر",30],["عام",365],["الكل",0]]){
+      const b=button(label,()=>{
+        grid?.remove();grid=progressGrid(body,stats,n);
+        tabs.after(grid);
+        for(const item of tabs.children)item.setAttribute("aria-pressed",String(item===b));
+      },tabs);
+      if(!n)b.click();
+    }
+    info("تشمل الأوقات مدد الجلسات المسجّلة أو المُدخلة. يُحتسب عدد الآيات المكتملة في التسميع من هذا الإصدار.");
+    button("تفاصيل جميع الأعوام",showActivity,row());
   }
   function activityStrip(container,a,back=showMenu){
     const stats=activitySummary(a.history);
@@ -810,9 +1037,9 @@
     const streak=button("",showActivity,strip,"goal-streak");
     streak.append(element("span","🔥"),element("strong",arabic(stats.streak)+" يوم"));
     streak.setAttribute("aria-label","السلسلة الحالية · "+arabic(stats.streak)+" يوم");
-    const open=button("",back===showHistory?activityBoard:showHistory,strip,"goal-calendar");
+    const open=button("",()=>showHistory({back}),strip,"goal-calendar");
     const cursor=new Date();
-    cursor.setDate(cursor.getDate()-(cursor.getDay()+6)%7);
+    cursor.setDate(cursor.getDate()-3);
     for(let i=0;i<7;i++,cursor.setDate(cursor.getDate()+1)){
       const value=day(cursor),done=stats.days.has(value);
       const cell=element("span");
@@ -845,6 +1072,18 @@
     }
     dailyAyah(card);
     button("＋ إضافة خطة",()=>createGoal(showMenu),card,"goal-add");
+    const stats=activitySummary(a.history);
+    const summary=element("section");summary.className="dashboard-summary";
+    summary.append(element("h3","التقدّم"));
+    progressGrid(summary,stats);
+    headingRow(summary,"النشاط",activityBoard);
+    if(a.history.length){
+      const e=a.history[0];
+      const b=button("",()=>sessionDetails(e,showMenu),summary,"session-row");
+      b.append(element("strong",summaryLabel(e)),element("small",new Date(e.date).toLocaleString("ar-IQ")+" · متابعة القراءة ‹"));
+    }else button("＋ إضافة جلسة",()=>manual(a.active,showMenu),summary,"session-row");
+    badges(summary,stats,showMenu);
+    card.append(summary);
     if (previous) previous.replaceWith(card);
     else container.append(card);
     const now=new Date(), tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
@@ -854,31 +1093,120 @@
       }
     },tomorrow.getTime()-now.getTime()+100);
   }
-  function showPlans() {
+  // The thin strip represents positions in the chosen range, including
+  // non-adjacent and reverse-ordered portions, not just an overall percent.
+  function rangeMeter(p,today){
+    const {order,map}=bounds(p);
+    const done=new Set(p.done.filter(n=>(!p.repeat || today?.pages.has(n)) && map.has(n)));
+    const meter=element("progress");
+    meter.className="goal-range-track";
+    meter.max=order.length;
+    meter.value=done.size;
+    meter.setAttribute("aria-label",p.repeat?"إنجاز اليوم":"إنجاز النطاق");
+    meter.setAttribute("aria-valuetext",arabic(meter.value)+" من "+arabic(order.length)+" صفحة");
+    if(done.size && done.size<order.length){
+      const stops=[];
+      let start=0;
+      for(let n=1;n<=order.length;n++){
+        if(n<order.length && done.has(order[start])===done.has(order[n]))continue;
+        stops.push((done.has(order[start])?"#2acb81":"var(--trim)")+" "+
+          (100*start/order.length).toFixed(3)+"% "+(100*n/order.length).toFixed(3)+"%");
+        start=n;
+      }
+      meter.style.setProperty("--range","linear-gradient(to left,"+stops.join(",")+")");
+      meter.style.setProperty("--fill","transparent");
+    }
+    return meter;
+  }
+  function showPlans(visibleRows) {
     openPanel("الخطط والختمات", showMenu,true);
     dashboardTabs(body,showPlans);
     const a = data();
-    button("＋ بدء هدف جديد", () => createGoal(showPlans), row(),"primary");
+    button("＋ بدء هدف جديد", () => createGoal(showPlans), row(),"goal-start-new");
     title("الأهداف النشطة");
-    info("اسحب الهدف إلى اليمين لتعديل خياراته.");
+    info("اسحب الهدف إلى اليمين لتعديله، أو اسحب المقبض لترتيبه.");
     const plans=a.plans.filter(p=>!p.archived),date=new Date();
     const today=a.plans.some(p=>p.repeat && !p.archived)?completedToday(a):null;
-    function appendPlan(p){
+    function move(id,target){
+      const current=data(),all=current.plans.slice();
+      const from=all.findIndex(q=>q.id===id),to=all.findIndex(q=>q.id===target);
+      if(from===to || from<0 || to<0 || all[from].archived || all[to].archived)return;
+      all.splice(to,0,all.splice(from,1)[0]);
+      if(store({...current,plans:all})){
+        // Preserve the user's expanded batches when reordering a long list.
+        // Ensure the moved card stays reachable across a batch boundary.
+        const y=panel.scrollTop,visible=new Map();
+        for(const el of body.querySelectorAll(".goal-list-card")){
+          const due=el.dataset.group==="true";
+          visible.set(due,(visible.get(due)||0)+1);
+        }
+        const due=onDay(all[to],date),position=all.filter(q=>!q.archived && onDay(q,date)===due).indexOf(all[to]);
+        visible.set(due,Math.max(position+1,visible.get(due)||0));
+        showPlans(visible);
+        panel.scrollTop=y;
+        const placed=[...body.querySelectorAll(".goal-list-card")].find(el=>el.dataset.id===id);
+        placed?.querySelector(".goal-tools").focus({preventScroll:true});
+        placed?.scrollIntoView({block:"nearest"});
+      }
+    }
+    function appendPlan(p,list){
       const active = p.id === a.active;
-      const card=element("section");card.className="goal-suggestions";body.append(card);
+      const card=element("section");card.className="goal-list-card";body.append(card);
+      const position=list.indexOf(p);
+      card.dataset.group=String(onDay(p,date));
+      card.dataset.id=p.id;
+      const toggle=button("",()=>expand(tools.hidden),card,"goal-tools");
+      toggle.setAttribute("aria-label","خيارات "+p.name);
+      const icon=element("span");
+      icon.className="goal-date-icon";
+      icon.setAttribute("aria-hidden","true");
+      icon.textContent=p.until && day(date)>p.until && p.done.length<bounds(p).order.length?"!":"•";
+      if(icon.textContent==="!")icon.classList.add("goal-late");
+      toggle.append(icon);
       const item=button("",()=>details(p.id,showPlans),card,"goal-view");
       item.setAttribute("aria-label","تفاصيل "+p.name);
-      item.append(element("strong",p.name + (active ? " · نشطة" : "")),element("small",goalSummary(p)));
-      const meter=element("progress");meter.max=bounds(p).order.length;
-      meter.value=p.repeat?portion(p,today.get(p.id)).count:p.done.length;
-      meter.setAttribute("aria-label",p.repeat?"إنجاز اليوم":"الإنجاز");
-      item.append(meter);
+      if(active)item.setAttribute("aria-current","true");
+      const arrow=element("span","‹");arrow.setAttribute("aria-hidden","true");
+      item.append(element("strong",p.name),element("small",goalSummary(p)),arrow);
+      card.append(rangeMeter(p,today?.get(p.id)));
       const tools=element("div");tools.hidden=true;body.append(tools);
-      const toggle=button("⋯",()=>expand(tools.hidden),card,"goal-tools");
-      toggle.setAttribute("aria-label","خيارات "+p.name);
       function expand(visible){tools.hidden=!visible;toggle.setAttribute("aria-expanded",String(visible));}
       expand(false);
       swipeActions(item,tools,expand);
+      if(list.length>1){
+        let drag=null,until=0;
+        const reset=()=>{
+          drag?.target?.classList.remove("goal-drop");
+          drag=null;
+        };
+        toggle.onpointerdown=e=>{
+          if(!e.isPrimary || e.button!==0)return;
+          drag={id:e.pointerId,y:e.clientY};
+          toggle.setPointerCapture(e.pointerId);
+        };
+        toggle.onpointermove=e=>{
+          if(drag?.id!==e.pointerId || Math.abs(e.clientY-drag.y)<10 && !drag.moved)return;
+          drag.moved=true;
+          const target=document.elementFromPoint(e.clientX,e.clientY)?.closest(".goal-list-card");
+          drag.target?.classList.remove("goal-drop");
+          drag.target=target!==card && target?.dataset.group===card.dataset.group ? target:null;
+          drag.target?.classList.add("goal-drop");
+        };
+        toggle.onpointercancel=toggle.onlostpointercapture=reset;
+        toggle.onpointerup=e=>{
+          if(drag?.id!==e.pointerId)return;
+          if(drag.moved)until=performance.now()+500;
+          const target=drag.target;
+          reset();
+          if(target)move(p.id,target.dataset.id);
+        };
+        toggle.addEventListener("click",e=>{
+          if(e.detail && performance.now()<until)e.stopImmediatePropagation();
+        },true);
+        const order=row();tools.append(order);
+        button("نقل لأعلى",()=>move(p.id,list[position-1]?.id),order).disabled=position===0;
+        button("نقل لأسفل",()=>move(p.id,list[position+1]?.id),order).disabled=position===list.length-1;
+      }
       const line = row();tools.append(line);
       button(active ? "إيقاف التتبع" : "تفعيل", () => {
         if (store({...data(),active:active ? "" : p.id})) showPlans();
@@ -894,8 +1222,13 @@
     for(const due of [true,false]){
       title(due?"أهداف اليوم":"الأهداف القادمة");
       const list=plans.filter(p=>onDay(p,date)===due);
-      if(!list.length)info(due?"لا توجد أهداف لليوم.":"لا توجد أهداف قادمة.");
-      else planBatches(body,list,appendPlan);
+      if(!list.length){
+        const empty=element("p",due?"لا توجد أهداف لليوم.":"لا توجد أهداف قادمة.");
+        empty.className="goal-no-items";body.append(empty);
+      }else {
+        const size=visibleRows instanceof Map?Math.max(24,visibleRows.get(due)||0):24;
+        pagedRows(list,p=>appendPlan(p,list),body,size,"goal-batch");
+      }
     }
     const archive=element("details"),archived=a.plans.filter(p=>p.archived);
     archive.className="goals-archive";
@@ -1200,38 +1533,89 @@
       if (record([entry])) {back(); notice("حُفظت القراءة.");}
     },row(),"primary");
   }
-  function showHistory() {
-    cleanActivity();
-    openPanel("سجل القراءة",showMenu);
-    const a = data();
-    activityStrip(body,a,showHistory);
-    const mode = field("المصدر","","select",[["","الجميع"],...Object.entries(modes)]);
-    const period = field("الفترة","","select",[["","كل السجل"],["today","اليوم"],["week","آخر سبعة أيام"],
-      ["month","آخر شهر"],["year","آخر عام"],["day","يوم محدد"]]);
-    const picked = field("اختر اليوم",day(new Date()),"date");
-    picked.max = picked.value; picked.min = day(new Date(since(new Date(),"year")));
-    info("يضمّ كل ملخّص يومي الصفحات المتتالية ذات التكرار نفسه مع وقت آخر قراءة. تبقى الملخّصات عامًا والإحصائيات بعده.");
-    const list = element("div"); list.className = "stack"; body.append(list);
-    const fmt = new Intl.DateTimeFormat("ar-IQ",{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
-    function refresh() {
-      list.replaceChildren();
-      picked.parentElement.hidden = period.value !== "day";
-      const cutoff = since(new Date(),period.value || "year");
-      const matches = a.history.filter(e => (!mode.value || e.mode === mode.value) &&
-        (period.value === "day" ? day(new Date(e.date)) === picked.value : e.date >= cutoff));
-      if (!matches.length) list.append(element("p","لا توجد قراءات لهذه الفترة."));
-      function batch(offset) {
-        for (const e of matches.slice(offset,offset+40)) {
-          const p = a.plans.find(x=>x.id === e.plan);
-          const label = [fmt.format(e.date),modes[e.mode],e.partial?"جزئي":"",p?.name,e.kind,range(e),e.minutes?arabic(e.minutes)+" دقيقة":"",e.count>1?"التكرار "+arabic(e.count):""].filter(Boolean).join(" · ");
-          button(label,()=>jump(e.from),list,"entry");
-        }
-        if (offset+40 < matches.length)
-          button("عرض المزيد",event=>{event.currentTarget.remove(); batch(offset+40);},list);
-      }
-      batch(0);
+  function summaryLabel(e){
+    return [modes[e.mode],e.partial?"جزئي":"",range(e),e.verses?arabic(e.verses)+" آية":"",
+      e.seconds||e.minutes?timeLabel(e.seconds||e.minutes*60):"",e.count>1?"التكرار "+arabic(e.count):""].filter(Boolean).join(" · ");
+  }
+  function sessionDetails(e,back){
+    openPanel("تفاصيل الجلسة",back);
+    title(summaryLabel(e));
+    info(new Date(e.date).toLocaleString("ar-IQ"));
+    const plan=data().plans.find(p=>p.id===e.plan);
+    if(plan)button(plan.name,()=>details(plan.id,()=>sessionDetails(e,back)),row());
+    if(e.recording){
+      const items=recordingList();
+      const item=items?.find(r=>r.id===e.recording);
+      if(item){
+        panel.dataset.audio="true";
+        audioCard(item,body,()=>sessionDetails(e,back));
+        button("إيقاف الصوت",()=>host?.audio?.("stop","",0),row());
+      }else info(items?"لم يعد صوت هذه الجلسة ضمن التسجيلات المتاحة على هذا الجهاز.":"تعذّرت قراءة التسجيلات.");
     }
-    picked.onchange = period.onchange = mode.onchange = refresh;
+    button("متابعة القراءة · ص "+arabic(e.to),()=>jump(e.to),row(),"primary");
+    if(e.from!==e.to)button("بداية المقطع",()=>jump(e.from),row());
+  }
+  function showHistory(options={}) {
+    cleanActivity();
+    const back=options.back || showMenu;
+    openPanel("سجل القراءة",back);
+    const a=data(),head=element("div");head.className="metric-heading";body.append(head);
+    const count=element("strong");head.append(count);
+    const add=button("＋",()=>manual(a.active,reopen),head);
+    add.setAttribute("aria-label","إضافة جلسة");
+    const tabs=element("div");tabs.className="metric-tabs";body.append(tabs);
+    let tab=options.tab||"all",audio;
+    for(const [id,label] of [["all","الجميع"],["audio","التسجيلات"],["errors","الأخطاء"]]){
+      const b=button(label,()=>{tab=id;refresh();},tabs);b.dataset.id=id;
+    }
+    const mode=field("المصدر",options.source||"","select",[["","الجميع"],...Object.entries(modes)]);
+    const period=field("الفترة",options.stamp?"day":options.period||"","select",[["","كل السجل"],["today","اليوم"],["week","آخر سبعة أيام"],["month","آخر شهر"],["year","آخر عام"],["day","يوم محدد"]]);
+    const picked=field("اختر اليوم",options.stamp||day(new Date()),"date");
+    picked.max=day(new Date());picked.min=day(new Date(since(new Date(),"year")));
+    const hint=element("small");body.append(hint);
+    const list=element("div");list.className="stack session-list";body.append(list);
+    function reopen(){showHistory({tab,back,source:mode.value,period:period.value,stamp:period.value==="day"?picked.value:""});}
+    function refresh(){
+      list.replaceChildren();
+      if(panel.dataset.audio==="true" && listener==="idle")host?.audio?.("stop","",0);
+      delete panel.dataset.audio;
+      for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.id===tab));
+      picked.parentElement.hidden=period.value!=="day";
+      mode.parentElement.hidden=tab!=="all";
+      const cutoff=period.value?since(new Date(),period.value):0;
+      const inPeriod=e=>period.value==="day"?day(new Date(e.date))===picked.value:e.date>=cutoff;
+      if(tab==="audio"){
+        panel.dataset.audio="true";audio??=recordingList();
+        const items=audio?.filter(inPeriod)||[];
+        count.textContent=arabic(items.length)+" تسجيل";
+        hint.textContent="آخر ١٠٠ تسجيل على هذا الجهاز";
+        if(items.length)button("إيقاف التشغيل",()=>host?.audio?.("stop","",0),list);
+        else list.append(element("p",audio?"لا توجد تسجيلات هنا.":"تعذّرت قراءة التسجيلات."));
+        pagedRows(items,item=>audioCard(item,list,reopen),list,15);return;
+      }
+      if(tab==="errors"){
+        const errors=state.errors.filter(inPeriod).reverse();
+        count.textContent=arabic(errors.length)+" أخطاء";
+        hint.textContent="آخر ١٠ أخطاء مؤكدة";
+        if(!errors.length)list.append(element("p","لا توجد أخطاء لهذه الفترة."));
+        for(const e of errors){
+          const b=button("",()=>showErrors(e.recording||"",reopen,e),list,"session-row");
+          b.append(element("strong",verseLabel(e.key)),element("span",describeError(e)),element("small",new Date(e.date).toLocaleString("ar-IQ")));
+        }
+        return;
+      }
+      const matches=a.history.filter(e=>(!mode.value || e.mode===mode.value) && inPeriod(e));
+      count.textContent=arabic(matches.length)+" ملخّصًا";
+      hint.textContent="سجل عام واحد · تُجمع القراءات المتشابهة في اليوم نفسه";
+      const plans=new Map(a.plans.map(p=>[p.id,p.name]));
+      if(!matches.length)list.append(element("p","لا توجد قراءات لهذه الفترة."));
+      pagedRows(matches,e=>{
+        const b=button("",()=>sessionDetails(e,reopen),list,"session-row");
+        b.append(element("strong",plans.get(e.plan)||e.kind),element("span",summaryLabel(e)),element("small",new Date(e.date).toLocaleString("ar-IQ")+" · تفاصيل ‹"));
+      },list);
+    }
+    window.refreshRecordings=()=>{audio=null;if(tab==="audio")refresh();};
+    picked.onchange=period.onchange=mode.onchange=refresh;
     refresh();
   }
   function bar(label,count,max) {

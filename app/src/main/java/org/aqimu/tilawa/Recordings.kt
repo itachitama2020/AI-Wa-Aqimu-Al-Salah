@@ -19,7 +19,6 @@ import org.json.JSONObject
 
 private const val RATE = 16000
 private const val PICK_REFERENCE = 914
-private val RECORD = Regex("[0-9]{13}-[a-f0-9]{32}_[0-9]{1,9}\\.m4a")
 private val VERSE = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
 
 /** One microphone, two bounded consumers. Only finished AAC files are listed or shared. */
@@ -30,26 +29,34 @@ internal class Recordings(
 ) {
     private val dir = File(activity.filesDir, "recordings")
     private val ranges = activity.getSharedPreferences("recording-ranges", 0)
-    private val verseKey = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
+    private val archive = RecordingArchive(dir) { retained ->
+        val obsolete = ranges.all.keys - retained
+        if (obsolete.isNotEmpty()) {
+            val edit = ranges.edit()
+            obsolete.forEach { edit.remove(it) }
+            edit.apply()
+        }
+    }
     private val references = activity.getSharedPreferences("reference-audio", 0)
     @Volatile var currentId = ""
         private set
     @Volatile var elapsed = 0
         private set
-
-    private fun files() = dir.listFiles()?.filter { RECORD.matches(it.name) && it.isFile }
-        ?.sortedByDescending { it.name }.orEmpty()
+    @Volatile private var finishedFile: File? = null
 
     // Called once after the recording and recognizer have finished. Never
     // attach a late event to a different session or create orphan metadata.
     fun saveRange(id: String, first: String, last: String) {
-        if (id.isEmpty() || id != currentId || !verseKey.matches(first) || !verseKey.matches(last)) return
-        if (files().none { it.name.startsWith(id + "_") }) return
+        if (id.isEmpty() || id != currentId || !VERSE.matches(first) || !VERSE.matches(last)) return
+        // The writer already identified and pruned the successful recording.
+        // Do not enumerate and sort the archive again for every range update.
+        val file = finishedFile ?: return
+        if (!file.name.startsWith(id + "_") || !file.isFile) return
         ranges.edit().putString(id, "$first|$last").apply()
     }
 
     fun list(): String = JSONArray().apply {
-        for (file in files().take(100)) {
+        for (file in archive.files()) {
             val id = file.name.substringBefore('_')
             val position = ranges.getString(id, null)
             put(JSONObject()
@@ -95,6 +102,7 @@ internal class Recordings(
             throw error
         }
         elapsed = 0
+        finishedFile = null
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
         return Capture(checkNotNull(opening), session, currentId, silenceSeconds, persist, onSilence, onFailure)
     }
@@ -162,17 +170,8 @@ internal class Recordings(
                     } finally {
                         extractor.release()
                     }
-                    check(tmp.renameTo(complete))
-                    // Keep this successful capture even if the phone clock was set backwards.
-                    val older = files().filter { it != complete }
-                    older.drop(99).forEach { it.delete() }
-                    val retained = older.take(99).mapTo(mutableSetOf(id)) { it.name.substringBefore('_') }
-                    val obsolete = ranges.all.keys - retained
-                    if (obsolete.isNotEmpty()) {
-                        val edit = ranges.edit()
-                        obsolete.forEach { edit.remove(it) }
-                        edit.apply()
-                    }
+                    archive.finish(tmp, complete)
+                    if (currentId == id) finishedFile = complete
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -304,7 +303,7 @@ internal class Recordings(
                     openReference(Uri.parse(uri), start, end)
                 }
                 "play", "clip", "share" -> {
-                    val file = files().firstOrNull { it.name.substringBefore('_') == id }
+                    val file = archive.files().firstOrNull { it.name.substringBefore('_') == id }
                         ?: return message("التسجيل غير متوفر على هذا الجهاز.")
                     if (action == "share") {
                         val uri = FileProvider.getUriForFile(activity, activity.packageName + ".backup", file)
