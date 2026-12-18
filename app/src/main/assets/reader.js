@@ -35,17 +35,21 @@ const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
   sessionCue:"vibrate", replayMask:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"afasy",
-  selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
+  selection: null, marks: [], notes: {}, lists: {}, playlists: [], errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
 const parse = (text) => { try { return JSON.parse(text) || {}; } catch (_) { return {}; } };
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const validKey = (key) => typeof key==='string' && owns(Quran.verses, key);
+const allKeys = Object.keys(Quran.verses);
+const ordinals = new Map();
+for(let i=0;i<allKeys.length;i++)ordinals.set(allKeys[i],i);
 const pageNumber = (value) => Math.max(1, Math.min(604, Math.trunc(Number(value) || 1)));
 
 function normalize(input) {
   const result = defaults();
+  if(Array.isArray(input.playlists))result.playlists=input.playlists.filter(validPlaylist);
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
   if(isRecord(input.examSettings))result.examSettings=input.examSettings;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
@@ -134,9 +138,6 @@ let svgGroups = new Map();
 let wordGroups = new Map();
 let gesture;
 let suppressClick = false;
-const allKeys = Object.keys(Quran.verses);
-const ordinals = new Map();
-for(let i=0;i<allKeys.length;i++)ordinals.set(allKeys[i],i);
 // The canonical verse order also gives both boundaries of each chapter.
 const chapterSizes=new Map();
 for(const id of Object.keys(Quran.chapters)){
@@ -538,7 +539,26 @@ function fetchVisible(file,token){
     host.fetchPage(file,token);
   });
 }
+function preparePage(svg,file,page,directory){
+  const existing=readyPages.get(file);
+  if(existing)return existing;
+  if(svg.localName!=="svg")throw Error("asset");
+  const content=document.adoptNode(svg);
+  content.setAttribute("aria-hidden","true");
+  content.dataset.page=String(page);
+  if(directory!=="hafs"&&!classicEdition(directory))fixHeadings(content,page);
+  const entry=mapWords(content,directory);
+  if(directory==="hafs")printStars(content,entry.svgGroups);
+  pendingPages.delete(file);
+  readyPages.set(file,entry);
+  if(readyPages.size>3){
+    const victim=[...readyPages.keys()].find(k=>!readyPages.get(k).content.isConnected && k!==file);
+    readyPages.delete(victim??readyPages.keys().next().value);
+  }
+  return entry;
+}
 async function render(keepRange=false) {
+  cancelPageGesture();
   pendingVisible?.finish(false);
   refreshLabels();
   const request=++generation, page=displayPage();
@@ -571,19 +591,10 @@ async function render(keepRange=false) {
         svg=await loadSource(file);
       }
       if(request!==generation)return;
-      if(svg.localName!=="svg")throw Error("asset");
-      const content=document.adoptNode(svg);
-      content.setAttribute("aria-hidden","true");
-      content.dataset.page=String(page);
-      if(directory!=="hafs"&&!classicEdition(directory))fixHeadings(content,page);
-      mapWords(content,directory);
-      if(directory==="hafs")printStars(content,svgGroups);
-      entry={content,svgGroups,wordGroups,paintRows};
-      pendingPages.delete(file);
+      entry=preparePage(svg,file,page,directory);
     }
     if(request!==generation)return;
     readyPages.delete(file);readyPages.set(file,entry);
-    if(readyPages.size>3)readyPages.delete(readyPages.keys().next().value);
     svgGroups=entry.svgGroups;wordGroups=entry.wordGroups;paintRows=entry.paintRows;
     reader.dataset.mode=mode;
     if(reader.firstElementChild!==entry.content)reader.replaceChildren(entry.content);
@@ -1589,7 +1600,7 @@ function fitPage(svg){
   }
   svg.setAttribute("viewBox",box.join(" "));
   svg.dataset.fit=signature;
-  window.verseUI?.refreshSelection();
+  if(svg===reader.firstElementChild)window.verseUI?.refreshSelection();
 }
 if(window.ResizeObserver)new ResizeObserver(()=>fitPage(reader.querySelector("svg"))).observe(reader);
 else window.addEventListener("resize",()=>fitPage(reader.querySelector("svg")));
@@ -1605,37 +1616,126 @@ reader.onclick = event=>{
     if(panel.hidden && !document.hidden && !window.verseUI?.tap() && validKey(key))verseMenu(key);
   },300);
 };
+// Only the first SVG owns the reading cursor. The neighboring page borrows
+// its own cached word map and is not committed until the finger lifts.
+let finishSlide=null;
+const pageShift=x=>"translate3d("+x+"px,0,0)";
+function detachPreview(g){
+  if(g?.front)g.front.style.transform="";
+  if(g?.side){
+    g.side.classList.remove("page-neighbor");
+    g.side.style.transform="";
+    g.side.remove();g.side=null;
+  }
+}
 function cancelPageGesture(){
+  finishSlide?.();detachPreview(gesture);
   gesture=null;clearTimeout(tapTimer);tapTimer=null;
+}
+function positionPreview(g){
+  const offset=g.side?g.dx:Math.sign(g.dx)*Math.min(16,Math.abs(g.dx)*.12);
+  g.front.style.transform=pageShift(offset);
+  if(g.side)g.side.style.transform=pageShift(offset-g.dir*g.width);
+}
+async function previewNeighbor(g,dir){
+  detachPreview(g);
+  g.dir=dir;
+  const target=g.page+dir;
+  if(target<1 || target>604 || !dir)return;
+  const directory=pageDirectory(),file=pagePath(directory,target);
+  try{
+    let entry=readyPages.get(file);
+    if(!entry){
+      const svg=await loadSource(file);
+      if(g!==gesture || g.dir!==dir || g.side || directory!==pageDirectory())return;
+      entry=preparePage(svg,file,target,directory);
+    }
+    g.side=entry.content;
+    g.side.classList.add("page-neighbor");
+    reader.append(g.side);
+    fitPage(g.side);
+    paintPageRows(entry.paintRows);
+    positionPreview(g);
+  }catch(_){
+    // On a cache miss only a committed page can request a remote download.
+    if(g===gesture && dir===g.dir){
+      if(g.side){detachPreview(g);readyPages.delete(file);}
+      pendingPages.delete(file);
+    }
+  }
+}
+function settleSwipe(g,dir){
+  const from=g.front,side=g.side,sign=g.dir;
+  const start=g.dx||0;
+  detachPreview(g);
+  if(dir)jump(g.page+dir,null,false,true);
+  const current=reader.firstElementChild;
+  if(!side || !from || current!==(dir?side:from) || matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  const other=dir?from:side;
+  other.classList.add("page-neighbor");
+  reader.append(other);
+  const end=dir*g.width;
+  const timing={duration:Math.round(95+100*Math.abs(end-start)/g.width),easing:"cubic-bezier(.2,.7,.25,1)",fill:"both"};
+  const slide=(node,x)=>node.animate([{transform:pageShift(start-x)},{transform:pageShift(end-x)}],timing);
+  const a=slide(from,0),b=slide(side,sign*g.width);
+  const done=()=>{
+    if(finishSlide!==done)return;
+    finishSlide=null;
+    other.remove();other.classList.remove("page-neighbor");
+    a.cancel();b.cancel();
+  };
+  finishSlide=done;b.onfinish=done;
 }
 reader.addEventListener("pointercancel",cancelPageGesture);
 reader.addEventListener("pointerdown",event=>{
+  finishSlide?.();
   if(!event.isPrimary || event.button!==0){cancelPageGesture();return;}
   if(event.target.closest("button"))return;
   // A second contact may be a hold. Defer the previous tap action while preserving double tap.
   clearTimeout(tapTimer);
-  gesture={x:event.clientX,y:event.clientY,id:event.pointerId,at:event.timeStamp};
+  gesture={x:event.clientX,y:event.clientY,id:event.pointerId,at:event.timeStamp,
+    page:displayPage(),width:reader.clientWidth,lastX:event.clientX,lastAt:event.timeStamp};
 });
 reader.addEventListener("pointermove",event=>{
   if(!gesture || event.pointerId!==gesture.id)return;
   const dx=Math.abs(event.clientX-gesture.x),dy=Math.abs(event.clientY-gesture.y);
-  if(dx+dy<10)return;
+  if(!gesture.dragging && dx+dy<10)return;
   clearTimeout(tapTimer);tapTimer=null;
-  if(dx>dy && !reader.hasPointerCapture(event.pointerId))reader.setPointerCapture(event.pointerId);
+  const g=gesture;
+  if(!g.dragging && (dx<10 || dx<dy*1.08))return;
+  if(!g.dragging){
+    g.dragging=true;
+    if(!reader.hasPointerCapture(event.pointerId))reader.setPointerCapture(event.pointerId);
+    const front=reader.firstElementChild;
+    if(front?.dataset.page===String(g.page) && !front.dataset.source)g.front=front;
+  }
+  const dt=event.timeStamp-g.lastAt;
+  if(dt>0)g.velocity=(event.clientX-g.lastX)/dt;
+  g.lastX=event.clientX;g.lastAt=event.timeStamp;
+  g.dx=Math.max(-g.width,Math.min(g.width,event.clientX-g.x));
+  if(g.front){
+    const dir=Math.sign(g.dx);
+    if(g.dir!==dir)previewNeighbor(g,dir);
+    positionPreview(g);
+  }
 });
 reader.addEventListener("pointerup",event=>{
   if(!gesture || gesture.id!==event.pointerId)return;
   const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
   const elapsed=event.timeStamp-gesture.at;
-  gesture=null;
-  if(Math.hypot(dx,dy)<10)return;
+  const g=gesture;gesture=null;
+  if(!g.dragging && Math.hypot(dx,dy)<10)return;
   clearTimeout(tapTimer);tapTimer=null;
   suppressClick=true;
   setTimeout(()=>suppressClick=false,240);
-  const threshold=elapsed<260?24:Math.min(48,reader.clientWidth*.11);
-  if(Math.abs(dx)<threshold || Math.abs(dx)<Math.abs(dy)*1.08)return;
-  const page=pageNumber(displayPage()+(dx>0?1:-1));
-  if(page!==displayPage())jump(page,null,false,true);
+  const velocity=event.timeStamp-g.lastAt<100?(g.velocity||0):0;
+  const sign=Math.sign(dx);
+  const distance=Math.abs(dx);
+  const fast=elapsed<220 || velocity*sign>.35;
+  const commitTurn=distance>=(fast?10:g.width*.26) && (g.dragging || distance>=Math.abs(dy)*1.08)
+    && velocity*sign>-.35 && pageNumber(g.page+sign)!==g.page;
+  if(g.dir && sign!==g.dir)detachPreview(g);
+  settleSwipe(g,commitTurn?sign:0);
 });
 get("index").onclick = showMenu;
 get("locationPicker").onclick=showIndex;
@@ -1654,6 +1754,7 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && closeOpenPanel()) event.preventDefault();
 });
 get("hide").onclick = () => {
+    cancelPageGesture();
     state.hide=!state.hide;
     if(activePassage && !state.hide)activePassage.hidden=false;
     if(pausedSession && !state.hide)pausedSession.hidden=false;

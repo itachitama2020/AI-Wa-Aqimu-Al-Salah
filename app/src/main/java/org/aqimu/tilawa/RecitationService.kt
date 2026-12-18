@@ -19,17 +19,27 @@ class RecitationService : Service() {
         var source = data.getString("source")
         var label = data.optString("label",source).take(128)
         val chapter = RecitationFiles.chapter(source)
+        val segmented = data.has("breaks")
         val queue = RecitationQueue(data.optJSONArray("keys")?.let { keys ->
-            require(keys.length() in 1..6236)
+            require(keys.length() in 1..RecitationQueue.LIMIT)
             List(keys.length()) { keys.getString(it) }
-        } ?: listOf(data.getString("key")))
+        } ?: listOf(data.getString("key")), if (!segmented) emptySet() else {
+            val points = data.getJSONArray("breaks")
+            require(points.length() <= RecitationQueue.LIMIT)
+            buildSet {
+                for (i in 0 until points.length()) {
+                    val index = points.get(i)
+                    require(index is Int && add(index))
+                }
+            }
+        })
         val credited = mutableSetOf<String>()
         var speed = 1f
         var delay = 0
         var offlineOnly = false
         var paused = data.optBoolean("paused",false)
         var kind = if (paused) "paused" else "loading"
-        var previousKey: String? = null
+        var previousIndex = -1
         fun configure(data: JSONObject) {
             val voice = data.optString("source",source)
             require(voice in RecitationCache.ids && RecitationFiles.chapter(voice) == chapter)
@@ -50,6 +60,7 @@ class RecitationService : Service() {
             .put("delay",delay).put("speed",speed.toDouble()).put("offlineOnly",offlineOnly)
         fun snapshot(): JSONObject = settings().put("key",queue.key).put("keys",JSONArray(queue.keys))
             .put("label",label).put("source",source).put("id",id).put("kind",kind)
+            .put("index",queue.index).also { if (segmented) it.put("breaks",JSONArray(queue.breaks)) }
         fun title() = if (chapter) "سورة "+queue.key.substringBefore(':')
             else "سورة "+queue.key.substringBefore(':')+" • آية "+queue.key.substringAfter(':')
         fun reply(kind:String, value:String = "") = bridge?.get()?.playbackReply(id, kind, value)
@@ -108,10 +119,6 @@ class RecitationService : Service() {
     private var resumeOnGain = false
     private var position = 0L
     private var positionAt = 0L
-    private enum class Adjustment(val label: String) {
-        SPEED("السرعة"), VERSE("تكرار الآية"), RANGE("تكرار المقطع"), GAP("الفاصل")
-    }
-    private var adjustment: Adjustment? = null
     private var duration = -1L
     private var ready = false
     private var promoted = false
@@ -121,7 +128,11 @@ class RecitationService : Service() {
     private var playerToken: Any? = null
     private var player: MediaPlayer? = null // worker looper only
     private val timeout = Runnable { if (!ready) finish("failed") }
-    private val gap = Runnable { if (current?.paused == false) prepare() }
+    private val spacing = RecitationGap()
+    private val gap = Runnable {
+        spacing.clear()
+        if (current?.paused == false && ready) startMedia()
+    }
 
     private val disconnect = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -156,7 +167,7 @@ class RecitationService : Service() {
         override fun onSkipToNext() = command("next")
         override fun onSkipToPrevious() = command("previous")
         override fun onSeekTo(pos: Long) {
-            if (!ready || duration <= 0) return
+            if (!ready || spacing.pending || duration <= 0) return
             position = pos.coerceIn(0,duration)
             positionAt = SystemClock.elapsedRealtime()
             val at = position
@@ -188,7 +199,6 @@ class RecitationService : Service() {
             pending = null
             service = this
             current = p
-            adjustment = null
             session.isActive = true
             try {
                 publish()
@@ -243,9 +253,17 @@ class RecitationService : Service() {
                 if (!acquire()) return
                 p.paused = false
                 resumeOnGain = false
-                if (ready) startMedia()
-                else if (token == null) prepare()
-                else publish()
+                val remaining = spacing.remaining(SystemClock.uptimeMillis())
+                when {
+                    token == null -> prepare(waitMs = remaining)
+                    remaining > 0L -> {
+                        guardTransition(21_000L)
+                        scheduleGap(remaining)
+                        publish()
+                    }
+                    ready -> startMedia()
+                    else -> { guardTransition(21_000L); publish() }
+                }
             }
             "stop" -> finish("stopped")
             "next","previous" -> if (p.queue.move(if (action == "next") 1 else -1)) prepare()
@@ -253,32 +271,10 @@ class RecitationService : Service() {
                 val old = p.source
                 val before = p.speed
                 p.configure(data)
-                if (old != p.source) prepare()
+                if (old != p.source) prepare(waitMs = spacing.remaining(SystemClock.uptimeMillis()))
                 else if (before != p.speed && ready && !p.paused) startMedia()
             }
-            "tune" -> {
-                adjustment = when (adjustment) {
-                    null, Adjustment.GAP -> Adjustment.SPEED
-                    Adjustment.SPEED -> if (p.chapter) Adjustment.RANGE else Adjustment.VERSE
-                    Adjustment.VERSE -> Adjustment.RANGE
-                    Adjustment.RANGE -> Adjustment.GAP
-                }
-                publish()
-            }
-            "transport" -> { adjustment = null; publish() }
-            "less", "more" -> {
-                val delta = if (action == "less") -1 else 1
-                fun repeat(value: Int) = ((if (value == 0) 6 else value) + delta).coerceIn(1,6) % 6
-                when (adjustment) {
-                    null -> return
-                    Adjustment.SPEED -> p.speed = ((p.speed*10).roundToInt() + delta).coerceIn(3,20)/10f
-                    Adjustment.VERSE -> p.queue.each = repeat(p.queue.each)
-                    Adjustment.RANGE -> p.queue.count = repeat(p.queue.count)
-                    Adjustment.GAP -> p.delay = (p.delay + delta).coerceIn(0,10)
-                }
-                bridge?.get()?.settings(p.settings())
-                if (adjustment == Adjustment.SPEED && ready && !p.paused) startMedia() else publish()
-            }
+
         }
     }
 
@@ -288,7 +284,10 @@ class RecitationService : Service() {
         if (p.paused) return
         resumeOnGain = transient
         p.paused = true
-        if (ready) withPlayer { m ->
+        if (spacing.pending) {
+            main.removeCallbacks(gap)
+            spacing.freeze(SystemClock.uptimeMillis())
+        } else if (ready) withPlayer { m ->
             m.pause()
             val at = m.currentPosition.toLong()
             onCurrent(m) { position = at; if (p.paused) publish() }
@@ -317,6 +316,7 @@ class RecitationService : Service() {
         duration = -1L
         main.removeCallbacks(timeout)
         main.removeCallbacks(gap)
+        spacing.clear()
         releaseWake()
         audio.post { val old = player; player = null; runCatching { old?.release() } }
     }
@@ -335,9 +335,18 @@ class RecitationService : Service() {
             try { block(m) } catch (_: Exception) { onCurrent(m) { finish("failed") } }
         }
     }
-    private fun prepare(announce:Boolean = true) {
+    private fun scheduleGap(waitMs: Long) {
+        if (waitMs <= 0L) return
+        val now = SystemClock.uptimeMillis()
+        spacing.start(waitMs, now)
+        if (current?.paused == true) spacing.freeze(now)
+        else main.postAtTime(gap, now + waitMs)
+    }
+
+    private fun prepare(announce:Boolean = true, waitMs: Long = 0L) {
         val p = current ?: return
         clearMedia()
+        scheduleGap(waitMs)
         if (announce) publish()
         if (p.paused) return
         guardTransition(21_000L)
@@ -380,6 +389,7 @@ class RecitationService : Service() {
 
     private fun startMedia() {
         val p = current ?: return
+        if (spacing.pending || p.paused) return
         val rate = p.speed
         withPlayer { m ->
             // playbackParams alone can start the codec without reporting a
@@ -398,13 +408,10 @@ class RecitationService : Service() {
     }
     private fun complete() {
         val p = current ?: return
-        clearMedia()
         if (!p.chapter || p.credited.add(p.queue.key)) p.reply("credited",p.queue.key)
-        if (!p.queue.advance()) { finish("ended"); return }
-        if (p.delay == 0 || p.paused) { prepare(); return }
-        guardTransition(p.delay*1000L + 1000L)
-        publish()
-        main.postDelayed(gap,p.delay*1000L)
+        if (!p.queue.advance(p.delay)) { finish("ended"); return }
+        // Prepare concurrently so the network wait isn't added to the interval.
+        prepare(waitMs = p.queue.gapMs)
     }
 
     private fun options(): PendingIntent = PendingIntent.getActivity(this,0,
@@ -418,12 +425,15 @@ class RecitationService : Service() {
         val p = current ?: return
         val kind = when {
             p.paused -> "paused"
-            ready -> "playing"
+            ready && !spacing.pending -> "playing"
             else -> "loading"
         }
-        if (kind != p.kind || p.previousKey != p.queue.key) {
+        if (kind != p.kind || p.previousIndex != p.queue.index) {
             p.kind = kind
-            p.previousKey = p.queue.key
+            if (p.segmented && p.previousIndex != p.queue.index) {
+                bridge?.get()?.settings(JSONObject().put("id",p.id).put("index",p.queue.index))
+            }
+            p.previousIndex = p.queue.index
             p.reply(kind,p.queue.key)
         }
         val state = when (kind) {
@@ -431,31 +441,17 @@ class RecitationService : Service() {
             "playing" -> PlaybackState.STATE_PLAYING
             else -> PlaybackState.STATE_BUFFERING
         }
-        val tuning = adjustment
-        val navigation = if (tuning == null) PlaybackState.ACTION_SKIP_TO_NEXT or
-            PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L
-        fun times(n: Int) = if (n == 0) "∞" else n.toString()
-        val title = when (tuning) {
-            null -> p.title()
-            Adjustment.SPEED -> "السرعة  ${p.speed}×"
-            Adjustment.VERSE -> "تكرار الآية  ${times(p.queue.each)}"
-            Adjustment.RANGE -> "تكرار المقطع  ${times(p.queue.count)}"
-            Adjustment.GAP -> "الفاصل  ${p.delay} ث"
-        }
-        val byline = if (tuning == null) p.label else p.title()+" • "+p.label
+        val navigation = PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        val title = p.title()
+        val byline = p.label
         val built = PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
                 navigation or
-                (if (ready && duration > 0) PlaybackState.ACTION_SEEK_TO else 0L))
+                (if (ready && !spacing.pending && duration > 0) PlaybackState.ACTION_SEEK_TO else 0L))
             .setState(state,position,if (state == PlaybackState.STATE_PLAYING) p.speed else 0f,
                 if (state == PlaybackState.STATE_PLAYING) positionAt else SystemClock.elapsedRealtime())
-        if (tuning == null) built.addCustomAction("stop","إيقاف التلاوة",R.drawable.recitation_stop)
-        else built.addCustomAction("less","تقليل "+tuning.label,R.drawable.recitation_less)
-            .addCustomAction("more","زيادة "+tuning.label,R.drawable.recitation_more)
-            .addCustomAction("transport","عودة إلى التحكم",R.drawable.recitation_back)
-        val tuneTitle = if (tuning == null) "ضبط التلاوة" else "الإعداد التالي"
-        built.addCustomAction("tune",tuneTitle,R.drawable.recitation_speed)
+        built.addCustomAction("stop","إيقاف نهائي",R.drawable.recitation_stop)
         session.setPlaybackState(built.build())
         session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST,byline)
@@ -473,18 +469,11 @@ class RecitationService : Service() {
                 label,intent).build())
             if (action == "stop") notification.setDeleteIntent(intent)
         }
-        if (tuning == null) add(android.R.drawable.ic_media_previous,"السابق","previous")
-        else add(R.drawable.recitation_less,"تقليل "+tuning.label,"less")
+        add(android.R.drawable.ic_media_previous,"السابق","previous")
         if (p.paused) add(android.R.drawable.ic_media_play,"متابعة","resume")
         else add(android.R.drawable.ic_media_pause,"إيقاف مؤقت","pause")
-        if (tuning == null) {
-            add(android.R.drawable.ic_media_next,"التالي","next")
-            add(R.drawable.recitation_stop,"إيقاف","stop")
-        } else {
-            add(R.drawable.recitation_more,"زيادة "+tuning.label,"more")
-            add(R.drawable.recitation_back,"عودة إلى التحكم","transport")
-        }
-        add(R.drawable.recitation_speed,tuneTitle,"tune")
+        add(android.R.drawable.ic_media_next,"التالي","next")
+        add(R.drawable.recitation_stop,"إيقاف نهائي","stop")
         if (!promoted) {
             startForeground(NOTE,notification.build())
             promoted = true

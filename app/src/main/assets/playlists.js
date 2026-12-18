@@ -1,0 +1,228 @@
+"use strict";
+
+// Store exact verse boundaries, so a later change of edition cannot change
+// what a saved page plays. Only expand the selected list at playback time.
+const playlistKinds={chapter:"سور",juz:"أجزاء",page:"صفحات",verse:"آيات"};
+function validPlaylist(list){
+  if(!isRecord(list)||typeof list.name!=="string"||!list.name.trim()||list.name.length>80||
+     !Array.isArray(list.items)||!list.items.length||list.items.length>2000)return false;
+  let count=0;
+  for(const part of list.items){
+    if(!isRecord(part)||typeof part.kind!=="string"||!owns(playlistKinds,part.kind)||!validKey(part.first)||!validKey(part.last))return false;
+    const n=ordinals.get(part.last)-ordinals.get(part.first)+1;
+    if(n<1 || (count+=n)>12472)return false;
+  }
+  return true;
+}
+function playlistTracks(items){
+  const keys=[],breaks=[];
+  let previous=items.length>1?items.at(-1).last:null;
+  for(const {first,last} of items){
+    if(previous && (ordinals.get(first)!==ordinals.get(previous)+1 ||
+        first.split(":")[0]!==previous.split(":")[0]))breaks.push(keys.length);
+    for(let i=ordinals.get(first);i<=ordinals.get(last);i++)keys.push(allKeys[i]);
+    previous=last;
+  }
+  return {keys,breaks};
+}
+window.openPlaylists=(()=>{
+  function box(parent,css){
+    const node=element("div");node.className=css;parent.append(node);return node;
+  }
+  function screen(title,back){
+    openPanel(title,back);
+    return box(body,"pl-screen");
+  }
+  function item(kind,n){
+    if(kind==="juz")return {kind,first:Quran.juz[n-1],last:allKeys[(ordinals.get(Quran.juz[n])??allKeys.length)-1]};
+    if(kind==="chapter")return {kind,first:n+":1",last:n+":"+chapterSizes.get(n)};
+    const keys=pageMap()[n];
+    return {kind,first:keys[0],last:keys.at(-1)};
+  }
+  function caption(part){
+    const {kind,first,last}=part;
+    if(kind==="chapter"){
+      const n=Number(first.split(":")[0]);
+      if(first===n+":1"&&item(kind,n).last===last)return Quran.chapters[n];
+    }
+    if(kind==="juz"){
+      const n=Quran.juz.indexOf(first)+1;
+      if(n&&item(kind,n).last===last)return "الجزء "+arabic(n);
+    }
+    if(kind==="page"){
+      const n=pageFor(first),page=pageMap()[n];
+      if(page[0]===first && page.at(-1)===last)return "صفحة "+arabic(n);
+    }
+    const [s,a]=first.split(":"),[t,b]=last.split(":");
+    if(first===last)return verseLabel(first);
+    return Quran.chapters[s]+" "+arabic(a)+" – "+(s===t?"":Quran.chapters[t]+" ")+arabic(b);
+  }
+  function moved(list,i,delta){
+    const copy=list.slice();
+    copy.splice(i+delta,0,...copy.splice(i,1));
+    return copy;
+  }
+  function moveButtons(target,i,length,move){
+    for(const [delta,text,label] of [[-1,"↑","تحريك لأعلى"],[1,"↓","تحريك لأسفل"]]){
+      const btn=button(text,()=>move(delta),target,"pl-icon");
+      btn.setAttribute("aria-label",label);
+      btn.disabled=i+delta<0||i+delta>=length;
+    }
+  }
+  function home(){
+    const root=screen("قوائم التشغيل");
+    const lists=state.playlists;
+    const add=button("＋  قائمة جديدة",()=>editor(-1),root,"primary pl-create");
+    add.setAttribute("aria-label","إضافة قائمة تشغيل");
+    if(!lists.length){
+      const empty=box(root,"pl-empty");
+      empty.append(element("strong","اختر ما تحب سماعه"),element("p","اجمع سورًا وأجزاءً وصفحات وآيات في قائمة باسمك المفضّل."));
+      return;
+    }
+    lists.forEach(({name,items},i)=>{
+      const card=box(root,"pl-row");
+      const play=button("",()=>{
+        if(listener!=="idle"){notice("أوقف التسميع قبل الاستماع.");return;}
+        const {keys,breaks}=playlistTracks(items);
+        closeScreen();
+        window.verseUI.startRange(keys,false,breaks);
+      },card,"pl-play");
+      const summary=box(play,"pl-summary");
+      summary.append(element("strong",name),element("small",caption(items[0])+(items.length>1?"  ·  +"+arabic(items.length-1):"")));
+      play.setAttribute("aria-label","تشغيل "+name);
+      const menu=()=>manage(i);
+      window.holdReaderControl(play,menu);
+      button("⋯",menu,card,"pl-icon").setAttribute("aria-label","خيارات "+name);
+    });
+  }
+  function manage(i){
+    const lists=state.playlists,selected=lists[i];
+    const root=screen("خيارات القائمة",home);
+    root.append(element("h3",selected.name));
+    button("تعديل القائمة",()=>editor(i),root,"primary pl-edit");
+    if(lists.length>1){
+      const bar=box(root,"pl-row");
+      bar.append(element("span","الترتيب  "+arabic(i+1)+" من "+arabic(lists.length)));
+      moveButtons(bar,i,lists.length,delta=>{
+        if(commit({playlists:moved(lists,i,delta)}))manage(i+delta);
+      });
+    }
+    button("حذف القائمة",()=>{
+      if(confirm("حذف قائمة «"+selected.name+"»؟") &&
+         commit({playlists:lists.filter((_,n)=>n!==i)}))home();
+    },root,"pl-remove");
+  }
+  function editor(i){
+    const base=state.playlists[i];
+    const draft={name:base?.name||"",items:base?.items.slice()||[]};
+    function renderEditor(){
+      const root=screen(base?"تعديل قائمة التشغيل":"قائمة تشغيل جديدة",home);
+      const name=element("input");
+      name.placeholder="اسم قائمة التشغيل";name.setAttribute("aria-label",name.placeholder);
+      name.maxLength=80;name.value=draft.name;name.oninput=()=>{draft.name=name.value;};
+      root.append(name);
+      function add(kind,replace=-1){
+        choose(kind,replace<0?null:draft.items[replace],renderEditor,parts=>{
+          const items=draft.items.slice();
+          if(replace<0)items.push(...parts);else items.splice(replace,1,...parts);
+          if(!validPlaylist({name:"م",items})){
+            notice("القائمة طويلة جدًا. وزّع المقاطع على قائمتين.");return;
+          }
+          draft.items=items;
+          renderEditor();
+        });
+      }
+      const tabs=box(root,"pl-kinds");
+      for(const [kind,label] of Object.entries(playlistKinds)){
+        button("＋ "+label,()=>add(kind),tabs).dataset.kind=kind;
+      }
+      const save=button("حفظ القائمة",()=>{
+        const list={name:draft.name.trim(),items:draft.items};
+        if(!list.name){name.focus();notice("اكتب اسم القائمة.");return;}
+        if(!validPlaylist(list)){notice("أضف مقطعًا واحدًا على الأقل.");return;}
+        const playlists=state.playlists.slice();
+        playlists[base?i:playlists.length]=list;
+        if(commit({playlists}))home();
+      },root,"primary pl-save");
+      save.disabled=!draft.items.length;
+      root.append(element("small","فاصل ٥ ثوانٍ بين المواضع المنفصلة."));
+      const rows=box(root,"pl-items");
+      function draw(){
+        rows.replaceChildren();save.disabled=!draft.items.length;
+        draft.items.forEach((part,j)=>{
+          const line=box(rows,"pl-row");
+          const change=button(arabic(j+1)+" · "+caption(part),()=>add(part.kind,j),line,"pl-part");
+          change.setAttribute("aria-label","تعديل "+caption(part));
+          moveButtons(line,j,draft.items.length,delta=>{
+            draft.items=moved(draft.items,j,delta);draw();
+          });
+          button("×",()=>{draft.items.splice(j,1);draw();},line,"pl-icon pl-remove")
+            .setAttribute("aria-label","إزالة "+caption(part));
+        });
+      }
+      draw();
+    }
+    renderEditor();
+  }
+  function choose(kind,original,back,done){
+    const root=screen("اختيار "+playlistKinds[kind],back);
+    if(kind==="verse"){
+      const key=original?.first||pageMap()[displayPage()][0];
+      function boundary(title,start){
+        const group=box(root,"pl-bound");
+        group.append(element("strong",title));
+        const chapter=element("select"),verse=element("select");
+        chapter.setAttribute("aria-label",title+" سورة");verse.setAttribute("aria-label",title+" آية");
+        for(const [id,label] of Object.entries(Quran.chapters))chapter.add(new Option(arabic(id)+" · "+label,id));
+        chapter.value=start.split(":")[0];
+        const fill=()=>{
+          verse.replaceChildren();
+          for(let n=1;n<=chapterSizes.get(Number(chapter.value));n++)verse.add(new Option(arabic(n),String(n)));
+        };
+        chapter.onchange=fill;fill();verse.value=start.split(":")[1];
+        group.append(chapter,verse);
+        return {read:()=>chapter.value+":"+verse.value,set:k=>{chapter.value=k.split(":")[0];fill();verse.value=k.split(":")[1];}};
+      }
+      const from=boundary("من",key),to=boundary("إلى",original?.last||key);
+      const [a,b]=root.querySelectorAll(".pl-bound");
+      let adjusted=!!original && original.first!==original.last;
+      a.onchange=()=>{if(!adjusted || ordinals.get(to.read())<ordinals.get(from.read()))to.set(from.read());};
+      b.onchange=()=>{adjusted=true;};
+      button("موافق",()=>{
+        const first=from.read(),last=to.read();
+        if(ordinals.get(first)>ordinals.get(last)){notice("اختر آية نهاية بعد البداية أو نفس الآية.");return;}
+        done([{kind,first,last}]);
+      },root,"primary pl-done");
+      return;
+    }
+    const selected=new Map();
+    const search=element("input");
+    search.placeholder=kind==="chapter"?"اسم السورة أو رقمها":kind==="page"?"رقم الصفحة":"رقم الجزء";
+    search.setAttribute("aria-label",search.placeholder);
+    search.type="search";if(kind!=="chapter")search.inputMode="numeric";
+    root.append(search);
+    const ok=button("موافق",()=>done([...selected.values()]),root,"primary pl-done");
+    const grid=box(root,"pl-grid pl-"+kind);
+    const count={page:604,juz:30,chapter:114}[kind];
+    const clean=s=>s.normalize("NFKD").replace(/\p{M}/gu,"").replace(/ٱ/g,"ا").replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16));
+    function update(){
+      ok.disabled=!selected.size;ok.textContent="موافق"+(selected.size?"  ·  "+arabic(selected.size):"");
+    }
+    function filter(){
+      const q=clean(search.value.trim()),frag=document.createDocumentFragment();
+      for(let n=1;n<=count;n++){
+        const label=kind==="chapter"?Quran.chapters[n]:kind==="juz"?"الجزء "+arabic(n):arabic(n);
+        if(q&&!String(n).startsWith(q)&&!(kind==="chapter"&&clean(label).includes(q)))continue;
+        const btn=button((kind==="chapter"?arabic(n)+" · ":"")+label,()=>{
+          if(selected.has(n))selected.delete(n);else selected.set(n,item(kind,n));
+          btn.setAttribute("aria-pressed",selected.has(n));update();
+        },frag);
+        btn.dataset.number=n;btn.setAttribute("aria-pressed",selected.has(n));
+      }
+      if(!frag.childNodes.length)frag.append(element("p","لا توجد نتائج"));
+      grid.replaceChildren(frag);grid.scrollTop=0;
+    }
+    update();search.oninput=filter;filter();
+  }
+  return home;
+})();

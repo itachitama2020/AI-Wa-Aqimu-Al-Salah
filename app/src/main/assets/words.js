@@ -197,15 +197,14 @@ function alignWaqf(svg) {
 }
 
 function mapWords(content, directory) {
-  svgGroups = new Map();
-  wordGroups = new Map();
-  paintRows = [];
+  const svgGroups=new Map(),wordGroups=new Map(),paintRows=[];
+  const page={content,svgGroups,wordGroups,paintRows};
   if (directory === "hafs") {
     for (const node of content.querySelectorAll('[id^="verse-"]')) {
       const key = allKeys[Number(node.id.slice(6)) - 1];
       if (key) { node.dataset.wordVerse = key; svgGroups.set(key, [node]); }
     }
-    return;
+    return page;
   }
   for (const node of content.querySelectorAll("[data-word-verse]")) {
     const key = node.dataset.wordVerse;
@@ -226,6 +225,7 @@ function mapWords(content, directory) {
     });
     paintRows.push({key,row});
   }
+  return page;
 }
 // Count a verse outside the visible SVG only on first use. The reference
 // has 1–128 words per verse. Never cache page-specific SVG geometry here.
@@ -307,6 +307,9 @@ function paint() {
   // Changes made while away from the reader need just one paint on return.
   paintPending=!panel.hidden;
   if(paintPending)return;
+  paintPageRows(paintRows);
+}
+function paintPageRows(rows) {
   const w = practiceWords;
   const replay = listener==="active" && w.echo;
   const focus = tokenOf(current);
@@ -325,7 +328,7 @@ function paint() {
     }
     return result;
   };
-  for (const {key,row} of paintRows) {
+  for (const {key,row} of rows) {
     const marked = hasBookmark(key) || Boolean(state.notes[key]);
     for (const cell of row) {
       const {node,token,partner} = cell;

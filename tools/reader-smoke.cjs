@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|classic|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono|classic|classic-color)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|classic|downloads|session-controls|playlists|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono|classic|classic-color)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.png':'image/png','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative.replace("pages/mono/","pages/tajweed/"))));
  } catch {res.statusCode=404;res.end();}
@@ -33,6 +33,8 @@ const server=createServer(async (req,res)=>{
    assert.deepEqual(errors,[]);
    return;
  }
+ await require('./playlists-test.cjs')(page);
+ await require('./page-drag-test.cjs')(page);
  await require('./nav-regression.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./follow-test.cjs')(page);
@@ -104,12 +106,8 @@ const server=createServer(async (req,res)=>{
  const finger=async(type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
  await page.locator("#mic").tap();
  await page.locator("#pauseRecitation").tap();
- const review=await page.locator("#review").boundingBox();
- await finger('touchStart',review.x+24,review.y+24);await finger('touchEnd');await page.waitForTimeout(120);
- assert.equal(await page.isVisible("#panel"),false,"short review tap");
- await finger('touchStart',review.x+24,review.y+24);await page.waitForTimeout(670);await finger('touchEnd');
- await page.waitForTimeout(120);
- assert.equal(await page.isVisible(".exam-hero"),true,"long review hold");
+ await page.locator("#review").tap();
+ assert.equal(await page.isVisible(".exam-hero"),true,"single tap opens test during pause");
  await page.locator(".exam-group-dock .exam-add").tap();
  assert.equal(await page.locator(".review-grid button").count(),30,"parts picker first");
  await page.locator('.review-modes [data-mode="surah"]').tap();
@@ -125,9 +123,8 @@ const server=createServer(async (req,res)=>{
  assert.equal(await page.evaluate(()=>listener==="idle" && panel.hidden && !exam.capturing()),true,"exit cleanup");
  assert.equal(await page.isVisible("#endRecitation"),true,"paused reader end missing after exam");
  await page.locator("#endRecitation").tap();
- await finger('touchStart',review.x+24,review.y+24);await page.waitForTimeout(650);await finger('touchEnd');
- await page.waitForTimeout(120);
- assert.equal(await page.isVisible(".review-start"),true,"hold opens test");
+ await page.locator("#review").tap();
+ assert.equal(await page.isVisible(".review-start"),true,"single tap reopens test");
  await page.locator(".exam-add").tap();
  assert.equal(await page.locator(".review-grid button").count(),30);
  await page.locator("#closePanel").tap();
@@ -140,6 +137,9 @@ const server=createServer(async (req,res)=>{
  await page.waitForSelector('#reader svg[data-page="4"]');
  for(let i=0;i<3;i++)await swipe(-1);
  await page.waitForSelector('#reader svg[data-page="1"]');
+ // During a real slide this word starts off-screen. Measure the final hit
+ // target after the last turn, never a moving point from the old frame.
+ await page.waitForFunction(()=>state.page===1 && !finishSlide && reader.firstElementChild?.dataset.page==="1",null,{timeout:2000});
  assert.equal(await page.isVisible("#panel"),false,"swipe opened menu");
  const point=await page.locator('[data-token="1:1:1"]').boundingBox();
  await finger('touchStart',point.x+point.width/2,point.y+point.height/2);
@@ -330,8 +330,7 @@ const server=createServer(async (req,res)=>{
  state.review={active:'test1',groups};
  check(exam.options().lines===2 && exam.options().questions===10,"test defaults");
  state.examSettings={questions:2};
- get("review").click();check(panel.hidden && state.page===firstPage,"short press must do nothing");
- showReviewGroups();
+ get("review").click();check(!panel.hidden && body.querySelector(".exam-hero") && state.page===firstPage,"single tap opens test without changing page");
  const el=selector=>body.querySelector(selector);
  const launch=async()=>{
    el(".review-start").click();

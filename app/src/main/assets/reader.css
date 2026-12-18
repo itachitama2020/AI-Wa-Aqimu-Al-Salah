@@ -28,7 +28,9 @@ button:focus,input:focus,select:focus,textarea:focus{outline:2px solid currentCo
 header button:focus,footer button:focus{outline-color:var(--accent)}
 .primary{background:linear-gradient(#fff2b8,#e4b950 55%,#bc8b32);color:#211705;border-color:#e9ce87}
 main{min-width:0;min-height:0;margin:0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr);place-items:stretch;background:var(--paper);overflow:hidden;touch-action:pan-y}
-main>svg{display:block;width:100%;height:100%;min-height:0}
+main>svg{display:block;width:100%;height:100%;min-height:0;grid-area:1/1}
+main>svg.page-neighbor{pointer-events:none;box-shadow:inset -1px 0 var(--trim),inset 1px 0 var(--trim)}
+#reader>svg.page-neighbor *{pointer-events:none!important}
 main>.load{place-self:center;text-align:center;padding:16px}
 main[data-mode=mono] [data-word-verse] path:not([fill=none]){fill:var(--ink)}
 main[data-mode=print] svg{fill:var(--ink);color:var(--ink)}
@@ -44,6 +46,7 @@ footer{border-top:1px solid var(--trim)}
 nav{display:flex;align-items:center;justify-content:space-evenly}
 footer button{width:22%;max-width:88px}
 #mic{border-radius:28px;background:#11604e;color:white;width:70px}
+#mic svg,#mic svg *,button.pl-play *{pointer-events:none}
 #mic svg+svg,#mic.running svg:first-child{display:none}
 #mic.running{background:#992c32}
 #mic.running svg+svg{display:block;fill:currentColor}
@@ -136,10 +139,12 @@ main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}
 /* The number stays centred independently of the surah length. */
 header{
   --action-size:min(48px,13.333vw);
-  grid-template-columns:repeat(2,var(--action-size)) minmax(0,1fr) var(--action-size);
+  grid-template-columns:repeat(2,var(--action-size)) minmax(0,1fr) repeat(2,var(--action-size));
   padding-inline:0;
 }
 header button{min-width:0}
+header #playlists svg{width:24px;height:24px}
+#review svg{width:29px;height:29px}
 header #locationPicker{
   display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);
   padding:0;min-width:0;

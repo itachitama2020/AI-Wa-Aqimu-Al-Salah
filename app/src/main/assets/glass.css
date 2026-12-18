@@ -207,7 +207,7 @@ header,footer,#panel .sheet-heading,body .exam-dock,body .exam-group-dock{
  background:var(--glass);border-color:#f5d288;
  box-shadow:inset 0 1px 1px #ffffff66,inset 0 -1px 1px #ffffff23
 }
-header #savedVerses{color:var(--leaf)}
+header #savedVerses,header #playlists{color:var(--leaf)}
 header #juz{color:#d4fff2;font-size:.78rem}
 header #pageButton{
  background:linear-gradient(135deg,#ffffff3d,#fff1b009);border:1px solid #fff5b9c9;
@@ -350,9 +350,7 @@ header #locationPicker{
   min-height:52px;border-radius:18px;border:1px solid #ffe8a34d;
   background:linear-gradient(145deg,#ffffff17,#ffffff06);
   box-shadow:inset 0 1px 0 #ffffff1c;
-  grid-template-columns:minmax(0,1fr) 48px calc(50% - 4px);
 }
-@media(max-width:365px){header #locationPicker{grid-template-columns:minmax(0,1fr) 48px 42%}}
 header #locationPicker:active{background-color:#ffffff20}
 #panelBody progress.update-progress{
   height:15px;overflow:hidden;border-radius:14px;

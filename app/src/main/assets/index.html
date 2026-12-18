@@ -22,6 +22,7 @@
 <script defer src="print-data.js"></script>
 <script defer src="classic.js"></script>
 <script defer src="downloads.js"></script>
+<script defer src="playlists.js"></script>
 <script defer src="reader.js"></script>
 <script defer src="activity.js"></script>
 <script defer src="verse-tools.js"></script>
@@ -39,13 +40,14 @@
     <span id="pageButton"></span>
     <span class="locationText" id="hizbText"><span id="hizbFraction"></span><span id="hizbNumber"></span></span>
   </button>
+  <button id="playlists" aria-label="قوائم التشغيل"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5H21M3 11H12M3 17H10"/><path d="M16 10L22 15L16 20Z" fill="currentColor" stroke-width="1.5"/></svg></button>
   <button id="settings" aria-label="الإعدادات">⚙</button>
 </header>
 <main id="reader" aria-label="صفحة المصحف"></main>
 <div id="verseLayer" hidden></div>
 <footer>
  <nav aria-label="أدوات التسميع">
-  <button id="review" aria-label="اختبار" aria-description="اضغط مطولًا للاختبار"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M16 5v7l2-1.5 2 1.5V5"/></svg></button>
+  <button id="review" aria-label="اختبار الحفظ"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 6Q8 3 2 5V22Q8 20 14 23Q20 20 26 22V5Q20 3 14 6V23"/><path d="M17 11l2 2 4-5M5 10h6M5 14h5M17 17h5"/></svg></button>
   <button id="hide" aria-label="إخفاء الكلمات" aria-pressed="false"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14Q7 5 14 5T26 14Q21 23 14 23T2 14Z"/><circle cx="14" cy="14" r="4"/><path class="slash" d="M4 3L24 25"/></svg></button>
   <button id="stopVerse" hidden aria-label="إيقاف التلاوة"><span aria-hidden="true">■</span></button>
   <div id="sessionButtons">

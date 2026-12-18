@@ -11,7 +11,25 @@ internal const val MAX_BACKUP = 16 * 1024 * 1024
 private const val MAX_READER_BYTES = MAX_BACKUP - 256
 private const val BACKUP_FORMAT = "org.aqimu.tilawa.backup"
 
-internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
+internal class ReaderBackup(loadCounts: () -> List<Int>) {
+    // Prefix totals keep even a complete Quran interval constant-time on save.
+    private val offsets by lazy {
+        val counts = loadCounts()
+        IntArray(counts.size + 1).also { sums ->
+            counts.forEachIndexed { i, size -> sums[i + 1] = sums[i] + size }
+        }
+    }
+    private fun ordinal(key: String): Int? {
+        if (key.length !in 3..7) return null
+        val chapter = key.substringBefore(':').toIntOrNull() ?: return null
+        val verse = key.substringAfter(':', "").toIntOrNull() ?: return null
+        if (chapter !in 1..offsets.lastIndex || key != "$chapter:$verse") return null
+        val before = offsets[chapter - 1]
+        return if (verse in 1..(offsets[chapter] - before)) before + verse else null
+    }
+
+    private fun isVerse(key: String) = ordinal(key) != null
+
     fun sanitize(reader: String, strict: Boolean = true): JSONObject {
         // A UTF-16 code unit takes at most three UTF-8 bytes. Avoid an extra
         // full-size encoding on every ordinary page checkpoint.
@@ -94,6 +112,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 }
                 "selection" -> if (value === JSONObject.NULL) value else verse(value)
                 "marks" -> array(value, strict, ::verse)
+                "playlists" -> array(value, strict, ::playlist)
                 "notes" -> record(value, strict) { id, text ->
                     if (isVerse(id)) boundedText(text, 1500) else null
                 }
@@ -115,7 +134,33 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
         }
     }
 
-    private fun verse(value: Any?): String? = (value as? String)?.takeIf(isVerse)
+    private fun verse(value: Any?): String? = (value as? String)?.takeIf(::isVerse)
+
+    // Preserve the user's order and intentional repeats. Never silently keep
+    // only part of a malformed playlist or import extra fields from a backup.
+    private fun playlist(value: Any): JSONObject? {
+        val source = value as? JSONObject ?: return null
+        val name = (source.opt("name") as? String)?.trim() ?: return null
+        if (name.length !in 1..80) return null
+        val input = source.opt("items") as? JSONArray ?: return null
+        if (input.length() !in 1..2000) return null
+        val items = JSONArray()
+        var remaining = 12472
+        for (i in 0 until input.length()) {
+            val item = input.optJSONObject(i) ?: return null
+            val kind = item.opt("kind") as? String ?: return null
+            if (kind !in playlistKinds) return null
+            val first = item.opt("first") as? String ?: return null
+            val last = item.opt("last") as? String ?: return null
+            val start = ordinal(first) ?: return null
+            val end = if (first == last) start else ordinal(last) ?: return null
+            if (end < start) return null
+            remaining -= end - start + 1
+            if (remaining < 0) return null
+            items.put(JSONObject().put("kind", kind).put("first", first).put("last", last))
+        }
+        return JSONObject().put("name", name).put("items", items)
+    }
 
     // Keep only ten summaries even when importing a large legacy archive.
     // Equal timestamps retain their original order.
@@ -350,7 +395,8 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
         }
         val goalRange = Regex("[psjh][0-9]{1,3}-[0-9]{1,3}")
         val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night")
-        val editions = setOf("print", "color", "mono")
+        val editions = setOf("print", "color", "mono", "classic", "classic-color")
+        val playlistKinds = setOf("chapter", "juz", "page", "verse")
         val scores = setOf("clean", "review")
         val wholeNumbers = 0L..9_007_199_254_740_991L
     }

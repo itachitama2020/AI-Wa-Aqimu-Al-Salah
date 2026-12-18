@@ -210,7 +210,7 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "print-data.js", "classic.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "quran.js", "print-data.js", "classic.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "playlists.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> when {
                         PREVIEW.matches(path) -> "image/png"
@@ -349,7 +349,7 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun verseAction(action: String, data: String) {
             val playback = action == "play" || action == "resume"
-            if (data.length > (if (action == "play") 65536 else 24000)) return
+            if (data.length > (if (action == "play") 196608 else 24000)) return
             runOnUiThread {
                 // The WebView asks for its book list while loading, possibly before onStart.
                 if (closing) return@runOnUiThread

@@ -331,17 +331,9 @@ internal class Backups(
     }
 }
 
-private fun readerArchive(context: Context): ReaderBackup {
-    val counts by lazy {
-        context.assets.open("verse-counts.txt").bufferedReader().use { input ->
-            input.readText().split(',').map(String::toInt)
-        }
-    }
-    return ReaderBackup { key ->
-        val chapter = key.substringBefore(':').toIntOrNull()
-        val verse = key.substringAfter(':', "").toIntOrNull()
-        chapter != null && verse != null && chapter in 1..counts.size &&
-            verse in 1..counts[chapter - 1] && key == "$chapter:$verse"
+private fun readerArchive(context: Context) = ReaderBackup {
+    context.assets.open("verse-counts.txt").bufferedReader().use { input ->
+        input.readText().split(',').map(String::toInt)
     }
 }
 

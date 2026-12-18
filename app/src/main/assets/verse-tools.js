@@ -439,8 +439,13 @@
           if(chapter!==play.chapter){
             // Timings are not interchangeable. Never expand a partial
             // selection to a full chapter without the reader's consent.
-            const next=play.chapter?play.keys.flatMap(k=>chapterKeys(k.split(":")[0])):play.keys;
-            return startRange(next,play.kind==="paused");
+            if(!play.chapter)return startRange(play.keys,play.kind==="paused",play.breaks);
+            const next=[],boundaries=[],gaps=new Set(play.breaks);
+            play.keys.forEach((k,i)=>{
+              if(gaps.has(i))boundaries.push(next.length);
+              next.push(...chapterKeys(k.split(":")[0]));
+            });
+            return startRange(next,play.kind==="paused",boundaries);
           }
           play.source=id;
           native("configure",{source:id,label,...preferences(chapter)});
@@ -481,7 +486,12 @@
         if(play && !box.classList.contains("audio-scope"))native("configure",preferences(play.chapter));
         update();
       }
-      const minus=button("−",()=>adjust(-1),halves),plus=button("+",()=>adjust(1),halves);
+      function stepButton(delta){
+        const btn=button("",()=>adjust(delta),halves);
+        btn.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14'+(delta>0?'M12 5v14':'')+'"/></svg>';
+        return btn;
+      }
+      const minus=stepButton(-1),plus=stepButton(1);
       halves.append(output);
       function update(){
         const n=value(),unsupported=id==="each"&&(play && !box.classList.contains("audio-scope")?play.chapter:voiceById.get(state.reciter)[3]);
@@ -519,8 +529,8 @@
     for(const id of ["previous","next","stop"]){
       const btn=ui.querySelector(".audio-"+id);
       if(!btn)continue;
-      btn.disabled=!play || (id==="previous" && play.key===play.keys[0]) ||
-        (id==="next" && play.key===play.keys.at(-1));
+      btn.disabled=!play || (id==="previous" && (play.index==null?play.key===play.keys[0]:play.index===0)) ||
+        (id==="next" && (play.index==null?play.key===play.keys.at(-1):play.index===play.keys.length-1));
     }
     if(large){
       const {chapter,page,hizb,juz}=locationOf(here());
@@ -614,26 +624,36 @@
       startRange(allKeys.slice(a,b+1));
     },box,"primary");
   }
-  function startRange(keys,paused=false){
+  function startRange(keys,paused=false,breaks=[]){
     if(listener!=="idle" || document.hidden || !panel.hidden || !keys.length || window.exam?.capturing())return;
     const [source,label,,chapter]=voiceById.get(state.reciter);
-    let queue=keys;
+    let queue=keys,transitions=breaks;
     if(chapter){
-      const chapters=[...new Set(keys.map(key=>key.split(":")[0]))];
-      if(chapters.reduce((n,id)=>n+chapterSizes.get(Number(id)),0)!==keys.length){
+      // A list may contain the same surah twice or out of canonical order.
+      const gaps=new Set(breaks);
+      queue=[];transitions=[];
+      for(let i=0;i<keys.length;){
+        const id=keys[i].split(":")[0],n=chapterSizes.get(Number(id));
+        let j=0;
+        while(j<n && keys[i+j]===id+":"+(j+1) && (!j||!gaps.has(i+j)))j++;
+        if(!n || j!==n){queue=null;break;}
+        if(gaps.has(i))transitions.push(queue.length);
+        queue.push(keys[i]);i+=n;
+      }
+      if(!queue){
+        const chapters=[...new Set(keys.map(key=>key.split(":")[0]))];
         const box=audioSheet("هذا التسجيل للسور الكاملة","audio-message");
         box.append(element("p",label+" لا يتضمّن توقيتًا للآيات."));
-        button("اختيار قارئ للآيات المحددة",()=>chooseVoice(()=>startRange(keys,paused),true),box,"primary");
-        button(chapters.length===1?"تشغيل "+Quran.chapters[chapters[0]]+" كاملة":"تشغيل السور كاملة",
+        button("اختيار قارئ للآيات المحددة",()=>chooseVoice(()=>startRange(keys,paused,breaks),true),box,"primary");
+        if(!breaks.length)button(chapters.length===1?"تشغيل "+Quran.chapters[chapters[0]]+" كاملة":"تشغيل السور كاملة",
           ()=>startRange(chapters.flatMap(chapterKeys),paused),box,"audio-whole");
         return;
       }
-      queue=chapters.map(id=>id+":1");
     }
     stop();dismiss();
-    const p=play={keys:queue,key:queue[0],chapter,source,kind:paused?"paused":"loading"};
+    const p=play={keys:queue,key:queue[0],chapter,source,breaks:transitions,kind:paused?"paused":"loading"};
     stopButton.hidden=false;
-    p.request=native("play",{source,label,key:p.key,keys:queue,paused,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
+    p.request=native("play",{source,label,key:p.key,keys:queue,breaks:transitions,paused,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
   }
   function receive(p,kind,text){
     if(play!==p)return;
@@ -675,12 +695,18 @@
     options();
   };
   window.playbackSettings=data=>{
+    if(data.id!=null && play?.request!==data.id)return;
+    if(play && Number.isInteger(data.index)){
+      play.index=data.index;
+      refreshControls();
+      if(data.speed==null)return;
+    }
     for(const id of ["each","count","speed","delay","offlineOnly"])if(data[id]!=null)settings[id]=data[id];
     for(const tile of layer.querySelectorAll(".audio-step"))tile.updateValue();
   };
   window.playbackRestore=data=>{
     if(play || !voiceById.has(data.source) || !validKey(data.key))return;
-    const p=play={keys:data.keys,key:data.key,chapter:voiceById.get(data.source)[3],source:data.source,request:data.id};
+    const p=play={keys:data.keys,key:data.key,breaks:data.breaks||[],chapter:voiceById.get(data.source)[3],source:data.source,request:data.id};
     stopButton.hidden=false;
     requests.set(data.id,(kind,text)=>receive(p,kind,text));
     window.playbackSettings(data);receive(p,data.kind,p.key);
@@ -735,7 +761,7 @@
     timer=setTimeout(showHeld,420);
   },true);
   reader.addEventListener("pointermove",e=>{
-    if(held && e.pointerId===held.id && Math.hypot(e.clientX-held.x,e.clientY-held.y)>15)cancelHold();
+    if(held && e.pointerId===held.id && Math.hypot(e.clientX-held.x,e.clientY-held.y)>=10)cancelHold();
   });
   for(const type of ["pointerup","pointercancel"])document.addEventListener(type,cancelHold,true);
   // When a long press ends, consume its synthetic click. A later tap on
@@ -798,5 +824,5 @@
     const ring=layer.querySelector(".verse-wheel");
     if(ring)positionWheel(ring,ring.offsetLeft,ring.offsetTop);
   });
-  window.verseUI={open,playSheet,quick,tap,dismiss,stop,library,pageTurn,refreshSelection(){if(play||selected.length)mark();}};
+  window.verseUI={open,playSheet,quick,tap,dismiss,stop,library,pageTurn,startRange,refreshSelection(){if(play||selected.length)mark();}};
 })();
