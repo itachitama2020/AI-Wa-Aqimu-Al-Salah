@@ -71,6 +71,40 @@ fun main() = runBlocking {
         receive("chunks")
         check(requests.takeLast(4)==listOf("bytes=0-99999","bytes=100000-199999","bytes=200000-299999","bytes=300000-384122"))
         check(part.readBytes().contentEquals(data))
+        // A new APK can move the unchanged compressed pages to a new offset.
+        val first = "assets/pages/hafs/001.svg".toByteArray()
+        first.copyInto(data, startIndex = 0, destinationOffset = 40500)
+        val pages = data.copyOfRange(40500,350000)
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(pages).joinToString("") { "%02x".format(it) }
+        val old = temp.resolve("installed.apk")
+        old.writeBytes(ByteArray(65530) + pages + ByteArray(40))
+        val plan = PageHint(40500, pages.size.toLong(), hash)
+        check(pageHint("notes\n" + plan.marker, data.size.toLong()) == plan)
+        check(pageHint(plan.marker, 350000L) == null)
+        check(pageHint("no hint", data.size.toLong()) == null)
+        suspend fun upgrade(hint: PageHint, progress: (Long) -> Unit = {}) {
+            receiveUpdate(part, data.size.toLong(), {
+                URI("http://127.0.0.1:${server.address.port}/upgrade").toURL().openConnection() as HttpURLConnection
+            }, progress, {_,_->}, installed=old, hint=hint)
+            check(part.readBytes().contentEquals(data))
+        }
+        part.delete()
+        requests.clear()
+        upgrade(plan)
+        check(requests == listOf("bytes=0-40499","bytes=350000-384122"))
+        part.writeBytes(data.copyOf(40500))
+        requests.clear()
+        val interrupted = launch { upgrade(plan) { if (it > 40500) cancel() } }
+        interrupted.join()
+        check(interrupted.isCancelled && part.length() in 40501L until 350000L)
+        upgrade(plan)
+        check(requests == listOf("bytes=350000-384122"))
+        requests.clear()
+        part.delete()
+        upgrade(plan.copy(hash="0".repeat(64)))
+        check(requests == listOf("bytes=0-40499","bytes=40500-384122"))
+        println("PASS: relocated APK pages, interruption, resume, bad hash and full fallback")
         val count=requests.size
         receive("resume")
         check(requests.size==count)

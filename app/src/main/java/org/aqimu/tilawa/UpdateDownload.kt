@@ -25,26 +25,115 @@ internal fun httpFailure(status: Int) = UpdateProblem(when (status) {
     else -> "تعذّر الاتصال بخادم التحديث ($status)."
 })
 
+// The release note is an optional optimization hint, never a trust anchor.
+// Hash the contiguous, compressed page records from the installed APK before
+// copying any of them. ZIP offsets can change on each build.
+internal data class PageHint(val start: Long, val length: Long, val hash: String) {
+    val marker get() = "<!-- wartil-pages-v1 $start $length $hash -->"
+    val end get() = start + length
+}
+
+internal fun pageHint(notes: String, size: Long): PageHint? {
+    val match = Regex("<!-- wartil-pages-v1 ([0-9]{1,9}) ([0-9]{1,9}) ([a-f0-9]{64}) -->").find(notes) ?: return null
+    val (start, length, hash) = match.destructured
+    val hint = PageHint(start.toLong(), length.toLong(), hash)
+    return hint.takeIf { it.start > 0 && it.length > 0 && it.end < size }
+}
+
+private suspend fun findPages(file: File, hint: PageHint, buffer: ByteArray): Long? {
+    val job = currentCoroutineContext()
+    val name = "assets/pages/hafs/001.svg".toByteArray()
+    return try {
+        RandomAccessFile(file, "r").use { input ->
+            // The publisher starts the reusable span at the first ZIP filename.
+            val last = minOf(file.length() - hint.length, 64L * 1024 * 1024)
+            var base = 0L
+            while (base <= last) {
+                job.ensureActive()
+                input.seek(base)
+                val n = input.read(buffer)
+                if (n < name.size) break
+                for (i in 0..n-name.size) {
+                    if (buffer[i] != name[0] || !name.indices.all { buffer[i+it] == name[it] }) continue
+                    val position = base + i
+                    if (position > last) return@use null
+                    input.seek(position)
+                    var left = hint.length
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    while (left > 0) {
+                        job.ensureActive()
+                        val bytes = minOf(left, buffer.size.toLong()).toInt()
+                        input.readFully(buffer, 0, bytes)
+                        digest.update(buffer, 0, bytes)
+                        left -= bytes
+                    }
+                    val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                    return@use position.takeIf { hash == hint.hash }
+                }
+                base += n - name.size + 1
+            }
+            null
+        }
+    } catch (_: IOException) { null }
+}
+
+private suspend fun reusePages(part: File, installed: File, hint: PageHint, size: Long,
+                               buffer: ByteArray, progress: (Long) -> Unit): Boolean {
+    val offset = part.length()
+    val source = findPages(installed, hint, buffer) ?: return false
+    if (part.parentFile!!.usableSpace < size - offset + 8_000_000L)
+        throw UpdateProblem("مساحة التخزين غير كافية لإكمال التحديث.")
+    RandomAccessFile(installed, "r").use { input ->
+        input.seek(source + offset - hint.start)
+        RandomAccessFile(part, "rw").use { output ->
+            if (output.length() != offset) throw IOException("Partial changed")
+            output.seek(offset)
+            var count = offset
+            val job = currentCoroutineContext()
+            while (count < hint.end) {
+                job.ensureActive()
+                val n = minOf(hint.end - count, buffer.size.toLong()).toInt()
+                input.readFully(buffer, 0, n)
+                output.write(buffer, 0, n)
+                count += n
+                progress(count)
+            }
+        }
+    }
+    return true
+}
+
 // The caller owns a digest-specific private file and validates the complete
 // size, SHA-256, package, version and signing certificate before installation.
 internal suspend fun receiveUpdate(
     part: File, size: Long, connect: () -> HttpURLConnection,
     progress: (Long) -> Unit, retry: (Int, String) -> Unit,
-    chunkSize: Long = 32L * 1024 * 1024
+    chunkSize: Long = 32L * 1024 * 1024,
+    installed: File? = null, hint: PageHint? = null
 ) {
     require(chunkSize > 0)
     if (part.length() > size && !part.delete()) throw UpdateProblem("تعذر تنظيف ملف تحديث سابق.")
     var failures = 0
+    var reuseChecked = false
     val buffer = ByteArray(65536)
     while (part.length() < size) {
         currentCoroutineContext().ensureActive()
         val offset = part.length()
         progress(offset)
+        if (!reuseChecked && installed != null && hint != null && offset in hint.start until hint.end) {
+            // A different installed edition must not be rehashed on each HTTP chunk.
+            reuseChecked = true
+            if (reusePages(part, installed, hint, size, buffer, progress)) {
+                failures = 0
+                continue
+            }
+        }
         val conn = connect()
         try {
             conn.useCaches = false
             conn.setRequestProperty("Accept-Encoding", "identity")
-            val limit = minOf(size - offset, chunkSize) + offset - 1
+            val boundary = if (installed != null && hint != null && offset < hint.start) hint.start else size
+            val limit = minOf(boundary - offset, chunkSize) + offset - 1
             conn.setRequestProperty("Range", "bytes=$offset-$limit")
             val code = conn.responseCode
             val append = code == 206

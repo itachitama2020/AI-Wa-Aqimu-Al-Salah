@@ -231,7 +231,7 @@ class ReaderJobs : JobService() {
             }
         internal fun unpack(raw: String): Release {
             val json = JSONObject(raw)
-            return release(json.getString("tag"), json.getLong("size"), json.getString("digest"))
+            return release(json.getString("tag"), json.getLong("size"), json.getString("digest")).copy(pages=json.optString("pages"))
         }
         private fun release(tag: String, size: Long, digest: String): Release {
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
@@ -285,7 +285,9 @@ class ReaderJobs : JobService() {
             val assets = json.getJSONArray("assets")
             val file = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name")==FILE }
             val size = file.getLong("size")
-            return release(tag,size,file.getString("digest"))
+            return release(tag,size,file.getString("digest")).copy(
+                pages = pageHint(json.optString("body"), size)?.marker.orEmpty()
+            )
         }
         private fun valid(c: Context, apk: File, r: Release): Boolean {
             if (apk.length()!=r.size) return false
@@ -310,12 +312,18 @@ class ReaderJobs : JobService() {
                 val temp = File(c.noBackupFilesDir, target.nameWithoutExtension + ".part.apk")
                 c.noBackupFilesDir.listFiles()?.filter { it!=temp &&
                     it.name.matches(Regex("update-[0-9a-f]{64}[.]part[.]apk")) }?.forEach { it.delete() }
-                receiveUpdate(temp, r.size, { connection(r.url) }, progress, retry)
-                currentCoroutineContext().ensureActive()
-                progress(r.size)
-                if (!valid(c, temp, r)) {
-                    temp.delete()
-                    throw UpdateProblem("لم يطابق الملف بصمة الإصدار أو توقيع التطبيق. أعد التنزيل.")
+                val plan = pageHint(r.pages, r.size)
+                var reuse = plan
+                while (true) {
+                    receiveUpdate(temp, r.size, { connection(r.url) }, progress, retry,
+                        installed = reuse?.let { File(c.applicationInfo.sourceDir) }, hint = reuse)
+                    currentCoroutineContext().ensureActive()
+                    progress(r.size)
+                    if (valid(c, temp, r)) break
+                    if (!temp.delete()) throw UpdateProblem("تعذر تنظيف ملف التحديث.")
+                    if (reuse == null) throw UpdateProblem("لم يطابق الملف بصمة الإصدار أو توقيع التطبيق. أعد التنزيل.")
+                    // A wrong hint must never bypass verification or block a full download.
+                    reuse = null
                 }
                 currentCoroutineContext().ensureActive()
                 if (!temp.renameTo(target)) throw UpdateProblem("تعذر حفظ التحديث بعد التحقق. أعد المحاولة.")
