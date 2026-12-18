@@ -28,6 +28,7 @@ async function exercise({quick,seed,legacy}){
   const yieldToFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
   const settings="الإعدادات",menu="القائمة الرئيسية",update="تحديثات التطبيق",test="اختبار";
   const main=get("readingView");
+  const sections=typeof showRecitationSettings==="function";
   function expect(title){
     const hit=document.elementFromPoint(innerWidth/2,innerHeight/2);
     if(title){
@@ -41,7 +42,7 @@ async function exercise({quick,seed,legacy}){
       check(Host.sharing===Number(title==="مشاركة التطبيق"),"sharing watcher leak");
       check(Host.backups===Number(title==="النسخ الاحتياطي والاستعادة"),"backup watcher leak");
     }
-    check(!!body.querySelector(".speech-experiments")===(title===settings),"stale speech settings");
+    check(!!body.querySelector(".speech-experiments")===(title===(sections?"التسميع":settings)),"stale speech settings");
     check(!!body.querySelector(".update-progress")===(title===update),"stale update controls");
     check(!!body.querySelector(".exam-hero")===(title===test),"stale exam");
     check((readingTimer!==null)===(!title&&!document.hidden),"reading clock");
@@ -83,9 +84,10 @@ async function exercise({quick,seed,legacy}){
   }
   await document.fonts.ready;
   const services=["النسخ الاحتياطي والاستعادة",update,"مشاركة التطبيق","التفسير ومعاني الكلمات"];
+  if(sections)services.unshift("لون الورق","القراءة والمصحف","التسميع");
   if(typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
   const links=[test,"الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
-  const rounds=quick?8:500;
+  const rounds=quick?Math.max(8,services.length):500;
   const updateActions=()=>{
     const action=body.querySelector(".download-action"),prior=Host.checks;
     press(action,update,"check");
@@ -104,10 +106,10 @@ async function exercise({quick,seed,legacy}){
     for(const isSettings of (next(2)?[true,false]:[false,true])){
       if(isSettings){
         press("settings",settings,"settings");
-        const j=i<services.length?i:i%2?1:next(services.length);
+        const j=i<services.length?i:i%2?services.indexOf(update):next(services.length);
         press(body.querySelectorAll(".settings-services button")[j],services[j],"service-"+j);
         const previous=window.downloadChanged;
-        if(j===1)updateActions();
+        if(services[j]===update)updateActions();
         if(i%5===0)background(services[j]);
         back(settings);
         previous?.();

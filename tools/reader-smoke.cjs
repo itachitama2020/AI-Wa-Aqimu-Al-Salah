@@ -34,6 +34,8 @@ const server=createServer(async (req,res)=>{
    return;
  }
  await require('./playlists-test.cjs')(page);
+ await require('./playlist-drag-test.cjs')(page);
+ await require('./player-bubble-test.cjs')(page);
  await require('./page-drag-test.cjs')(page);
  await require('./nav-regression.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
@@ -264,7 +266,7 @@ const server=createServer(async (req,res)=>{
  const emit=e=>engineEvent(JSON.stringify(e));
  const ref=(s,a,n)=>({surah:s,ayah:a,word:n});
  const pos=(s,a,n,other={})=>emit({type:"position",state:"locked",observed:[{word:ref(s,a,n),confidence:.47}],...other});
- showSettings();get('awake').click();check(state.awake,'saved light setting');closeScreen();check(window.awake,'screen on');showMenu();check(!window.awake,'menu off');closeScreen();refreshLabels();
+ showReadingSettings();get('awake').click();check(state.awake,'saved light setting');closeScreen();check(window.awake,'screen on');showMenu();check(!window.awake,'menu off');closeScreen();refreshLabels();
  get('pronounce').click();get('hide').click();get("mic").click();
  check(args[4] && args[3],"free voice");
  pos(112,1,2,{state:'ambiguous'});check(state.page===1,"ambiguity");
@@ -499,9 +501,9 @@ const server=createServer(async (req,res)=>{
    for(const entry of pendingPages.values())entry.controller.abort();
    pendingPages.clear();
  } finally {readPage=originalRead;}
- showSettings();
+ showAppearanceSettings();
  const palette=[...body.querySelectorAll(".swatches button")];
- check(palette.length===12,"paper selection");
+ check(palette.length===24 && new Set(palette.map(b=>b.style.backgroundColor)).size===24,"paper selection");
  const oldTheme=state.theme;
  for (const sample of palette){
    sample.click();
@@ -541,9 +543,9 @@ const server=createServer(async (req,res)=>{
  showMenu();check(document.querySelector(".today-card")&&panel.classList.contains("full"),"goals");
  showSettings();
  const services=body.querySelectorAll(".settings-services button");
- check(services.length===6,"separate settings actions");
+ check(services.length===9,"separate settings actions");
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
- services[4].click();
+ services[7].click();
  check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size>=90 && body.textContent.includes("الحدر الطبيعي"),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
@@ -589,11 +591,11 @@ const server=createServer(async (req,res)=>{
  chooseEdition(originalEdition);
  showSettings();
  check(!refreshContent,"leave cancels download watcher");
- body.querySelectorAll(".settings-services button")[1].click();
+ body.querySelectorAll(".settings-services button")[4].click();
  check(body.querySelector("progress"),"direct updates");
  const mode=body.querySelector(".mode-switch");
- mode.lastChild.click();check(!body.querySelector(".feedback-option").offsetHeight,"hide alerts");
- mode.firstChild.click();check(body.querySelector(".feedback-option").offsetHeight,"manual alerts");
+ mode.firstChild.click();check(!body.querySelector(".feedback-option").offsetHeight,"hide alerts");
+ mode.lastChild.click();check(body.querySelector(".feedback-option").offsetHeight,"manual alerts");
  showBackups();check(get("lastBackup") && !body.textContent.includes("الجهاز") && body.querySelector(".mode-switch"),"Drive only");
  const download=(info)=>{
    Host.downloadState=()=>JSON.stringify(info);
@@ -660,6 +662,7 @@ const server=createServer(async (req,res)=>{
    await page.waitForSelector("[data-token]",{state:"attached"});
    const result=await page.evaluate(async()=>{
  const marks={color:[],print:[]};
+ const measured={color:0,print:0};
  const tight=[],sizes=new Map(),problems=[],print=[],bad=[];
  state.zoomed=true; state.spacing=true;
  for(let p=1;p<=604;p++){
@@ -674,6 +677,13 @@ const server=createServer(async (req,res)=>{
      marks[ed].push(sign.dataset.rub);
      const box=sign.getBoundingClientRect();
      if(!box.width || box.width>16 || !box.height || box.height>16 || getComputedStyle(sign).fill==="rgb(0, 0, 0)")problems.push([p,ed,"sign",box.width,box.height]);
+   }
+   const inverse=svg.getScreenCTM().inverse();
+   for(const mark of svg.querySelectorAll(".medallion,.ayah-mark")){
+     const width=mark.getBBox().width*Math.abs(inverse.multiply(mark.getScreenCTM()).a);
+     const frame=ed==="print" && p<=2 ? .8 : 1;
+     if(Math.abs(width/frame-19.2)>.025)throw Error("marker width "+[p,ed,width]);
+     measured[ed]++;
    }
    if(ed==="print"){
      const g=svg.querySelector("#content");
@@ -696,6 +706,7 @@ const server=createServer(async (req,res)=>{
   }
  }
  for(const [edition,all] of Object.entries(marks)){
+   if(measured[edition]!==6236)throw Error("marker total "+edition+" "+measured[edition]);
    for(const [name,expected] of Object.entries({crowned:30,hizb:30,quarter:60,half:60,three:60})){
      const count=all.filter(k=>k===name).length;
      if(count!==expected)problems.push([edition,name,count]);

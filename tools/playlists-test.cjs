@@ -26,15 +26,10 @@ module.exports=async reader=>{
   };
   await page.goto(reader.url());
   await page.waitForSelector("[data-token]",{state:"attached"});
-  const mic=await page.locator("#mic").boundingBox();
-  await page.mouse.move(mic.x+mic.width/2,mic.y+mic.height/2);
-  await page.mouse.down();
-  try{
-   const bar=await page.waitForSelector("#verseLayer .audio-quick");
-   const bounds=await bar.boundingBox();
-   assert(bounds.y>=0 && bounds.y+bounds.height<=mic.y,"shortcut must clear the held mic");
-  }finally{await page.mouse.up();}
-  await page.evaluate(()=>verseUI.dismiss());
+  await tap("#reader");
+  await page.waitForSelector("#verseLayer .audio-quick");
+  await tap("#reader");
+  await page.waitForSelector("#verseLayer .audio-quick",{state:"hidden"});
   await tap("#playlists");
   await tap(".pl-create");
   assert(await page.locator(".pl-save").isDisabled());

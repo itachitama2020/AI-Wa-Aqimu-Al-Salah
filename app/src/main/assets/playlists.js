@@ -62,6 +62,99 @@ window.openPlaylists=(()=>{
     copy.splice(i+delta,0,...copy.splice(i,1));
     return copy;
   }
+  // One gesture owner per screen, including long lists. Only adjacent rows
+  // move during preview. The underlying model changes once, on release.
+  function sortable(container,move,menu){
+    let lifted=false;
+    container.addEventListener("touchmove",e=>{
+      if(lifted && e.cancelable)e.preventDefault();
+    },{passive:false});
+    container.addEventListener("contextmenu",e=>{
+      if(e.target.closest(".pl-play,.pl-part"))e.preventDefault();
+    });
+    container.addEventListener("pointerdown",start=>{
+      const button=start.target.closest(".pl-play,.pl-part");
+      if(!button || !start.isPrimary || start.button!==0 || panel.hidden)return;
+      const row=button.closest(".pl-row"),next=row.nextElementSibling;
+      const index=Number(row.dataset.order),visit=panelVisit;
+      const events=new AbortController(),opts={capture:true,signal:events.signal};
+      const valid=()=>row.isConnected && !document.hidden && !panel.hidden && visit===panelVisit;
+      let target=index,y=start.clientY,dragging=false,frame=0,offset=0,shift=0;
+      const timer=setTimeout(lift,550);
+      function lift(){
+        if(!valid())return cancel();
+        lifted=true;
+        offset=start.clientY-row.getBoundingClientRect().top;
+        row.classList.add("pl-lifted");
+      }
+      function cancel(){
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        events.abort();
+        if(lifted)invalidatePress();
+        lifted=false;
+        row.classList.remove("pl-lifted");
+        row.style.transform="";
+        if(row.isConnected && next!==row.nextElementSibling && (!next || next.parentNode===container))
+          container.insertBefore(row,next);
+      }
+      function draw(){
+        frame=0;
+        if(!valid())return cancel();
+        const top=screenHeading.getBoundingClientRect().bottom,bottom=panel.getBoundingClientRect().bottom;
+        const dy=Math.max(-16,Math.min(16,Math.min(0,y-top-48)*.35+Math.max(0,y-bottom+48)*.35));
+        const before=panel.scrollTop;
+        if(dy)panel.scrollTop+=dy;
+        if(before!==panel.scrollTop)frame=requestAnimationFrame(draw);
+        const rect=row.getBoundingClientRect(),h=rect.height;
+        const wanted=Math.max(top,Math.min(bottom-h,y-offset));
+        // Move siblings around the captured button to keep pointer capture.
+        const middle=wanted+h/2;
+        for(const dir of [-1,1]){
+          while(true){
+            const neighbor=dir<0?row.previousElementSibling:row.nextElementSibling;
+            if(!neighbor?.classList.contains("pl-row"))break;
+            const box=neighbor.getBoundingClientRect();
+            // Enter the near quarter before swapping. A centre-to-centre
+            // drop can land a fraction of a CSS pixel short of the midpoint.
+            if(dir*(middle-box.top-box.height/2)<-box.height*.25)break;
+            container.insertBefore(neighbor,dir<0?row.nextElementSibling:row);
+            target+=dir;
+          }
+        }
+        const current=row.getBoundingClientRect().top;
+        shift+=wanted-current;
+        row.style.transform="translateY("+shift+"px)";
+      }
+      function track(e){
+        if(e.pointerId!==start.pointerId)return;
+        if(!dragging && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)<10)return;
+        if(!lifted && e.timeStamp-start.timeStamp>=550)lift();
+        if(!lifted){invalidatePress();return cancel();}
+        if(!dragging){
+          dragging=true;
+          button.setPointerCapture(e.pointerId);
+        }
+        y=e.clientY;
+        if(!frame)frame=requestAnimationFrame(draw);
+      }
+      function release(e){
+        if(e.pointerId!==start.pointerId)return;
+        if(!lifted && e.timeStamp-start.timeStamp>=550)lift();
+        if(!valid() || !lifted)return cancel();
+        if(dragging && frame){cancelAnimationFrame(frame);draw();}
+        cancel();
+        if(!dragging)menu?.(index);
+        else if(target!==index)move(index,target-index);
+      }
+      for(const name of ["pointerdown","pointercancel","visibilitychange","keydown"])
+        document.addEventListener(name,cancel,opts);
+      for(const name of ["blur","pagehide"])window.addEventListener(name,cancel,{signal:events.signal});
+      button.addEventListener("lostpointercapture",cancel,opts);
+      document.addEventListener("pointermove",track,opts);
+      document.addEventListener("pointerup",release,opts);
+    });
+  }
   function moveButtons(target,i,length,move){
     for(const [delta,text,label] of [[-1,"↑","تحريك لأعلى"],[1,"↓","تحريك لأسفل"]]){
       const btn=button(text,()=>move(delta),target,"pl-icon");
@@ -79,8 +172,13 @@ window.openPlaylists=(()=>{
       empty.append(element("strong","اختر ما تحب سماعه"),element("p","اجمع سورًا وأجزاءً وصفحات وآيات في قائمة باسمك المفضّل."));
       return;
     }
+    sortable(root,(i,delta)=>{
+      const scroll=i+delta===0?0:panel.scrollTop;
+      if(commit({playlists:moved(lists,i,delta)})){home();panel.scrollTop=scroll;}
+    },manage);
     lists.forEach(({name,items},i)=>{
       const card=box(root,"pl-row");
+      card.dataset.order=i;
       const play=button("",()=>{
         if(listener!=="idle"){notice("أوقف التسميع قبل الاستماع.");return;}
         const {keys,breaks}=playlistTracks(items);
@@ -91,7 +189,7 @@ window.openPlaylists=(()=>{
       summary.append(element("strong",name),element("small",caption(items[0])+(items.length>1?"  ·  +"+arabic(items.length-1):"")));
       play.setAttribute("aria-label","تشغيل "+name);
       const menu=()=>manage(i);
-      window.holdReaderControl(play,menu);
+      play.setAttribute("aria-description","اضغط مطوّلًا للخيارات، أو اسحب بعد الضغط لتغيير الترتيب");
       button("⋯",menu,card,"pl-icon").setAttribute("aria-label","خيارات "+name);
     });
   }
@@ -147,15 +245,19 @@ window.openPlaylists=(()=>{
       save.disabled=!draft.items.length;
       root.append(element("small","فاصل ٥ ثوانٍ بين المواضع المنفصلة."));
       const rows=box(root,"pl-items");
+      function movePart(j,delta){
+        draft.items=moved(draft.items,j,delta);draw();
+      }
+      sortable(rows,movePart);
       function draw(){
         rows.replaceChildren();save.disabled=!draft.items.length;
         draft.items.forEach((part,j)=>{
           const line=box(rows,"pl-row");
+          line.dataset.order=j;
           const change=button(arabic(j+1)+" · "+caption(part),()=>add(part.kind,j),line,"pl-part");
           change.setAttribute("aria-label","تعديل "+caption(part));
-          moveButtons(line,j,draft.items.length,delta=>{
-            draft.items=moved(draft.items,j,delta);draw();
-          });
+          change.setAttribute("aria-description","اضغط مطوّلًا ثم اسحب لتغيير الترتيب");
+          moveButtons(line,j,draft.items.length,delta=>movePart(j,delta));
           button("×",()=>{draft.items.splice(j,1);draw();},line,"pl-icon pl-remove")
             .setAttribute("aria-label","إزالة "+caption(part));
         });

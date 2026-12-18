@@ -50,19 +50,19 @@ window.sessionControls=(()=>{
       (active ? (pause.hidden?end:pause) : mic).focus({preventScroll:true});
     }
   }
+  function toggle(id,label,change){
+    const item=element("label",label);
+    item.className="feedback-option";
+    const input=element("input");
+    input.type="checkbox";input.id=id;input.checked=state[id];
+    input.onchange=()=>{
+      if(!commit({[id]:input.checked})){input.checked=state[id];return;}
+      change();
+    };
+    item.append(input);body.append(item);
+  }
   function settings(){
     body.append(element("h3","التحكم بالتسميع"));
-    function toggle(id,label,change){
-      const item=element("label",label);
-      item.className="feedback-option";
-      const input=element("input");
-      input.type="checkbox";input.id=id;input.checked=state[id];
-      input.onchange=()=>{
-        if(!commit({[id]:input.checked})){input.checked=state[id];return;}
-        change();
-      };
-      item.append(input);body.append(item);
-    }
     const cues=element("div");
     cues.id="sessionCue";cues.className="mode-switch";
     cues.setAttribute("role","group");
@@ -125,9 +125,11 @@ window.sessionControls=(()=>{
     };
     sync();
     if(listener!=="idle")body.append(element("p","تسري مدة الصمت ونوع التنبيه عند تشغيل الميكروفون مجددًا."));
+  }
+  function screenSettings(){
     body.append(element("h3","إضاءة الشاشة"));
     toggle("awake","إبقاء الشاشة مضاءة أثناء التصفح",syncLight);
     body.append(element("p","أثناء التسميع تبقى الشاشة مضاءة تلقائيًا مع القراءة وتكرار الكلمات، وتعود لمهلة الهاتف عند الخمول."));
   }
-  return {update,settings};
+  return {update,settings,screenSettings};
 })();

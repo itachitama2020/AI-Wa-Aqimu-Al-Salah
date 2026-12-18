@@ -394,7 +394,8 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             }
         }
         val goalRange = Regex("[psjh][0-9]{1,3}-[0-9]{1,3}")
-        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night")
+        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night",
+            "cream", "parchment", "honey", "apricot", "blush", "petal", "lavender", "periwinkle", "aqua", "eucalyptus", "olivepaper", "pearlgray")
         val editions = setOf("print", "color", "mono", "classic", "classic-color")
         val playlistKinds = setOf("chapter", "juz", "page", "verse")
         val scores = setOf("clean", "review")

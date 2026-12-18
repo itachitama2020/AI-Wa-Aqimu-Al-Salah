@@ -10,8 +10,8 @@ module.exports=async function navigationRegression(page){
     for(const remove of [false,true]){
       const [x,y]=await page.evaluate(remove=>{
         showSettings();
-        const [backup,update]=body.querySelectorAll(".settings-services button");
-        const other=remove?body.querySelectorAll(".speech-experiments label")[1]:backup;
+        const [backup,update,sharing]=[...body.querySelectorAll(".settings-services button")].slice(3);
+        const other=remove?sharing:backup;
         const center=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2;};
         const banner=get("panelStatus");
         banner.style.height=Math.abs(center(other)-center(update))+"px";
@@ -22,11 +22,11 @@ module.exports=async function navigationRegression(page){
       await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
       const shifted=await page.evaluate(({x,y,remove})=>{
         get("panelStatus").hidden=remove;
-        return document.elementFromPoint(x,y).closest(remove?".speech-experiments label":".settings-services button")?.textContent;
+        return document.elementFromPoint(x,y).closest(".settings-services button")?.textContent;
       },{x,y,remove});
       await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-      assert.equal(shifted,remove?"تلوين أخطاء القراءة":"النسخ الاحتياطي والاستعادة");
+      assert.equal(shifted,remove?"مشاركة التطبيق":"النسخ الاحتياطي والاستعادة");
       assert.deepEqual(await page.evaluate(()=>{
         const banner=get("panelStatus");
         banner.hidden=false;banner.style.removeProperty("height");
@@ -40,21 +40,23 @@ module.exports=async function navigationRegression(page){
       Host.downloadState=()=>"{}";
       Host.options=()=>"{}";
     });
+    await page.locator(settings).nth(2).tap();
     const option=page.locator(".speech-experiments label").nth(1);
     await option.tap({position:{x:120,y:20}});
     assert.equal(await page.evaluate(()=>state.colorReading),true,"intentional label tap");
     await option.locator("input").tap();
     assert.equal(await page.evaluate(()=>state.colorReading),false,"intentional checkbox tap");
-    await page.locator(settings).nth(1).locator("svg").tap();
+    await page.locator("#backPanel").tap();
+    await page.locator(settings).nth(4).locator("svg").tap();
     assert.equal(await page.textContent("#panelTitle"),"تحديثات التطبيق");
     await page.locator("#backPanel").tap();
-    await page.locator(settings).nth(2).press("Enter");
+    await page.locator(settings).nth(5).press("Enter");
     await page.locator("#closePanel").tap();
     assert.deepEqual(await page.evaluate(()=>regWatches),["update:true","update:false","share:true","share:false"]);
     await page.evaluate(()=>{
       const check=(condition,label)=>{if(!condition)throw Error(label);};
       showSettings();
-      const update=body.querySelectorAll("nav button")[1];
+      const update=body.querySelectorAll("nav button")[4];
       const send=(el,type)=>el.dispatchEvent(new PointerEvent(type,{
         bubbles:true,cancelable:true,pointerId:63,isPrimary:true,detail:1
       }));
@@ -92,10 +94,54 @@ module.exports=async function navigationRegression(page){
       failed=true;
       window.backupChanged();
       retry();
-      check(body.querySelector(".mode-switch button:last-child").getAttribute("aria-pressed")==="true","backup options retry");
+      check(body.querySelector(".mode-switch button:first-child").getAttribute("aria-pressed")==="true","backup options retry");
       closeScreen();
       check(visits.map(v=>v[0]).join()==="true,false,true,false","backup lifetime");
       check(visits[0][1]!==visits[2][1],"backup revision");
     });
+    // Test physical direction, not just the DOM order of an RTL grid.
+    await page.evaluate(()=>{
+      const prefs={backup:"manual",update:"notify"};
+      Host.options=()=>JSON.stringify(prefs);
+      Host.service=(key,mode)=>{prefs[key]=mode;};
+      Host.downloadState=()=>"{}";
+      showSettings();
+    });
+    for(const row of [3,4]){
+      const open=()=>page.locator(settings).nth(row).tap();
+      const back=()=>page.locator("#backPanel").tap();
+      await open();
+      const mode=page.locator(".mode-switch");
+      const auto=mode.getByRole("button",{name:"تلقائي"});
+      const manual=mode.getByRole("button",{name:"يدوي"});
+      const a=await auto.boundingBox(),m=await manual.boundingBox();
+      assert(a.x>m.x,"automatic must be on the right");
+      const selected=async automatic=>{
+        assert.equal(await auto.getAttribute("aria-pressed"),String(automatic));
+        assert.equal(await manual.getAttribute("aria-pressed"),String(!automatic));
+        if(row===4){
+          const alert=page.locator(".feedback-option input");
+          assert.equal(await alert.isVisible(),!automatic);
+          if(!automatic)assert(await alert.isChecked(),"preserve manual notification");
+        }
+      };
+      const swipe=async (from,to)=>{
+        const send=(type,pos)=>touch.send("Input.dispatchTouchEvent",{type,touchPoints:pos?[pos]:[]});
+        const x=from.x+from.width/2,y=from.y+from.height/2;
+        await send("touchStart",{x,y});
+        await send("touchMove",{x:x+(to.x-from.x)/2,y});
+        await send("touchMove",{x:to.x+to.width/2,y});
+        await send("touchEnd");
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      };
+      await selected(false);
+      await swipe(m,a);await selected(true);
+      await swipe(a,m);await selected(false);
+      await auto.tap();await back();await open();await selected(true);
+      await manual.tap();await back();await open();
+      assert.equal(await manual.getAttribute("aria-pressed"),"true");
+      await back();
+    }
+    await page.locator("#closePanel").tap();
   }finally{await touch.detach();}
 };

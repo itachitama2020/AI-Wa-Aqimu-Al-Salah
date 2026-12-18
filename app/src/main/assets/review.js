@@ -5,64 +5,6 @@
   const order = (a,b) => ordinals.get(a) - ordinals.get(b);
   const types = {memorize:"حفظ جديد",review:"مراجعة"};
 
-  let pendingHold=null;
-  function cancelReviewHold(){pendingHold?.();}
-  // Consume a hold's release click so it cannot start recording or
-  // trigger playback underneath the editor.
-  function hold(control, action) {
-    control.addEventListener("pointerdown",e=>{
-      if(!e.isPrimary || e.button!==0 || document.hidden || control.disabled || (control===get("mic") && listener!=="idle"))return;
-      cancelReviewHold();
-      const readerControl=!!control.closest("#readingView");
-      if(readerControl!==panel.hidden)return;
-      const listeners=new AbortController();
-      const opts={capture:true,signal:listeners.signal};
-      function cancel(){
-        clearTimeout(timer);
-        listeners.abort();
-        if(pendingHold===cancel)pendingHold=null;
-      }
-      pendingHold=cancel;
-      // A second finger, a navigation or loss of capture invalidates the
-      // entire hold, even if the original button later reappears in place.
-      for(const name of ["pointerdown","pointercancel","visibilitychange","keydown"])
-        document.addEventListener(name,cancel,opts);
-      // Android may deliver release before a delayed timer on a busy frame.
-      document.addEventListener("pointerup",up=>{
-        if(up.pointerId!==e.pointerId)return;
-        if(up.timeStamp-e.timeStamp>=550 && Math.hypot(up.clientX-e.clientX,up.clientY-e.clientY)<=12)fire();
-        else cancel();
-      },opts);
-      for(const name of ["blur","pagehide"])window.addEventListener(name,cancel,{signal:listeners.signal});
-      for(const name of ["pointerleave","lostpointercapture","blur"])
-        control.addEventListener(name,cancel,{signal:listeners.signal});
-      document.addEventListener("pointermove",move=>{
-        if(move.pointerId===e.pointerId && Math.hypot(move.clientX-e.clientX,move.clientY-e.clientY)>12)cancel();
-      },opts);
-      const timer=setTimeout(fire,550);
-      function fire(){
-        if(pendingHold!==cancel)return;
-        cancel();
-        if(!control.isConnected || document.hidden || control.disabled || readerControl!==panel.hidden ||
-          control.closest("[inert],[hidden]") || !control.getClientRects().length)return;
-        if(e.isTrusted && !control.contains(document.elementFromPoint(e.clientX,e.clientY)))return;
-        const consume=e=>{
-          cleanup();
-          if(e.detail){e.preventDefault();e.stopImmediatePropagation();}
-        };
-        function cleanup(){
-          document.removeEventListener("click",consume,true);
-          document.removeEventListener("pointerdown",cleanup,true);
-          document.removeEventListener("keydown",cleanup,true);
-        }
-        document.addEventListener("click",consume,true);
-        document.addEventListener("pointerdown",cleanup,true);
-        document.addEventListener("keydown",cleanup,true);
-        action();
-      }
-    });
-    control.addEventListener("contextmenu",e=>e.preventDefault());
-  }
   const memoryId="memory";
   function setupReview(){
     get("review").onclick=()=>{
@@ -71,11 +13,6 @@
     get("playlists").onclick=()=>{
       if(panel.hidden && !document.hidden)window.openPlaylists();
     };
-    const mic=get("mic");
-    mic.setAttribute("aria-description","اضغط مطوّلًا للاستماع واختيار القارئ");
-    hold(mic,()=>{
-      if(listener==="idle")window.verseUI.quick();
-    });
   }
   function showReviewGroups(parent=null) {
     const back=typeof parent==="function"?parent:null;
@@ -431,5 +368,5 @@
     body.insertBefore(clear,tools);
     count();setMode(mode);
   }
-  Object.assign(window,{setupReview,showReviewGroups,addReviewGroup,cancelReviewHold,holdReaderControl:hold});
+  Object.assign(window,{setupReview,showReviewGroups,addReviewGroup});
 })();

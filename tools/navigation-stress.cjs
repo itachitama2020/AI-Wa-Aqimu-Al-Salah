@@ -39,7 +39,7 @@ module.exports=async page=>{
         ["menu",click("index"),main],["plans",()=>body.querySelectorAll(".menu-links button")[1].click(),"الخطط والختمات"],
         ["backMenu",closeOpenPanel,main],["history",()=>body.querySelectorAll(".menu-links button")[2].click(),"سجل القراءة"],
         ["backMenu",back,main],["close",close],["settings",click("settings"),settings],
-        ["share",()=>body.querySelectorAll("nav button")[2].click(),"مشاركة التطبيق"],
+        ["share",()=>[...body.querySelectorAll("nav button")].find(b=>b.textContent==="مشاركة التطبيق").click(),"مشاركة التطبيق"],
         ["backSettings",back,settings],["close",closeOpenPanel],["marks",click("savedVerses"),marks],
         ["close",close],["index",click("locationPicker"),index],
         ["pages",()=>body.querySelectorAll("[role=tab]")[3].click(),index],

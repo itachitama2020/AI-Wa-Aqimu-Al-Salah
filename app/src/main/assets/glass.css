@@ -231,7 +231,8 @@ header #pageButton{
 @media(max-width:355px){#panelBody .swatches{gap:12px;padding-inline:4px}}
 #panel .sheet-heading,body .exam-dock,body .exam-group-dock{background-color:var(--panel)}
 #panelBody .swatches{max-width:258px;border-radius:22px;background:var(--card);border:1px solid var(--edge)}
-@media(min-width:431px){#panelBody .swatches{max-width:382px}}
+#panelBody .swatches{display:grid;grid-template-columns:repeat(4,48px);justify-content:center;width:100%}
+@media(max-width:279px){#panelBody .swatches{grid-template-columns:repeat(auto-fit,48px)}}
 main[data-theme=mint]{--paper:#dcf7ec;--ink:#123128}
 main[data-theme=rose]{--paper:#fce8eb;--ink:#301720}
 main[data-theme=lilac]{--paper:#eeeaff;--ink:#211b33}
@@ -412,3 +413,17 @@ main#reader svg[data-classic] .repeating{filter:drop-shadow(0 0 42px #00cfff)}
 .print-line .gold{background:#ffd533;box-shadow:0 0 5px #ffbe10}
 .print-line .blue{background:#8adfff}
 .print-line .read{color:#006238}
+
+/* Additional paper shades, scoped to the reading surface. */
+main[data-theme=cream]{--paper:#fff4b6;--ink:#192321}
+main[data-theme=parchment]{--paper:#ecd199;--ink:#192321}
+main[data-theme=honey]{--paper:#ffde9b;--ink:#192321}
+main[data-theme=apricot]{--paper:#ffd4b2;--ink:#192321}
+main[data-theme=blush]{--paper:#f7c7c2;--ink:#192321}
+main[data-theme=petal]{--paper:#fad2e8;--ink:#192321}
+main[data-theme=lavender]{--paper:#d9cbf0;--ink:#192321}
+main[data-theme=periwinkle]{--paper:#c6d3fa;--ink:#192321}
+main[data-theme=aqua]{--paper:#bdece8;--ink:#192321}
+main[data-theme=eucalyptus]{--paper:#bcdcc6;--ink:#192321}
+main[data-theme=olivepaper]{--paper:#d9d9ad;--ink:#192321}
+main[data-theme=pearlgray]{--paper:#cdd5dd;--ink:#192321}

@@ -297,7 +297,6 @@
     }
   }
   function leave(){
-    window.cancelReviewHold?.();
     if(!session)return;
     const s=session;session=null;freeze(s);clearTimeout(s.transition);
     if(capture && capture.s===s){

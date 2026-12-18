@@ -95,8 +95,14 @@
  width:min(calc(100% - 16px),350px);padding:3px 5px;border-radius:32px
 }
 #verseLayer .audio-bar{max-width:288px}
-/* About 1 cm at Android's reference density, clear of the held mic. */
-#verseLayer .audio-quick{bottom:min(65px,max(0px,100% - 64px))}
+#verseLayer :is(.audio-quick,.audio-bar){
+ bottom:calc(var(--player-footer,64px) + 8px);
+ background:color-mix(in srgb,var(--card) 90%,transparent)
+}
+@media(prefers-reduced-motion:no-preference){
+ #verseLayer :is(.audio-quick,.audio-bar){animation:player-rise .14s ease-out}
+ @keyframes player-rise{from{opacity:0;transform:translate(-50%,5px)}}
+}
 :is(.audio-bar,.audio-quick) button{background:none;border:none;border-radius:100px;padding:2px}
 .audio-bar .audio-transport{display:contents}
 #verseLayer :is(.audio-bar,.audio-quick,.audio-sheet) .audio-toggle{
@@ -193,3 +199,12 @@ body[data-ui=dark] #panelBody .pl-screen .pl-remove{color:#ffcebf;background:#50
 #panelBody .pl-grid button[aria-pressed=true]{background:var(--glass);color:#fff1bc;border-color:#c89c51}
 #panelBody .pl-grid button[aria-pressed=true]::before{content:"✓ ";font-weight:bold}
 @media(max-width:370px){.pl-kinds{grid-template-columns:1fr 1fr}}
+/* Keep fast swipes native until the row has been held for reordering. */
+.pl-screen :is(.pl-play,.pl-part){user-select:none;-webkit-touch-callout:none}
+#panel:has(.pl-lifted){overflow-anchor:none}
+#panelBody .pl-row.pl-lifted{
+ position:relative;z-index:1;outline:2px solid var(--accent);
+ box-shadow:0 8px 20px #07313440;background:var(--card);will-change:transform
+}
+#panelBody .pl-lifted :is(.pl-play,.pl-part){cursor:grabbing}
+#panelBody .pl-lifted .pl-icon{opacity:.45}

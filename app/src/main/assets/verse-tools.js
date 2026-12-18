@@ -550,11 +550,19 @@
     const box=audioSheet("خيارات التلاوة","audio-settings");
     voiceButton(box,options);transport(box,true);controls(box);
   }
+  function positionBar(){
+    if(!layer.hidden && layer.querySelector(".audio-quick,.audio-bar")){
+      const top=document.querySelector("#readingView footer").getBoundingClientRect().top;
+      layer.style.setProperty("--player-footer",Math.max(0,innerHeight-top)+"px");
+    }
+  }
+  window.addEventListener("resize",positionBar);
   function bar(shortcut){
     if(!panel.hidden || listener!=="idle")return;
     layer.hidden=false;layer.replaceChildren();
-    layer.classList.add("audio-overlay");
+    layer.classList.remove("audio-overlay");
     const box=div(layer,shortcut?"audio-quick":"audio-bar");
+    positionBar();
     box.tabIndex=-1;box.setAttribute("role","toolbar");box.setAttribute("aria-label","الاستماع");
     if(shortcut){
       action(box,"toggle",toggle);
@@ -565,8 +573,8 @@
   }
   function quick(){bar(true);}
   function tap(){
-    if(!play)return false;
-    if(layer.hidden)bar(false);else dismiss();
+    if(listener!=="idle" || !panel.hidden)return false;
+    if(layer.hidden)bar(!play);else dismiss();
     return true;
   }
   function playSheet(){
@@ -743,7 +751,8 @@
     if(!held)return;
     const {target,x,y}=held;
     cancelHold();
-    if(!target.isConnected || !layer.hidden || reader.classList.contains("loading-page"))return;
+    if(!target.isConnected || reader.classList.contains("loading-page"))return;
+    if(!layer.hidden && !layer.querySelector(".audio-quick,.audio-bar"))return;
     const key=keyAt(target,x,y);
     if(!validKey(key))return;
     cancelPageGesture();
@@ -756,7 +765,8 @@
   });
   reader.addEventListener("pointerdown",e=>{
     cancelHold();
-    if(!e.isPrimary || e.button!==0 || !layer.hidden || e.target.closest("button"))return;
+    if(!e.isPrimary || e.button!==0 || e.target.closest("button"))return;
+    if(!layer.hidden && !layer.querySelector(".audio-quick,.audio-bar"))return;
     held={target:e.target,x:e.clientX,y:e.clientY,id:e.pointerId};
     timer=setTimeout(showHeld,420);
   },true);
@@ -771,6 +781,7 @@
     skipClick=false;touchStart=null;
     if(layer.hidden || layer.contains(e.target))return;
     if(reader.contains(e.target)){
+      if(layer.querySelector(".audio-quick,.audio-bar"))return;
       if(multiple || layer.querySelector(".verse-wheel")){
         touchStart={x:e.clientX,y:e.clientY,id:e.pointerId};
         return;
@@ -790,7 +801,7 @@
     }
   },true);
   reader.addEventListener("click",e=>{
-    if(layer.hidden)return;
+    if(layer.hidden || layer.querySelector(".audio-quick,.audio-bar"))return;
     e.stopImmediatePropagation();
     if(reader.classList.contains("loading-page"))return;
     const key=keyAt(e.target,e.clientX,e.clientY);

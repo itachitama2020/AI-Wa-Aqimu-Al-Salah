@@ -36,6 +36,13 @@ module.exports=async function readerRegression(page){
    check(normalize({silenceSeconds:0}).silenceSeconds===30 && normalize({silenceSeconds:300}).silenceSeconds===300,"timer defaults");
    check(normalize({silenceSeconds:301}).silenceSeconds===30 && normalize({silenceSeconds:9}).silenceSeconds===30,"timer bounds");
    showSettings();
+   check(!body.querySelector("input,select,.speech-experiments,.swatches"),"options leaked onto settings index");
+   clickText("لون الورق");
+   check(body.querySelector(".swatches") && body.querySelector('[aria-label="مظهر التطبيق"]') && !get("awake"),"appearance options");
+   closeOpenPanel();clickText("القراءة والمصحف");
+   check(get("awake") && body.querySelector('[aria-label="طبعة المصحف"]') && !get("sessionCue"),"reading options");
+   closeOpenPanel();clickText("التسميع");
+   check(get("sessionCue") && !get("awake") && !body.querySelector(".swatches"),"recitation options");
    const exp=body.querySelector(".speech-experiments");
    check(exp.querySelectorAll("input:not(:checked)").length===3 && get("speechHelp").hidden,"experiment grouping");
    exp.querySelector(".speech-help").click();check(!get("speechHelp").hidden,"help did not open");
@@ -143,6 +150,7 @@ module.exports=async function readerRegression(page){
    const original=state.edition;
    Host.save=()=>false;
    showSettings();
+   clickText("القراءة والمصحف");
    const select=body.querySelector('[aria-label="طبعة المصحف"]');
    select.value="print";select.dispatchEvent(new Event("change"));
    check(state.edition===original && select.value===original,"failed write changed edition or picker");

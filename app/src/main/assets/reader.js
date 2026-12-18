@@ -9,9 +9,30 @@ if (window.ResizeObserver) new ResizeObserver(() => {
   panel.style.scrollPaddingBlockStart = (screenHeading.offsetHeight+4)+"px";
 }).observe(screenHeading);
 const themes = {
-  white:"أبيض", ivory:"عاجي", gold:"ذهبي دافئ", coffee:"قهوة فاتحة جدًا",
-  latte:"قهوة بالحليب", mist:"صاجي فاتح", pistachio:"أخضر فستقي", mint:"نعناعي",
-  blue:"أزرق المصحف", lilac:"بنفسجي فاتح", rose:"وردي", night:"أسود"
+  white:["أبيض","#ffffff"],
+  ivory:["عاجي","#fffdf4"],
+  coffee:["قهوة فاتحة جدًا","#f4e9dc"],
+  latte:["قهوة بالحليب","#ead8c5"],
+  cream:["شامواه","#fff4b6"],
+  gold:["ذهبي دافئ","#fcf1d7"],
+  honey:["عسلي","#ffde9b"],
+  parchment:["رَقّ عتيق","#ecd199"],
+  apricot:["مشمشي","#ffd4b2"],
+  blush:["وردي خوخي","#f7c7c2"],
+  rose:["وردي","#fce8eb"],
+  petal:["زهري","#fad2e8"],
+  lilac:["بنفسجي فاتح","#eeeaff"],
+  lavender:["خزامى","#d9cbf0"],
+  periwinkle:["نيلي فاتح","#c6d3fa"],
+  blue:["أزرق المصحف","#cdebf9"],
+  aqua:["فيروزي فاتح","#bdece8"],
+  mint:["نعناعي","#dcf7ec"],
+  eucalyptus:["أخضر كافوري","#bcdcc6"],
+  pistachio:["أخضر فستقي","#d5ebae"],
+  olivepaper:["زيتوني فاتح","#d9d9ad"],
+  mist:["صاجي فاتح","#e2e9df"],
+  pearlgray:["رمادي لؤلؤي","#cdd5dd"],
+  night:["أسود","#000000"]
 };
 const editions = {
   classic:"حفص • تخطيط المدينة القديم",
@@ -903,10 +924,13 @@ function showSettings() {
   openPanel("الإعدادات",null,true);
   const services=element("nav");
   services.className="settings-services";
-  services.setAttribute("aria-label","خدمات التطبيق");
+  services.setAttribute("aria-label","أقسام الإعدادات");
   body.append(services);
   const svgNS="http://www.w3.org/2000/svg";
   for(const [label,open,d] of [
+    ["لون الورق",showAppearanceSettings,"M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2c0-1-1-2-1-3a2 2 0 0 1 2-2h2a3 3 0 0 0 3-3c0-5-4-8-9-8ZM7 12h.1M9 8h.1M14 7h.1M17 10h.1"],
+    ["القراءة والمصحف",showReadingSettings,"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4M5 13h4M15 9h4M15 13h4"],
+    ["التسميع",showRecitationSettings,"M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8"],
     ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
     ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
     ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
@@ -923,10 +947,14 @@ function showSettings() {
     icon.append(line);
     item.prepend(icon);
   }
+}
+function showRecitationSettings(){
+  openPanel("التسميع",showSettings);
+  window.sessionControls.settings();
   const experiments=element("section");
   experiments.className="speech-experiments";
   experiments.setAttribute("aria-label","خيارات التسميع التجريبية");
-  experiments.append(element("h3","التسميع"));
+  experiments.append(element("h3","التلوين وفحص النطق"));
   body.append(experiments);
   for (const [field,label] of [["colorOmissions","تلوين النسيان والتخطّي"],["colorReading","تلوين أخطاء القراءة"],["pronunciation","فحص النطق"]]){
     const item=element("label",label);
@@ -950,22 +978,27 @@ function showSettings() {
   help.setAttribute("aria-label","عن التلوين وفحص النطق");
   help.setAttribute("aria-expanded","false");help.setAttribute("aria-controls",helpText.id);
   experiments.append(helpText);
-  window.sessionControls.settings();
-  choice("واجهة التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
-  body.append(element("h3","خلفية المصحف"));
+  body.append(element("p","فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
+  body.append(element("p","التسميع عبر Tilawa. نتائج النطق للمراجعة مع معلّم. يجري التعرف محليًا بعد تنزيل النموذج أول مرة."));
+}
+function showAppearanceSettings(){
+  openPanel("لون الورق",showSettings);
   const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
-  for(const [theme,label] of Object.entries(themes)){
+  for(const [theme,[label,color]] of Object.entries(themes)){
     const sample=button("",()=>{if(commit({theme})) {
       refreshLabels();
       for(const item of swatches.children)item.setAttribute("aria-pressed",item===sample);
     }},swatches);
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
-    sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#cdebf9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#d5ebae",night:"#000000"})[theme];
+    sample.style.backgroundColor=color;
   }
+  choice("مظهر التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
+}
+function showReadingSettings(){
+  openPanel("القراءة والمصحف",showSettings);
   const active=otherPrints.find(([id])=>id===state.printSource);
   choice("طبعة المصحف",active?{[active[0]]:active[1],...availableEditions()}:availableEditions(),active?.[0]||state.edition,chooseEdition);
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
-  button("تحميل طبعات المصحف",()=>showDownloads(true));
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
     if(!commit({weight}))return false;
     refreshLabels();
@@ -974,8 +1007,8 @@ function showSettings() {
     if(!commit({spacing:mode==="auto"}))return false;
     fitPage(reader.querySelector("svg"));
   });
-  body.append(element("p","يُحفظ التباعد الأصلي في رسم حفص الموحّد. فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
-  body.append(element("p", "التسميع عبر Tilawa. نتائج النطق للمراجعة مع معلّم. يجري التعرف محليًا بعد تنزيل النموذج أول مرة."));
+  body.append(element("p","يُحفظ التباعد الأصلي في رسم حفص الموحّد."));
+  window.sessionControls.screenSettings();
 }
 function backup(action) {
   if (listener !== "idle") {
@@ -992,8 +1025,8 @@ function modeSwitch(label,auto,change){
   const group=element("div");
   group.className="mode-switch";
   group.setAttribute("role","group");group.setAttribute("aria-label",label);
-  const manual=button("يدوي",()=>select(false),group);
   const automatic=button("تلقائي",()=>select(true),group);
+  const manual=button("يدوي",()=>select(false),group);
   function draw(value){
     auto=value;
     manual.setAttribute("aria-pressed",!value);
@@ -1005,7 +1038,7 @@ function modeSwitch(label,auto,change){
   }
   let start=null,drag=false;
   group.onpointerdown=e=>{
-    if(!e.isPrimary)return;
+    if(!e.isPrimary || e.button!==0)return;
     drag=false;start=e.clientX;
     e.target.setPointerCapture(e.pointerId);
   };
@@ -1013,7 +1046,7 @@ function modeSwitch(label,auto,change){
   group.onpointerup=e=>{
     if(!e.isPrimary||start===null)return;
     const dx=e.clientX-start;start=null;
-    if(Math.abs(dx)>=24){drag=true;select(dx<0);}
+    if(Math.abs(dx)>=24){drag=true;select(dx>0);}
   };
   group.addEventListener("click",e=>{
     if(drag&&e.detail){e.stopPropagation();drag=false;}
@@ -1501,12 +1534,60 @@ function refreshListenerSurface(value){
 let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
 // size, keeping the glyphs proportional and distributing spare space in RTL.
+// Reserve space for the complete marker (including its digits) before
+// distributing the gaps. All dimensions here are in the 345-unit page.
+const markerWidth=19.2;
+// The two opening pages of the print use a smaller drawing frame.
+const printFrame=svg=>Number(svg.dataset.page)<=2 ? .8 : 1;
+function fitPrintMarkers(svg){
+  if(svg.dataset.laidOut)return;
+  const offsets=printMarkerOffsets[svg.dataset.page];
+  const marks=svg.querySelectorAll(".ayah-mark");
+  if(!marks.length)return;
+  const m=svg.getScreenCTM().inverse().multiply(marks[0].getScreenCTM());
+  const transforms=Array.from(marks,(mark,i)=>{
+    const b=mark.getBBox(),cx=b.x+b.width/2,cy=b.y+b.height/2;
+    const scale=markerWidth*printFrame(svg)/(b.width*Math.abs(m.a));
+    const [dx,dy]=offsets?.[i]||[0,0];
+    return "translate("+(cx+dx/(2*m.a))+" "+(cy+dy/(2*m.d))+") scale("+scale+") translate("+(-cx)+" "+(-cy)+")";
+  });
+  marks.forEach((mark,i)=>mark.setAttribute("transform",transforms[i]));
+  svg.dataset.laidOut="1";
+}
+function fitMarkerRow(row,y,classic){
+  let ink=0,left=Infinity,right=-Infinity;
+  for(const item of row){
+    const {node,box,x,em}=item;
+    const mark=node.classList.contains("medallion");
+    item.scale=mark?markerWidth/box.width:classic?em:.00702;
+    item.dy=mark?(box.y+box.height/2)*(item.scale-(classic?em:.00702)):0;
+    ink+=item.scale*box.width;
+    left=Math.min(left,x+box.x*em);
+    right=Math.max(right,x+(box.x+box.width)*em);
+  }
+  const slots=row.length-1;
+  const span=classic?Math.min(329,Math.max(right-left,ink+1.2*slots)):325;
+  const gap=slots?Math.max(0,Math.min(classic?12:6,(span-ink)/slots)):0;
+  let cursor=(345+ink+slots*gap)/2;
+  for(const {node,box,scale,dy} of row){
+    const x=cursor-(box.x+box.width)*scale;
+    node.dataset.baseTransform="translate("+x+" "+(y+dy)+") scale("+scale+" "+(-scale)+")";
+    cursor-=box.width*scale+gap;
+  }
+}
 function layoutRows(svg) {
   if(svg.dataset.classic){
-    // Already justified by the edition generator, including waqf placement.
+    const marked=new Map();
+    for(const mark of svg.querySelectorAll(":scope > .medallion"))
+      marked.set(mark.transform.baseVal.getItem(0).matrix.f,[]);
     for(const node of svg.querySelectorAll(":scope > g[transform]")){
       node.dataset.baseline=node.transform.baseVal.getItem(0).matrix.f;
       node.dataset.baseTransform=node.getAttribute("transform");
+      const list=node.transform.baseVal,first=list.getItem(0).matrix;
+      if(node.dataset.token || node.dataset.verseNumber){
+        const row=marked.get(first.f);
+        if(row)row.push({node,box:node.getBBox(),x:first.e,em:Math.abs(list.getItem(1).matrix.a)});
+      }
       const flower=node.querySelector("[data-flower]");
       if(flower){
         const kind=division(node.dataset.wordVerse||node.dataset.sign);
@@ -1517,6 +1598,7 @@ function layoutRows(svg) {
         }
       }
     }
+    for(const [y,row] of marked)fitMarkerRow(row,y,true);
     svg.dataset.laidOut="1";
     return;
   }
@@ -1540,6 +1622,10 @@ function layoutRows(svg) {
       em:Math.abs(list.getItem(list.numberOfItems-1).matrix.a)});
   }
   for (const [y,row] of rows) {
+    if(row.some(item=>item.node.dataset.verseNumber)){
+      fitMarkerRow(row,y,false);
+      continue;
+    }
     const width = row.reduce((sum,item)=>sum+item.box.width,0);
     if (!width) continue;
     const spaces = row.length-1;
@@ -1574,6 +1660,7 @@ function fitPage(svg){
   const height = 550-2*inset;
   const room = width * reader.clientHeight / Math.max(1,svg.clientWidth) - height;
   const extra = !print && state.spacing ? Math.max(0,Math.min(room-4,110)) : 0;
+  if(print)fitPrintMarkers(svg);
   if (!print) {
     if (!svg.dataset.laidOut) layoutRows(svg);
     for (const node of svg.querySelectorAll(":scope > g[data-baseline]")) {
@@ -1590,9 +1677,9 @@ function fitPage(svg){
   if(svg.dataset.page==="1" || svg.dataset.page==="2"){
     const ext=svg.getBBox();
     if(ext.width && ext.height){
-      if(print && state.zoomed){
-        box[2]=Math.min(width,ext.width+10);
-        box[3]=Math.min(height,ext.height+12);
+      if(print){
+        box[2]=width*printFrame(svg);
+        box[3]=height*printFrame(svg);
       }
       box[0]=ext.x+(ext.width-box[2])/2;
       box[1]=ext.y+(ext.height-box[3])/2;
