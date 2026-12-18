@@ -116,8 +116,8 @@ class ContentJobs : JobService() {
         downloadMissing(source, missing, progress) { page -> cache.ensure(source, page) }
     }
 
-    private suspend fun downloadAudio(source: String, progress: (Int) -> Unit) {
-        val counts = assets.open("verse-counts.txt").bufferedReader().use { it.readText().trim().split(',') }
+    private suspend fun downloadAudio(source: String, progress: (Int) -> Unit) = audioPermit.withPermit {
+        val counts = if (RecitationFiles.chapter(source)) List(114) { "1" } else assets.open("verse-counts.txt").bufferedReader().use { it.readText().trim().split(',') }
         val missing = ArrayList<String>()
         for ((chapter, count) in counts.withIndex()) {
             currentCoroutineContext().ensureActive()
@@ -126,6 +126,8 @@ class ContentJobs : JobService() {
                 if (!RecitationCache.stored(this, source, key)) missing.add(key)
             }
         }
+        // Serialize whole audio jobs to prevent concurrent manifest scans
+        // evicting one another. Pages may still run between individual files.
         downloadMissing(source, missing, progress) { key -> RecitationCache.ensure(this, source, key) }
     }
 
@@ -150,16 +152,17 @@ class ContentJobs : JobService() {
         private const val MONO = "mono"
         // Job IDs are persisted by Android. Legacy 821 now only owns Hafs.
         private val jobs = mapOf(
-            821 to PRINT, 822 to "afasy", 823 to "husary", 824 to "salama",
+            821 to PRINT,
             825 to "warsh-kfqc", 826 to "qalon-kfqc", 827 to COLOR, 828 to MONO,
             831 to "classic", 832 to "classic-color"
-        )
+        ) + RecitationFiles.jobs
         private val jobIds = jobs.entries.associate { (id, source) -> source to id }
         private val builtIn = listOf(PRINT, COLOR, MONO)
         private val sources = jobs.values
         private val running = ConcurrentHashMap<String, Job>()
         private val pagePermit = Semaphore(1)
         private val optional = Semaphore(1)
+        private val audioPermit = Semaphore(1)
         private val pageLock = Any()
         private val pending = mutableMapOf<String, MutableSet<PageStore.Page>>()
         private val editionLock = Any()
@@ -192,7 +195,7 @@ class ContentJobs : JobService() {
 
         private fun prefs(c: Context) = c.getSharedPreferences("content-jobs", Context.MODE_PRIVATE)
         private fun total(source: String) = when(source) {
-            in RecitationCache.ids -> 6236
+            in RecitationCache.ids -> if (RecitationFiles.chapter(source)) 114 else 6236
             in ScanFiles.wordBooks -> 100
             else -> 604
         }

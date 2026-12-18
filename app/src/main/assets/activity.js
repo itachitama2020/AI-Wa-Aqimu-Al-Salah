@@ -172,6 +172,22 @@
   // A finished audio callback credits the goal only after its whole
   // selected portion on this page has played. Repeats do not add pages.
   let audioPage;
+  // Only a completed track proves that its entire chapter was played.
+  window.creditChapterListening=id=>{
+    const a=state.activity,p=a?.plans.find(x=>x.id===a.active);
+    if(!p?.listen || p.archived || p.memory)return;
+    const pages=new Set(chapterKeys(id).map(key=>pageFor(key)));
+    const entries=[];
+    const map=bounds(p).map;
+    for(const page of pages){
+      if(!map.has(page))continue;
+      const keys=selectedKeys(p,page);
+      if(keys.length && keys.every(key=>key.startsWith(id+":")))
+        entries.push({mode:"listen",plan:p.id,from:page,to:page,date:Date.now()});
+      else for(const key of keys)if(key.startsWith(id+":"))window.creditListening(key);
+    }
+    if(entries.length)record(entries);
+  };
   window.creditListening=key=>{
     const a=state.activity;
     if(!a?.active)return;

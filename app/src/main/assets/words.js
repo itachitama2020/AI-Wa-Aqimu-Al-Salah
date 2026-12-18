@@ -429,16 +429,6 @@ function resumeBoundary(w,anchor) {
   if(joinedWord() && w.through==="37:130:3")return following("37:130:4");
   return w.through && w.through!==anchor ? following(w.through) : w.next;
 }
-// Tilawa reports one cumulative phoneme error rate for a rolling span.
-// A breath can yield its first lock several words into a short phrase.
-// Require coverage of the cursor (or a single missed word), then a second
-// matching window. Never use an isolated remote endpoint as a bridge.
-function shortWindow(cursor,start,end){
-  if(orderOf(start)>orderOf(cursor) && start!==following(cursor))return false;
-  let word=cursor;
-  for(let n=0;word && n<5;n++,word=following(word))if(word===end)return true;
-  return false;
-}
 function engineEvent(raw) {
   const event = parse(raw);
   if (window.exam?.capturing()) {window.exam.event(event);return;}
@@ -529,9 +519,10 @@ function engineEvent(raw) {
           (clear && (token===resumeAt || token===following(resumeAt))))relocation=false;
     }
     const compatible=!event.expected || tokenOf(event.expected)===token || tokenOf(event.expected)===w.next;
-    const continuous = usable && !event.withdrawn?.length && !relocation && gap && gap.expected===w.next;
-    const exactRun=exactSpan && !relocation && orderOf(spanStart)<position &&
-      best.span.start.surah===best.word.surah;
+    // Long-gap evidence cannot confirm itself via the single-word retry path.
+    const continuous = usable && !event.withdrawn?.length && !relocation && gap && !gap.pair && gap.expected===w.next;
+    const completeSpan=exactSpan && spanStart!==token && best.span.start.surah===best.word.surah;
+    const exactRun=completeSpan && !relocation;
     const supportsPrevious = continuous && (following(gap.heard)===token ||
       (exactRun && following(gap.heard)===spanStart));
     const repeated = position <= orderOf(w.through);
@@ -596,31 +587,45 @@ function engineEvent(raw) {
     let cursor = repeated || token===w.next ? token : resumeAt;
     if (!cursor) return;
     if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
-    if(current && !earlier && (!usable || relocation))return;
+    if(current && !earlier && !usable)return;
     const stable=local && compatible && lowError && aligned && !event.withdrawn?.length;
     // A weak verse opening can be confirmed by a fresh lock on the same
     // word after a breath. Re-delivery of one timestamp is not new audio.
     const reaffirmed=stable && continuous && gap.heard===token && gap.start===spanStart &&
       Number.isFinite(gap.time) && Number.isFinite(event.timeMs) && event.timeMs>gap.time;
-    const confirms=supportsPrevious || reaffirmed || (local && continuous && !gap.window && gap.heard===token && clear);
-    // Bound each automatic gap, never the number of gaps. Only a precise
-    // contiguous span or a corroborated observation can prove earlier words.
-    // Neither a nearby page nor a replay endpoint is evidence for its middle.
-    if(cursor!==token){
-      const firstEvidence=confirms ? (gap.prior?.[0] || gap.heard) : exactRun ? spanStart : token;
-      if(orderOf(firstEvidence)>orderOf(cursor) && following(cursor)!==firstEvidence){
-        if(!current || !stable || best.word.surah!==current.surah ||
-           best.span.start.surah!==current.surah || event.relocated)return;
-        if(gap?.window===spanStart && supportsPrevious && following(gap.heard)===token){
-          // Only the two explicitly heard endpoints can receive credit.
-          cursor=gap.heard;
-        }else{
-          if(!exactRun && shortWindow(cursor,spanStart,token))
-            w.gap={expected:w.next,heard:token,window:spanStart};
+    const confirms=supportsPrevious || reaffirmed || (local && continuous && gap.heard===token && clear);
+    // A gap of two or more needs two adjacent words, regardless of its
+    // length. Anchor locality to the gold word, not the page being browsed.
+    let recovered=false;
+    if (cursor!==token && position>orderOf(cursor) && following(cursor)!==token) {
+      const first=confirms ? (gap.prior?.[0] || gap.heard) : completeSpan ? spanStart : token;
+      if(orderOf(first)>orderOf(cursor) && first!==following(cursor)){
+        if(confirms || !recognized || !local || !compatible || best.word.surah!==current.surah ||
+           (best.span && best.span.start.surah!==current.surah) ||
+           (event.relocated && relocatedTo!==token && relocatedTo!==first))return;
+        const pending=gap?.pair && gap.expected===w.next;
+        // Late audio must neither advance the marker nor displace a newer
+        // candidate. beginWordTracking resets both clocks on resume.
+        if(Number.isFinite(event.timeMs)){
+          if(Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
+          if(pending && Number.isFinite(gap.time) && event.timeMs<=gap.time){
+            w.gap=gap;
+            return;
+          }
+        }
+        const previous=pending && following(gap.heard)===first;
+        if(!completeSpan && !previous){
+          w.gap={pair:true,expected:w.next,heard:token,time:event.timeMs};
           return;
         }
+        // Only the confirmed words earn credit. Missing words are revealed
+        // by remember() and remain retryable, just like a single omission.
+        if(previous)steps.push(gap.heard);
+        cursor=first;
+        recovered=true;
       }
     }
+    if(current && !earlier && relocation && !recovered)return;
     const overlaps = w.replay && anchor && spanStart && tokenOf(best.span?.end)===token &&
       best.span.start.surah===current.surah && orderOf(spanStart)<=orderOf(anchor);
     // A slightly imperfect match can locate the endpoint of a resumed
@@ -632,7 +637,7 @@ function engineEvent(raw) {
     if (resumed && local && cursor!==token && (!exactSpan || relocation)) cursor=token;
     // Two observed words can arrive in a single span. Credit only its
     // explicit overlap with the unread text, never the gap before it.
-    if (exactRun && orderOf(cursor)<position) {
+    if ((exactRun || recovered) && orderOf(cursor)<position) {
       if(orderOf(spanStart)>orderOf(cursor)){
         if(confirms && gap.prior)
           steps.push(...gap.prior.filter(t=>orderOf(t)<orderOf(spanStart)));
@@ -657,7 +662,7 @@ function engineEvent(raw) {
     }
     // Acquisition has no anchor. During continuous recitation, don't expose
     // an uncertain opening until the next word corroborates it.
-    if (current && !earlier && best.word.word===1 && !direct && !oneMiss && !clear && !reaffirmed) {
+    if (current && !earlier && best.word.word===1 && !direct && !oneMiss && !clear && !reaffirmed && !recovered) {
       if (usable && !relocation) w.gap={expected:w.next,heard:token,prior:steps,
         start:stable?spanStart:null,time:event.timeMs};
       return;

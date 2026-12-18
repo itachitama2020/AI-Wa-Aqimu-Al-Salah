@@ -87,6 +87,7 @@ internal class ReaderBackup(private val isVerse: (String) -> Boolean) {
                 "edition" -> choice(value, editions)
                 "page" -> integer(value, 1L..604L)
                 "hide", "pronunciation", "zoomed", "colorReading", "colorOmissions", "speechDefaults" -> value as? Boolean
+                "reciter" -> choice(value, RecitationFiles.ids) ?: continue
                 "commentary" -> choice(value, setOf("easy", "short", "words"))
                 "lastWord", "shownThrough", "hintFrom" -> (value as? String)?.takeIf {
                     isVerse(it.substringBeforeLast(':')) && it.substringAfterLast(':').toIntOrNull() in 1..500

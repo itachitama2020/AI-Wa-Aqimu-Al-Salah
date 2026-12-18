@@ -71,12 +71,16 @@ module.exports=async page=>{
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&
       reader.querySelector('[data-token="'+marker(n-1)+'"]:not(.word-hidden)'),"isolated gap "+n);
    }
-   for(const [n,from] of [[17],[18],[19,17],[21,20]]){
-    speak("2:283",n,from);
+   for(const n of [19,19]){
+    speak("2:283",n);
     check(anchored(14) && !practiceWords.correct.has(marker(n)) &&
-      !reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"two-word gap bridged "+n);
+      reader.querySelector('[data-token="'+marker(n)+'"].word-hidden'),"isolated distant lock");
    }
-   for(const n of [16,18,20,22,24]){
+   speak("2:283",20);
+   check(anchored(20) && color(marker(19))==="right","recover after four missed words");
+   for(let n=15;n<=18;n++)check(!practiceWords.correct.has(marker(n)) && !color(marker(n)) &&
+      reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"reveal without credit "+n);
+   for(const n of [22,24]){
     speak("2:283",n);
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)),"isolated gap recovery "+n);
    }
@@ -113,7 +117,13 @@ module.exports=async page=>{
    speak("2:2",1);get("hide").click();get("hide").click();
    check(color("2:2:1")==="echo" && color("2:2:6")==="here","eye retained echo");
    speak("2:2",7);check(color("2:2:7")==="here","continue after toggle");
-   for(const key of ["2:3","2:4","2:5"]){
+   speak("2:3",5);
+   check(color("2:2:7")==="here" && !reader.querySelector(".word-hidden"),"visible pending lock");
+   speak("2:3",6);
+   check(color("2:3:6")==="here" && color("2:3:5")==="right" && !color("2:3:4") &&
+     !reader.querySelector(".word-hidden"),"visible recovery without false credit");
+   for(let n=7;n<=wordCount("2:3");n++)speak("2:3",n);
+   for(const key of ["2:4","2:5"]){
     for(let n=1;n<=wordCount(key);n++)speak(key,n);
    }
    await at(3);

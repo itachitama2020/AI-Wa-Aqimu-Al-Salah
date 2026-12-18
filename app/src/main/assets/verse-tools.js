@@ -77,7 +77,7 @@
     });
   }
   function mark(){
-    const activeKeys=play?[play.keys[play.index]]:selected;
+    const activeKeys=play ? (play.chapter?[]:[play.keys[play.index]]) : selected;
     const svg=reader.querySelector("svg");
     if(!svg)return;
     svg.querySelector(".selection-bands")?.remove();
@@ -370,7 +370,7 @@
   stopButton.onclick=stop;
   document.addEventListener("visibilitychange",()=>{if(document.hidden){stop();if(pendingImage!==null)dismiss();}});
   function playSheet(){
-    const box=card("تلاوة الآيات","playback-card");
+    const box=card("التلاوة","playback-card");
     if(listener!=="idle"){box.append(element("p","أوقف التسميع قبل تشغيل التلاوة."));return;}
     const scope=element("p",selected.length===1?verseLabel(selected[0]):"عدد الآيات المحدّدة · "+arabic(selected.length));
     scope.className="playback-scope";box.append(scope);
@@ -380,40 +380,84 @@
       for(const [value,name] of choices)select.add(new Option(name,String(value)));
       return select;
     }
-    const source=field("القارئ", recitationSources.map(([id,name])=>[id,name]));
+    const source=field("القارئ",[]);
+    const chapters=[...new Set(selected.map(k=>k.split(":")[0]))];
+    const verseScope=scope.textContent;
+    scope.setAttribute("role","status");
+    const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ أو رواية";
+    search.setAttribute("aria-label",search.placeholder);
+    source.parentElement.before(search);
+    function populate(){
+      source.replaceChildren();
+      for(const whole of [false,true]){
+        const group=element("optgroup");group.label=whole?"السورة كاملة من البداية":"الآيات المحددة";
+        for(const [id,label,,chapter] of recitationSources){
+          if(whole===chapter && matchesVoice(label,search.value))
+            group.append(new Option(label,id));
+        }
+        if(group.childElementCount)source.append(group);
+      }
+      // Never switch to a different recording just because the filter changed.
+      source.value=state.reciter;
+      if(source.selectedIndex<0){
+        const prompt=new Option(source.options.length?"اختر التلاوة":"لا توجد نتائج","");
+        prompt.disabled=true;source.prepend(prompt);source.value="";
+      }
+    }
+    populate();
     const count=field("تكرار التحديد",[[1,"مرة واحدة"],[2,"مرتان"],[3,"٣ مرات"],[5,"٥ مرات"],[-1,"عدد مخصّص"],[0,"بلا نهاية"]]);
     const custom=element("input");custom.type="number";custom.required=true;custom.inputMode="numeric";custom.min="1";custom.max="9999";custom.value="10";
     custom.hidden=true;custom.setAttribute("aria-label","عدد مرات التكرار");count.parentElement.after(custom);
     count.onchange=()=>{custom.hidden=count.value!=="-1";if(!custom.hidden){custom.focus();custom.select();}};
     const each=field("تكرار كل آية", [1,2,3,4,5,0].map(n=>[n,n?arabic(n):"بلا نهاية"]));
-    if(selected.length>1){
-      const hint=element("small","سيستمر تشغيل الآية الأولى حتى الإيقاف.");
-      hint.hidden=true;box.append(hint);each.onchange=()=>{hint.hidden=each.value!=="0";};
-    }
+    const hint=element("small","سيستمر تشغيل الآية الأولى حتى الإيقاف.");
+    hint.hidden=true;box.append(hint);
     const delay=field("الفاصل بالثواني",Array.from({length:11},(_,i)=>[i,arabic(i)]));
-    box.append(element("small","التشغيل عبر الإنترنت أو من الحفظ المتاح · EveryAyah.com"));
+    const detail=element("small");box.append(detail);
     const start=button("تشغيل",()=>{
       if(listener!=="idle" || document.hidden || !panel.hidden || !selected.length || window.exam?.capturing())return;
       const rounds=count.value==="-1"?Number(custom.value):Number(count.value);
       if(count.value==="-1" && (!Number.isInteger(rounds)||rounds<1||rounds>9999)){custom.focus();custom.reportValidity();return;}
       stop();
-      play={keys:selected.slice(),index:0,rounds,round:1,each:Number(each.value),repeat:1,delay:Number(delay.value),source:source.value};
+      const voice=voiceById.get(source.value);
+      if(!voice)return;
+      const chapter=voice[3];
+      play={keys:chapter?chapters.map(id=>id+":1"):selected.slice(),chapter,index:0,rounds,round:1,
+        each:chapter?1:Number(each.value),repeat:1,delay:chapter?0:Number(delay.value),source:source.value};
       dismiss();stopButton.hidden=false;playOne(play);
     },box,"primary");
     start.insertAdjacentHTML("afterbegin",'<svg aria-hidden="true" viewBox="0 0 24 24">'+icons.play+'</svg>');
+    function update(){
+      const voice=voiceById.get(source.value),whole=!!voice?.[3];
+      start.disabled=!voice;
+      scope.textContent=whole?chapters.map(id=>Quran.chapters[id]).join("، ")+" · من البداية كاملة":verseScope;
+      count.parentElement.firstChild.textContent=whole?(chapters.length>1?"تكرار السور":"تكرار السورة"):"تكرار التحديد";
+      each.parentElement.hidden=delay.parentElement.hidden=whole;
+      hint.hidden=whole||selected.length<2||each.value!=="0";
+      detail.textContent=voice?"عبر الإنترنت أو من التنزيلات · "+voice[4]:"";
+      start.lastChild.textContent=whole?(chapters.length>1?"تشغيل السور":"تشغيل السورة"):"تشغيل";
+    }
+    each.onchange=update;
+    source.onchange=()=>{
+      if(voiceById.has(source.value) && !commit({reciter:source.value}))source.value=state.reciter;
+      update();
+    };
+    search.oninput=()=>{populate();update();};
+    update();
   }
   function playOne(p){
     if(play!==p)return;
     if(listener!=="idle" || document.hidden || !panel.hidden || window.exam?.capturing())return stop();
     const key=p.keys[p.index];
-    stopButton.setAttribute("aria-label","إيقاف · "+verseLabel(key));
+    stopButton.setAttribute("aria-label","إيقاف · "+(p.chapter?Quran.chapters[key.split(":")[0]]:verseLabel(key)));
     stopButton.setAttribute("aria-busy","true");
     p.request=native("play",{key,source:p.source},(kind,text)=>{
       if(play!==p)return;
       stopButton.removeAttribute("aria-busy");
       if(kind==="playing"){mark();return;}
       if(kind==="ended"){
-        window.creditListening?.(key);
+        if(!p.chapter)window.creditListening?.(key);
+        else if(p.round===1 && p.source!=="tafsiraudio" && state.activity?.active)window.creditChapterListening?.(key.split(":")[0]);
         if(p.each && ++p.repeat>p.each){
           p.repeat=1;p.index++;
           if(p.index===p.keys.length){

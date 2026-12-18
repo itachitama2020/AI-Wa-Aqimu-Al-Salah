@@ -181,6 +181,25 @@ const server=createServer(async (req,res)=>{
    document.querySelector(".verse-card .primary").click();
    for(let i=0;i<60&&!get("stopVerse").hidden;i++)await new Promise(r=>setTimeout(r,10));
    check(get("stopVerse").hidden && calls.filter(c=>c.action==="play").map(c=>c.key).join()==="1:1,1:1,1:3,1:3,1:1,1:1,1:3,1:3","repeat order");
+   verseUI.open("1:1",140,250);more();tool("تشغيل وتكرار");
+   const playCard=document.querySelector(".playback-card"), choices=playCard.querySelectorAll("select");
+   const find=playCard.querySelector('input[type=search]');
+   find.value="حدر";find.dispatchEvent(new Event("input"));
+   check(choices[0].options.length===2 && playCard.querySelector(".primary").disabled,"search without implicit choice");
+   choices[0].value="hadr";choices[0].dispatchEvent(new Event("change"));
+   check(state.reciter==="hadr" && latest.reciter==="hadr" && normalize(latest).reciter==="hadr","remember hadr");
+   check(choices[2].parentElement.hidden && choices[3].parentElement.hidden &&
+      playCard.textContent.includes("من البداية"),"chapter scope");
+   playCard.querySelector(".primary").click();
+   check(!reader.querySelector(".selection-bands"),"untimed audio cannot highlight a verse");
+   await Promise.resolve();
+   check(calls.filter(c=>c.action==="play" && c.source==="hadr").map(c=>c.key).join()==="1:1","one track per chapter");
+   verseUI.open("1:3",140,250);tool("تشغيل وتكرار");
+   const again=document.querySelectorAll(".playback-card select");
+   check(again[0].value==="hadr" && normalize({reciter:"unknown"}).reciter==="afasy","restore audio selection");
+   again[0].value="salama";again[0].dispatchEvent(new Event("change"));
+   check(!again[2].parentElement.hidden && !again[3].parentElement.hidden,"verse controls restored");
+   verseUI.dismiss();
    Host.verseAction=(action,raw)=>{
      const {key,id}=JSON.parse(raw);
      if(action==="list")verseReply(id,"list","");
@@ -483,7 +502,7 @@ const server=createServer(async (req,res)=>{
  check(services.length===6,"separate settings actions");
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
  services[4].click();
- check(body.querySelectorAll(".content-card").length===3 && body.textContent.includes("ياسر سلامة"),"reciter catalog");
+ check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size>=90 && body.textContent.includes("الحدر الطبيعي"),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
  showDownloads(true);

@@ -34,7 +34,7 @@ const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
   sessionCue:"vibrate", replayMask:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
-  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy",
+  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"afasy",
   selection: null, marks: [], notes: {}, lists: {}, errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
@@ -77,6 +77,7 @@ function normalize(input) {
   result.pronunciation = input.speechDefaults === true && input.pronunciation === true;
   result.colorReading = input.colorReading === true;
   result.colorOmissions = input.colorOmissions === true;
+  if(recitationSources.some(([id])=>id===input.reciter))result.reciter=input.reciter;
   if (["easy","short","words"].includes(input.commentary)) result.commentary=input.commentary;
   result.selection = validKey(input.selection) ? input.selection : null;
   if (Array.isArray(input.marks)) result.marks = [...new Set(input.marks.filter(validKey))];

@@ -222,7 +222,7 @@ internal class VerseTools(
                 timeout?.cancel()
                 timeout = null
                 releasePlayer()
-                if (ok) reply(id,"ended") else reply(id,"failed","تعذّر تشغيل الآية. تحقّق من الإنترنت أو غيّر القارئ.")
+                if (ok) reply(id,"ended") else reply(id,"failed","تعذّر تشغيل التلاوة. تحقّق من الإنترنت أو غيّر القارئ.")
             }
         }
         timeout = ui.launch { delay(20_000L); finish(false) }

@@ -49,8 +49,8 @@ android {
         applicationId 'org.aqimu.tilawa'
         minSdk 26
         targetSdk 35
-        versionCode 33
-        versionName '0.8.11'
+        versionCode 34
+        versionName '0.8.12'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

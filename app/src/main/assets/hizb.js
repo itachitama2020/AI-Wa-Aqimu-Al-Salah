@@ -286,8 +286,11 @@ function titleStar(parent,key,x,y) {
     gap.setAttribute("fill","var(--paper)");
     parent.append(gap);
   }
-  rubPath(parent,"M0 -5 1.5 -3.5 H3.5 V-1.5 L5 0 3.5 1.5 V3.5 H1.5 L0 5 -1.5 3.5 H-3.5 V1.5 L-5 0 -3.5 -1.5 V-3.5 H-1.5Z",kind,"translate("+x+" "+y+")");
-  if(kind==="crowned")crown(parent,x,y,1.12);
+  // Fatiha uses a tighter viewBox than the other printed pages. Scale
+  // the ornament and its crown together, without changing the text.
+  const scale=key==="1:1" && !parent.dataset.heading ? .85 : 1;
+  rubPath(parent,"M0 -5 1.5 -3.5 H3.5 V-1.5 L5 0 3.5 1.5 V3.5 H1.5 L0 5 -1.5 3.5 H-3.5 V1.5 L-5 0 -3.5 -1.5 V-3.5 H-1.5Z",kind,"translate("+x+" "+y+") scale("+scale+")");
+  if(kind==="crowned")crown(parent,x,y,1.12*scale);
 }
 function printStars(svg,groups) {
   for(const [key,[polygon]] of groups){

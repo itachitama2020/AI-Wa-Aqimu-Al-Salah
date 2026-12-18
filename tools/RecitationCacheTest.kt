@@ -15,7 +15,24 @@ fun main() = runBlocking {
         val manifests = File("app/src/main/assets/reciters")
         val originals = RecitationFiles(root, { File(manifests, "$it.tsv").inputStream() }) { error("unexpected request") }
         val sources = mapOf("afasy" to "Alafasy_64kbps", "husary" to "Husary_64kbps", "salama" to "Yaser_Salamah_128kbps")
-        check(RecitationFiles.ids == sources.keys.toList())
+        check(RecitationFiles.ids.containsAll(sources.keys))
+        check(RecitationFiles.jobs.size == RecitationFiles.ids.size)
+        check(RecitationFiles.jobs[824] == "salama" && RecitationFiles.jobs[833] == "hadr")
+        check(originals.playback("hadr","97:1") == "https://archive.org/download/002_xxxx20220624/097.mp3")
+        check(originals.playback("california","33:1").endsWith("033%20AL%20A7ZAB.mp3"))
+        check(runCatching { originals.playback("hadr","97:2") }.isFailure)
+        val webCatalog = File("app/src/main/assets/downloads.js").readText().substringBefore("const voiceById")
+        val keys = File(manifests, "afasy.tsv").readLines().map { it.substringBefore('\t') }
+        for ((id, voice) in voiceIndex) {
+            check(webCatalog.contains("[\"$id\""))
+            if (voice.chapter) {
+                val urls = (1..114).map { originals.playback(id,"$it:1") }
+                check(urls.distinct().size == 114 && urls.all { it.startsWith("https://") && it.endsWith(".mp3") })
+            } else {
+                check(File(manifests,"$id.tsv").readLines().map { it.substringBefore('\t') } == keys)
+                check(originals.playback(id,"114:6").endsWith("/114006.mp3"))
+            }
+        }
         val rows = sources.map { (id, folder) ->
             val lines = File(manifests, "$id.tsv").readLines()
             check(lines.size == 6236)
@@ -94,6 +111,6 @@ fun main() = runBlocking {
         check(runCatching { cache.ensure("afasy","1:8") }.isFailure)
         check(!cache.stored("afasy","1:8"))
         check(root.walk().none { it.name.endsWith(".part") })
-        println("PASS 3x6236 recitations, streaming, digest, concurrent fetch, restart, cancellation, invalid content and retry")
+        println("PASS ${voiceIndex.size} recitations, streaming, digest, concurrent fetch, restart, cancellation, invalid content and retry")
     } finally { root.deleteRecursively() }
 }

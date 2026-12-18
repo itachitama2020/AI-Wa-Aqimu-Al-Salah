@@ -86,6 +86,9 @@ function anchor10(){
   resetWords("2:282");beginWordTracking(true);
   send(ref(10));verify(10);
 }
+// Two adjacent locks recover the reading context even across a long gap.
+anchor10();send(ref(17));verify(10);send(ref(18));verify(18);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:17","2:282:18"]);
 const lost=()=>engineEvent(JSON.stringify({type:"position",state:"lost"}));
 const relock=(n,start=n,per=0,confidence=.9)=>send(ref(n),ref(start),
   {relocated:{from:ref(80),to:ref(n)}},per,confidence);
@@ -99,7 +102,7 @@ for(const pause of [()=>{},lost,()=>beginWordTracking(true),()=>{back(4);lost();
   assert(!practiceWords.correct.has("2:282:11"));
   anchor10();pause();relock(14,12);verify(14);
   assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13","2:282:14"]);
-  anchor10();pause();relock(15,13);verify(10);
+  anchor10();pause();relock(15,13);verify(15);
   anchor10();pause();relock(12,8,.08,.94);verify(12);
   assert(!practiceWords.correct.has("2:282:11"));
   anchor10();expose("2:282:11");expose("2:282:12");pause();
@@ -138,7 +141,8 @@ for(const interrupt of [lost,()=>send(ref(13),ref(11),{hold:"start"}),
 }
 anchor10();send(ref(11),ref(11),{},.9,.01);verify(10);
 send(ref(11),ref(11),{relocated:{from:ref(5),to:ref(90)}},0);verify(10);
-send(ref(17),ref(11));send(ref(18),ref(11));verify(10);
+send(ref(17),ref(11));send(ref(18),ref(11));verify(18);
+anchor10();
 send(ref(11));verify(11);
 // Reproduce the two locks on Ya-Sin 36:5:1 from the recorded tracker trace.
 const y=(ayah,word)=>({surah:36,ayah,word});
@@ -157,7 +161,9 @@ for(const n of [11,12]){
   practiceWords.hints.add(t);expose(t);
 }
 send(ref(15),ref(15),{},0);verify(10);
-send(ref(16),ref(15),{},0);verify(10);
+send(ref(16),ref(15),{},0);verify(16);
+assert(!practiceWords.correct.has("2:282:13"));
+anchor10();expose("2:282:12");
 assert.equal(state.shownThrough,"2:282:12");
 send(ref(13),ref(13),{},0);verify(13);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13"]);
@@ -181,8 +187,8 @@ send(ref(5),ref(5),{},0);verify(13);
 assert(!practiceWords.correct.has("2:282:5"));
 anchor10();send(ref(12));send(ref(13));verify(13);
 assert(!practiceWords.correct.has("2:282:11"));
-anchor10();send(ref(14),ref(13),{},0);verify(10);
-assert.deepEqual([...practiceWords.correct],["2:282:10"]);
+anchor10();send(ref(14),ref(13),{},0);verify(14);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13","2:282:14"]);
 // One strong word beyond a single omission moves the marker immediately.
 for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9]]){
   anchor10();send(ref(12),ref(12),{},per,confidence);verify(12);
@@ -201,27 +207,49 @@ for(let n=12;n<=126;n+=2){
 assert.equal(practiceWords.correct.size,59);
 send(ref(65),ref(65),{},0);verify(126);
 assert(practiceWords.correct.has("2:282:65") && !practiceWords.correct.has("2:282:67"));
-// Two consecutive misses stop advancement, even after two strong packets,
-// an exact later chunk, a repeat, or a new gap after accepted single skips.
+// An isolated or duplicated endpoint never suffices. A matching pair does.
 for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9],[.08,.75]]){
   anchor10();
   send(ref(13),ref(13),{},per,confidence);verify(10);
-  send(ref(13),ref(13),{},0);verify(10);
-  send(ref(14),ref(14),{},0);verify(10);
-  send(ref(15),ref(13),{},0);verify(10);
-  assert.deepEqual([...practiceWords.correct],["2:282:10"]);
-  send(ref(12),ref(12),{},0);verify(12);
-  send(ref(14),ref(14),{},0);verify(14);
+  send(ref(13),ref(13),{},per,confidence);verify(10);
+  send(ref(14),ref(14),{},per,confidence);verify(14);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13","2:282:14"]);
   send(ref(17),ref(17),{},0);verify(14);
 }
+for(const n of [13,17,30,76,125]){
+  anchor10();lost();relock(n);verify(10);relock(n+1);verify(n+1);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:"+n,"2:282:"+(n+1)]);
+  anchor10();beginWordTracking(true);send(ref(n+1),ref(n),{},0);verify(n+1);
+  assert.equal(practiceWords.correct.size,3);
+}
+for(const interrupt of [lost,()=>beginWordTracking(true),()=>send(ref(17),ref(17),{hold:true}),
+    ()=>send(ref(17),ref(17),{state:"ambiguous"}),()=>send(ref(17),ref(17),{},.5,.2),
+    ()=>engineEvent(JSON.stringify({type:"position",withdrawn:[ref(17)]}))]){
+  anchor10();send(ref(17));interrupt();send(ref(18));verify(10);
+}
+anchor10();send(ref(17));send(ref(19));verify(10);send(ref(20));verify(20);
+anchor10();send(ref(17),ref(17),{timeMs:52});send(ref(18),ref(18),{timeMs:52});verify(10);
+anchor10();send(ref(17));send(ref(18),ref(18),{expected:ref(80)});verify(10);
+anchor10();send(ref(17),ref(17),{timeMs:52});send(ref(18),ref(18),{timeMs:40});
+send(ref(19),ref(19),{timeMs:45});verify(10);
+send(ref(18),ref(18),{timeMs:60});verify(18);
+resetWords("2:282");beginWordTracking(true);send(ref(10),ref(10),{timeMs:500});
+send(ref(17),ref(17),{timeMs:100});send(ref(18),ref(18),{timeMs:200});verify(10);
+send(ref(18),ref(17),{timeMs:499},0);verify(10);
+beginWordTracking(true);send(ref(18),ref(17),{timeMs:50},0);verify(18);
+anchor10();send(ref(18),ref(17),{relocated:{from:ref(9),to:ref(75)}},0);verify(10);
+anchor10();back(3);send(ref(17),ref(3));send(ref(18),ref(4));verify(18);
+assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:17","2:282:18"]);
 anchor10();send(ref(12));send(ref(15),ref(13),{},0);verify(15);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13","2:282:14","2:282:15"]);
-anchor10();send(ref(13));send(ref(16),ref(14),{},0);verify(10);
+anchor10();send(ref(13));send(ref(16),ref(14),{},0);verify(16);
+assert(practiceWords.correct.has("2:282:13"));
 anchor10();send(ref(12));verify(12);send(ref(14));verify(14);send(ref(15));verify(15);
 anchor10();send(ref(12));send(ref(12),ref(12),{},0);verify(12);
 send(ref(14));send(ref(15));verify(15);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:14","2:282:15"]);
-anchor10();send(ref(125),ref(20),{},0);verify(10);
+anchor10();send(ref(125),ref(20),{},0);verify(125);
+assert.equal(practiceWords.correct.size,107);anchor10();
 send(ref(125),ref(12),{},0);verify(125);
 assert.equal(practiceWords.correct.size,115);
 assert(!practiceWords.correct.has("2:282:11"));
@@ -251,10 +279,14 @@ atEnd();send(opener,opener,{},0);assert.equal(state.lastWord,"2:283:1");
 atEnd();send(second,second,{},0);assert.equal(state.lastWord,"2:283:2");
 assert(!practiceWords.correct.has("2:283:1"));
 atEnd();send(ref(4,283),ref(3,283),{},0);
-assert.equal(state.lastWord,"2:282:"+last);
+assert.equal(state.lastWord,"2:283:4");
+assert.deepEqual([...practiceWords.correct],["2:282:"+last,"2:283:3","2:283:4"]);
+state.page=1;anchor10();send(ref(last));verify(10);send(opener);
+assert.equal(state.lastWord,"2:283:1");assert.equal(state.page,2);
 state.page=1;resetWords("2:282");beginWordTracking(true);
 send(ref(last-1));send(second,second,{},0);verify(last-1);
-send(ref(4,283),second,{},0);verify(last-1);
+send(ref(4,283),second,{},0);assert.equal(state.lastWord,"2:283:4");
+state.page=1;resetWords("2:282");beginWordTracking(true);send(ref(last-1));
 send(second,opener,{},0);assert.equal(state.lastWord,"2:283:2");
 assert(!practiceWords.correct.has("2:282:"+last) && practiceWords.correct.has("2:283:1"));
 atEnd();send(opener,opener,{},null,.47);send(second,second,{hold:true});send(second,second,{},null,.47);

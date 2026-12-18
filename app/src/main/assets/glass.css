@@ -297,16 +297,16 @@ body[data-ui=calm] .verse-card:is(.commentary-card,.playback-card){--card:#f3f4e
 .playback-card .playback-scope{font-size:.91rem;margin:0 0 10px;color:var(--accent)}
 .playback-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .playback-fields label{margin:0;min-width:0;color:var(--ink);font-size:.9rem;font-weight:600}
-.playback-fields :is(label:first-child,label:nth-child(2),input){grid-column:1/-1}
+.playback-fields :is(label:nth-child(2),label:nth-child(3),input){grid-column:1/-1}
 .playback-fields :is(select,input){width:100%;margin-top:3px;min-height:48px;padding-inline:8px}
-.playback-card>small[hidden]{display:none}
+.playback-card>small[hidden],.playback-fields [hidden],.content-card[hidden]{display:none}
 .verse-card.playback-card button.primary{
   display:flex;justify-content:center;align-items:center;gap:10px;border:none;border-radius:28px;
   background:var(--glass);color:var(--pearl);font-weight:700
 }
 .playback-card .primary svg{width:18px;height:18px;margin:0;color:var(--leaf)}
 @media(min-width:460px){
-  .playback-fields :is(label:first-child,label:nth-child(2)){grid-column:auto}
+  .playback-fields :is(label:nth-child(2),label:nth-child(3)){grid-column:auto}
 }
 @media(max-height:440px){
   .verse-card.commentary-card{max-height:calc(100vh - 16px)}
