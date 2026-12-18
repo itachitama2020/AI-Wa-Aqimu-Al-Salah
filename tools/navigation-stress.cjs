@@ -56,7 +56,9 @@ module.exports=async page=>{
       }
       const stats=values=>{
         values.sort((a,b)=>a-b);
-        return [0.5,0.95,1].map(f=>+values[Math.ceil(f*values.length)-1].toFixed(2));
+        const [median,p95,p99,max]=[0.5,0.95,0.99,1].map(f=>+values[Math.ceil(f*values.length)-1].toFixed(2));
+        const mean=+(values.reduce((sum,x)=>sum+x,0)/values.length).toFixed(2);
+        return {mean,median,p95,p99,max};
       };
       for(const [name,values] of Object.entries(samples)){
         totals.push(...values);samples[name]=stats(values);

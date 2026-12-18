@@ -31,11 +31,12 @@ private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
 private const val DRIVE_BASE = "https://www.googleapis.com"
 private const val CONSENT = 22
 
-class Backups(
+internal class Backups(
     private val activity: Activity,
     private val ui: CoroutineScope,
-    private val message: (String) -> Unit,
+    private val report: (Int, String) -> Unit,
     private val restored: (String, () -> Unit) -> Unit,
+    private val currentVisit: () -> PanelOwner.Visit,
     savedState: Bundle? = null,
     private val changed: () -> Unit = {}
 ) {
@@ -46,6 +47,21 @@ class Backups(
     private var cloudAction = savedState?.getString("backup.cloudConsent")
         ?.takeIf { it == "upload" || it == "download" || it == "auto" }
     private var awaitingConsent = cloudAction != null
+    private var origin: PanelOwner.Visit? = null
+    private var dialog: AlertDialog? = null
+    private fun ownsPanel() = !activity.isFinishing && !activity.isDestroyed && origin?.invoke() == true
+    fun dismissStaleDialog() {
+        if (!ownsPanel()) dialog?.dismiss()
+    }
+    private fun message(text: String) {
+        val visit = origin ?: return
+        if (ownsPanel()) report(visit.revision, text)
+    }
+    private fun abandonConsent() {
+        awaitingConsent = false
+        cloudAction = null
+        finishTransfer()
+    }
     val inProgress: Boolean get() = busy || cloudAction != null
     private val archive = readerArchive(activity)
 
@@ -87,9 +103,10 @@ class Backups(
         read(), ReaderJobs.updateMode(activity), if (auto) "auto" else ReaderJobs.backupMode(activity)
     )
 
-    fun run(action: String) {
+    fun run(action: String, visit: PanelOwner.Visit) {
+        if (!visit() && action != "manual") return
         if (inProgress) {
-            message("انتظر حتى تكتمل العملية الحالية.")
+            if (visit()) report(visit.revision, "انتظر حتى تكتمل العملية الحالية.")
             changed()
             return
         }
@@ -99,6 +116,7 @@ class Backups(
                 changed()
             }
             "upload", "download", "auto" -> {
+                origin = visit
                 cloudAction = action
                 val scope = Scope(DRIVE_SCOPE)
                 val request = AuthorizationRequest.builder()
@@ -114,22 +132,21 @@ class Backups(
     }
 
     fun result(code: Int, result: Int, data: Intent?) {
-        if (code != CONSENT || cloudAction == null) return
+        if (code != CONSENT || cloudAction == null || !awaitingConsent) return
+        // Only restored system consent has no originating in-memory visit.
+        if (origin == null) origin = currentVisit()
         awaitingConsent = false
-        if (result != Activity.RESULT_OK) {
-            cloudAction = null
-            changed()
-            return
-        }
+        if (result != Activity.RESULT_OK || !ownsPanel()) return abandonConsent()
         runCatching { Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data) }
             .onSuccess(::authorize).onFailure { authFailed() }
     }
 
     private fun authorize(result: AuthorizationResult) {
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (!ownsPanel()) return abandonConsent()
         val action = cloudAction ?: return
         val pending = result.pendingIntent
         if (pending != null) {
+            if (!activity.hasWindowFocus()) return abandonConsent()
             awaitingConsent = true
             runCatching { activity.startIntentSenderForResult(pending.intentSender, CONSENT, null, 0, 0, 0) }
                 .onFailure { authFailed() }
@@ -157,6 +174,7 @@ class Backups(
             var showing = false
             try {
                 val snapshots = withContext(Dispatchers.IO) { drive.snapshots() }
+                if (!ownsPanel() || !activity.hasWindowFocus()) return@launch
                 if (snapshots.isEmpty()) {
                     message("لا توجد نسخة لهذا التطبيق على Drive.")
                     return@launch
@@ -172,15 +190,18 @@ class Backups(
                     .setNegativeButton("إلغاء", null)
                     .create()
                 dialog.setOnDismissListener {
+                    this@Backups.dialog = null
                     busy = false
-                    chosen?.let { snapshot ->
+                    chosen?.takeIf { ownsPanel() }?.let { snapshot ->
                         transfer {
                             val sourceOwner = if (ReaderJobs.cloudOwner(activity) == null) null else drive.owner()
                             RestoreCandidate(archive.unpack(drive.download(snapshot.id)), sourceOwner)
                         }
                     } ?: changed()
                 }
+                if (!ownsPanel()) return@launch
                 dialog.show()
+                this@Backups.dialog = dialog
                 showing = true
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -194,7 +215,7 @@ class Backups(
     }
 
     private fun authFailed() {
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (!ownsPanel()) return abandonConsent()
         awaitingConsent = false
         cloudAction = null
         val error = "تعذر تفويض Google Drive. تحقق من الحساب وصلاحية التطبيق."
@@ -214,7 +235,7 @@ class Backups(
                 val value = withContext(Dispatchers.IO) { action() }
                 if (value == null) {
                     message("تم حفظ النسخة الاحتياطية.")
-                } else {
+                } else if (ownsPanel() && activity.hasWindowFocus()) {
                     confirmRestore(value)
                     awaitingChoice = true
                 }
@@ -241,11 +262,17 @@ class Backups(
             .setMessage("ستُستبدل الإعدادات وبيانات القراءة الموجودة في الملف بما فيها وضع التحديث. تبقى الحقول الغائبة كما هي. لن يُفعّل النسخ التلقائي من ملف، وسيتوقف إذا كان حساب الاستعادة مختلفًا عن حساب النسخ.")
             .setNegativeButton("إلغاء", null)
             .setPositiveButton("استعادة") { _, _ ->
-                confirmed = true
-                restore(imported)
+                if (ownsPanel()) {
+                    confirmed = true
+                    restore(imported)
+                }
             }.create()
-        dialog.setOnDismissListener { if (!confirmed) finishTransfer() }
+        dialog.setOnDismissListener {
+            this@Backups.dialog = null
+            if (!confirmed) finishTransfer()
+        }
         dialog.show()
+        this.dialog = dialog
     }
 
     private fun restore(candidate: RestoreCandidate) {

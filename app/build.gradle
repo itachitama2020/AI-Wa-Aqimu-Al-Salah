@@ -52,6 +52,16 @@ def stageAssets = tasks.register('stageReaderAssets', Sync) {
 }
 android.sourceSets.main.assets.setSrcDirs([readerAssets])
 tasks.named('preBuild').configure { dependsOn stageAssets }
+// Developer checks only. APK builds for distribution and Gradle verification
+// must not silently skip the contract and reader logic tests.
+def engineeringCheck = tasks.register('engineeringCheck', Exec) {
+    group = 'verification'
+    workingDir rootProject.projectDir
+    commandLine 'node', 'tools/engineering-check.cjs'
+}
+tasks.matching { it.name in ['check', 'preReleaseBuild'] }.configureEach {
+    dependsOn engineeringCheck
+}
 android {
     namespace 'org.aqimu.tilawa'
     compileSdk 36

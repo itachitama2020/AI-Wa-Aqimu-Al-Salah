@@ -44,10 +44,27 @@ class MainActivity : Activity() {
     private fun screenInteractive() = getSystemService(PowerManager::class.java)?.isInteractive != false
     private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
     @Volatile private var updateAction: Job? = null
-    @Volatile private var watchingUpdates = false
+    private val updates = PanelOwner()
+    private val sharing = PanelOwner()
+    private val backupPanel = PanelOwner()
+    private var updateChoice: Job? = null
+    private var shareAction: Job? = null
+    private var requestingNotifications = false
     internal fun notifyDownload() {
-        if (watchingUpdates && pageLoaded && !closing && UpdateTransfer.foreground === this)
+        if (updates.visible && pageLoaded && !closing && UpdateTransfer.foreground === this)
             evaluate("window.downloadChanged?.()")
+    }
+
+    internal fun requestDownloadNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !canOfferUpdate() ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        requestingNotifications = true
+        try {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 78)
+        } catch (_: RuntimeException) {
+            requestingNotifications = false
+            notifyDownload()
+        }
     }
 
     override fun onResume() {
@@ -78,14 +95,16 @@ class MainActivity : Activity() {
 
     internal fun canOfferUpdate() = started && !closing && !isFinishing && !isDestroyed &&
         UpdateTransfer.foreground === this && hasWindowFocus() && pageLoaded && !backups.inProgress &&
-        stop == null && permissionAction == null && startJob?.isCompleted != false &&
+        !requestingNotifications && stop == null && permissionAction == null && startJob?.isCompleted != false &&
         finishJob?.isCompleted != false
 
     internal fun offerUpdate() {
         if (!canOfferUpdate() || updateAction?.isActive == true || UpdateTransfer.busy) return
         if (ReaderJobs.pendingInstall(this))
-            updateAction = ReaderJobs.action(this, "install", "", ui, ::message).also {
-                it.invokeOnCompletion { runOnUiThread { notifyDownload() } }
+            updates.capture().let { visit ->
+                updateAction = ReaderJobs.action(this, "install", "", ui, panelReporter(visit), visit).also {
+                    it.invokeOnCompletion { runOnUiThread { notifyDownload() } }
+                }
             }
     }
 
@@ -108,7 +127,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         window.statusBarColor = Color.rgb(18, 44, 39)
         window.navigationBarColor = window.statusBarColor
-        backups = Backups(this, ui, ::message, ::loadState, state) {
+        backups = Backups(this, ui, ::panelMessage, ::loadState, backupPanel::capture, state) {
             evaluate("window.backupChanged?.()")
             if (!closing) web.post { offerUpdate() }
         }
@@ -185,6 +204,13 @@ class MainActivity : Activity() {
         if (!closing) web.evaluateJavascript(expression, null)
     }
     private fun readerError(value: String) { evaluate("readerError(${JSONObject.quote(value)})") }
+    private fun panelMessage(revision: Int, value: String) {
+        evaluate("window.panelNotice?.($revision,${JSONObject.quote(value)})")
+    }
+    private fun panelReporter(visit: PanelOwner.Visit?): (String) -> Unit = { value ->
+        if (visit == null) message(value)
+        else if (visit()) panelMessage(visit.revision, value)
+    }
     private fun message(value: String) { evaluate("notice(${JSONObject.quote(value)})") }
     private fun loadState(value: String, done: () -> Unit) {
         if (closing) done()
@@ -226,21 +252,55 @@ class MainActivity : Activity() {
                 web.keepScreenOn = started && enabled
             }
         }
-        @JavascriptInterface fun options(): String = ReaderJobs.options(this@MainActivity)
-        @JavascriptInterface fun watchUpdates(enabled: Boolean) { watchingUpdates = enabled }
-        @JavascriptInterface fun downloadState(): String = UpdateTransfer.state(this@MainActivity, updateAction?.isActive == true)
+        @JavascriptInterface fun options(): String = try {
+            ReaderJobs.options(this@MainActivity)
+        } catch (failure: Exception) {
+            android.util.Log.w("ReaderBridge", "Options unavailable: ${failure.javaClass.simpleName}")
+            """{"readFailed":true}"""
+        }
+        @JavascriptInterface fun watchBackups(enabled: Boolean, revision: Int) {
+            backupPanel.watch(enabled, revision)
+            if (!enabled) runOnUiThread { backups.dismissStaleDialog() }
+        }
+        @JavascriptInterface fun watchUpdates(enabled: Boolean, revision: Int) = updates.watch(enabled, revision)
+        @JavascriptInterface fun watchSharing(enabled: Boolean, revision: Int) {
+            sharing.watch(enabled, revision)
+            if (!enabled) runOnUiThread { shareAction?.cancel() }
+        }
+        @JavascriptInterface fun downloadState(): String = try {
+            UpdateTransfer.state(this@MainActivity, updateAction?.isActive == true)
+        } catch (failure: Exception) {
+            android.util.Log.w("ReaderBridge", "Update status unavailable: ${failure.javaClass.simpleName}")
+            JSONObject().put("checking", updateAction?.isActive == true || UpdateTransfer.busy)
+                .put("failed", true).put("reason", "تعذّر قراءة حالة التحديث.").toString()
+        }
         @JavascriptInterface fun service(action: String, value: String) {
+            if (action == "backup" && value in listOf("manual", "auto")) {
+                backup(value)
+                return
+            }
+            val current = when (action) {
+                "apk", "link" -> sharing.capture()
+                "check", "install", "update", "notifications" -> updates.capture()
+                else -> null
+            }
             runOnUiThread {
                 if (started && !closing) {
-                    if (action == "backup" && value in listOf("manual", "auto")) backup(value)
-                    else if (action == "check" || action == "install") {
+                    fun launchAction() = ReaderJobs.action(this@MainActivity, action, value, ui, panelReporter(current), current)
+                    if (action == "check" || action == "install") {
                         if (updateAction?.isActive != true) {
-                            updateAction = ReaderJobs.action(this@MainActivity, action, value, ui, ::message).also {
+                            // Explicit downloads outlive their originating panel.
+                            updateAction = launchAction().also {
                                 it.invokeOnCompletion { runOnUiThread { notifyDownload() } }
                             }
                         }
-                    }
-                    else ReaderJobs.action(this@MainActivity, action, value, ui, ::message)
+                    } else if (action == "update") {
+                        updateChoice?.cancel()
+                        updateChoice = launchAction()
+                    } else if (action == "apk") {
+                        if (shareAction?.isActive != true && current?.invoke() == true)
+                            shareAction = launchAction()
+                    } else launchAction()
                 }
             }
         }
@@ -266,13 +326,14 @@ class MainActivity : Activity() {
         @JavascriptInterface fun initial(): String = backups.read()
         @JavascriptInterface fun save(value: String): Boolean = backups.save(value)
         @JavascriptInterface fun backup(action: String) {
+            val visit = backupPanel.capture()
             runOnUiThread {
-                if (!started || closing) return@runOnUiThread
+                if (!started || closing || (!visit() && action != "manual")) return@runOnUiThread
                 if (startJob?.isCompleted == false || stop != null || finishJob?.isCompleted == false ||
                     permissionAction != null) {
                     evaluate("window.backupChanged?.()")
-                    message("أوقف التسميع قبل استخدام النسخ الاحتياطي.")
-                } else backups.run(action)
+                    panelMessage(visit.revision, "أوقف التسميع قبل استخدام النسخ الاحتياطي.")
+                } else backups.run(action, visit)
             }
         }
 
@@ -334,6 +395,9 @@ class MainActivity : Activity() {
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam)
+                } else if (requestingNotifications) {
+                    evaluate("listenState('idle')")
+                    readerError("أكمل طلب إذن الإشعارات ثم أعد تشغيل التسميع.")
                 } else {
                     permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam) }
                     try {
@@ -397,7 +461,7 @@ class MainActivity : Activity() {
         recordings.stopPlayback()
         verseTools.stop()
         evaluate("listenState('loading')")
-        message("تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.")
+        if (exam) evaluate("window.exam?.message('تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.')")
         startJob = ui.launch {
             try {
                 val active = readyEngine()
@@ -453,7 +517,9 @@ class MainActivity : Activity() {
                         }
                     }
                     evaluate("listenState('active')")
-                    message("التسميع يعمل. سيُحفظ التسجيل على جهازك.")
+                    // listenState renders the session's own controls. A global
+                    // banner here could move controls on an unrelated panel
+                    // after model startup, and temporary tests store no audio.
                 } catch (failure: Exception) {
                     collect.cancel()
                     session.dispose()
@@ -532,6 +598,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         closing = true
+        backupPanel.watch(false)
+        backups.dismissStaleDialog()
         preparing?.cancel()
         verseTools.close()
         finishSession()
@@ -547,7 +615,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code == 78) notifyDownload()
+        if (code == 78) {
+            requestingNotifications = false
+            notifyDownload()
+            offerUpdate()
+        }
         if (code != 1 || permissionAction == null) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (started) runPermissionAction()

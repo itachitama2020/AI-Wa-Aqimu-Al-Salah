@@ -4,7 +4,6 @@ import android.app.*
 import android.app.job.*
 import android.content.*
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -73,8 +72,16 @@ class ReaderJobs : JobService() {
         private fun cloud(c: Context) = c.getSharedPreferences("drive", Context.MODE_PRIVATE)
         fun cloudOwner(c: Context) = cloud(c).getString("owner", null)
         fun backupMode(c: Context) = if (cloudOwner(c) == null) "manual" else "auto"
-        fun options(c: Context): String = JSONObject(prefs(c).all)
-            .put("version",installed(c).versionName)
+        // An installed app's version is stable for this process. The synchronous
+        // WebView bridge only needs the name, never a certificate or a copy of
+        // the whole preferences map (which can include an update descriptor).
+        @Volatile private var versionName: String? = null
+        private fun installedVersion(c: Context) = versionName ?:
+            checkNotNull(c.packageManager.getPackageInfo(c.packageName, 0).versionName).also { versionName = it }
+        fun options(c: Context): String = JSONObject()
+            .put("audioNotice", prefs(c).getBoolean("audioNotice", false))
+            .put("update", updateMode(c))
+            .put("version", installedVersion(c))
             .put("backup", backupMode(c))
             .put("last", cloud(c).getLong("last", 0L))
             .put("backupError", cloud(c).getString("error", ""))
@@ -156,18 +163,20 @@ class ReaderJobs : JobService() {
         private fun folder(c: Context) = File(c.cacheDir,"application").apply { mkdirs() }
         private fun uri(c: Context,file: File) = FileProvider.getUriForFile(c,c.packageName+".backup",file)
 
-        fun action(a: Activity, key: String, value: String, scope: CoroutineScope, say: (String)->Unit): Job =
+        fun action(a: MainActivity, key: String, value: String, scope: CoroutineScope,
+                   report: (String)->Unit, current: (() -> Boolean)? = null): Job =
             scope.launch {
+                fun visible() = current?.invoke() != false && !a.isFinishing && !a.isDestroyed
+                fun say(message: String) { if (visible()) report(message) }
                 try {
                     when(key) {
                         "audioNotice" -> prefs(a).edit().putBoolean("audioNotice",true).apply()
                         "update" -> {
-                            require(value=="manual" || value=="auto" || (key=="update" && value=="notify"))
+                            require(value=="manual" || value=="auto" || value=="notify")
                             prefs(a).edit().putString(key,value).apply()
                             withContext(Dispatchers.IO) { schedule(a,key) }
-                            if (key=="update" && value!="manual" && Build.VERSION.SDK_INT>=33 &&
-                                a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
-                                a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)
+                            if (!visible() || updateMode(a) != value) return@launch
+                            if (value!="manual") a.requestDownloadNotifications()
                             say("تم حفظ الخيار.")
                         }
                         "link","apk" -> {
@@ -178,15 +187,15 @@ class ReaderJobs : JobService() {
                                 val apk = withContext(Dispatchers.IO) {
                                     val target = File(folder(a), "installed-" + installed(a).versionCode + ".apk")
                                     val source = File(a.applicationInfo.sourceDir)
-                                    if (target.length()!=source.length()) source.copyTo(target,true)
-                                    target
+                                    ApkShare.prepare(source, target)
                                 }
                                 share.setType(MIME).putExtra(Intent.EXTRA_STREAM,uri(a,apk)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            a.startActivity(Intent.createChooser(share,"مشاركة التطبيق"))
+                            if (visible() && a.hasWindowFocus())
+                                a.startActivity(Intent.createChooser(share,"مشاركة التطبيق"))
                         }
-                        "install" -> install(a, say)
-                        "notifications" -> a.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        "install" -> install(a, ::say)
+                        "notifications" -> if (visible() && a.hasWindowFocus()) a.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, a.packageName))
                         "check" -> {
                             if (UpdateTransfer.busy) { say("التنزيل مستمر في الخلفية."); return@launch }
@@ -208,13 +217,11 @@ class ReaderJobs : JobService() {
                                 say("عُد إلى شاشة التحديثات واضغط التنزيل للمتابعة.")
                                 return@launch
                             }
-                            if (ready(a) == release) { install(a, say); return@launch }
+                            if (ready(a) == release) { install(a, ::say); return@launch }
                             a.startForegroundService(Intent(a,UpdateService::class.java)
                                 .putExtra("release",release.pack()))
                             say("بدأ تنزيل التحديث في الخلفية.")
-                            if (Build.VERSION.SDK_INT >= 33 &&
-                                a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
-                                a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"),78)
+                            if (visible()) a.requestDownloadNotifications()
                         }
                     }
                 } catch (e: Exception) {
@@ -257,7 +264,7 @@ class ReaderJobs : JobService() {
         private fun target(c: Context, r: Release) = File(folder(c), "update-" + r.digest.removePrefix("sha256:") + ".apk")
 
         private fun newer(c: Context, tag: String): Boolean {
-            val current = installed(c).versionName!!.split(".").map(String::toInt)
+            val current = installedVersion(c).split(".").map(String::toInt)
             val version = tag.drop(1).split(".").map { it.toIntOrNull() ?: return false }
             val first = version.indices.firstOrNull { version[it] != current[it] } ?: return false
             return version[first] > current[first]

@@ -33,6 +33,8 @@ const server=createServer(async (req,res)=>{
    assert.deepEqual(errors,[]);
    return;
  }
+ await require('./nav-regression.cjs')(page);
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./follow-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./reader-regression-test.cjs')(page);

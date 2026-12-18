@@ -276,31 +276,55 @@ function row() {
   const node = element("div"); node.className = "row"; body.append(node); return node;
 }
 let readerFocus,previewTimer;
-// A delayed WebView tap must belong to the same view in which it began.
+// WebView can hit-test a tap again on release. An async notice appearing
+// or expiring moves buttons even within one screen. Require the same
+// control (including its icon or label), not just the same screen.
 // Keyboard and accessibility activations do not have a physical pointer.
-let panelRevision=0,pressedView=null;
+let pressedView=null, panelVisit=0;
+window.panelNotice=(revision,text)=>{
+  if(revision===panelVisit && !panel.hidden)notice(text);
+};
+function tapControl(target){
+  const control=target.closest?.("button,label,input,select,textarea,a,[role=button],[data-word-verse]");
+  return control?.control || control;
+}
+function invalidatePress(){
+  if(pressedView){pressedView.control=null;pressedView.cancelled=true;}
+}
 document.addEventListener("pointerdown",event=>{
-  if(event.isPrimary)pressedView={revision:panelRevision,id:event.pointerId};
+  if(event.isPrimary)pressedView={id:event.pointerId,control:tapControl(event.target)};
+},true);
+document.addEventListener("pointercancel",event=>{
+  if(pressedView?.id===event.pointerId)invalidatePress();
 },true);
 document.addEventListener("click",event=>{
   const down=pressedView;
   if(!down || !event.detail || event.pointerId===-1)return;
   if(event.pointerId!=null && event.pointerId!==down.id)return;
   pressedView=null;
-  if(down.revision!==panelRevision){
+  if(down.cancelled || down.control!==tapControl(event.target)){
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 },true);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)panelRevision++;});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidatePress();});
 function leavePanel(){
-  panelRevision++;
+  ++panelVisit;
+  invalidatePress();
+  if(panel.dataset.backups){
+    delete panel.dataset.backups;
+    host?.watchBackups?.(false,panelVisit);
+  }
   // Detach the long index before a focused tab loses its navigator styles.
   if(panel.classList.contains("navigator"))body.querySelector(".picker")?.remove();
   window.cancelGoals?.();
   if(window.downloadChanged){
-    host?.watchUpdates?.(false);
+    host?.watchUpdates?.(false,panelVisit);
     delete window.downloadChanged;
+  }
+  if(panel.dataset.sharing){
+    delete panel.dataset.sharing;
+    host?.watchSharing?.(false,panelVisit);
   }
   delete window.backupChanged;
   delete window.refreshRecordings;
@@ -912,16 +936,25 @@ function modeSwitch(label,auto,change){
   draw(auto);body.append(group);
   return draw;
 }
+function settingsRetry(retry) {
+  const error=element("p","تعذّر قراءة الخيارات المحفوظة.");
+  error.setAttribute("role","alert");
+  body.append(error);
+  button("إعادة المحاولة",retry,row());
+}
 function showBackups() {
   openPanel("النسخ الاحتياطي والاستعادة", showSettings,true);
+  panel.dataset.backups="true";
+  host?.watchBackups?.(true,panelVisit);
   const actions=row();
   button("حفظ",()=>backup("upload"),actions,"primary");
   button("استعادة",()=>backup("download"),actions);
   const prefs=parse(host?.options?.());
+  if(prefs.readFailed)return settingsRetry(showBackups);
   const draw=modeSwitch("طريقة النسخ",prefs.backup==="auto",value=>{
-    if(listener!=="idle"){draw(parse(host?.options?.()).backup==="auto");notice("أوقف التسميع أولًا.");return;}
+    if(listener!=="idle"){window.backupChanged();notice("أوقف التسميع أولًا.");return;}
     if(value && (!stateReadable || !flushReaderSave())){
-      draw(parse(host?.options?.()).backup==="auto");
+      window.backupChanged();
       notice("تعذّر حفظ آخر التغييرات. أعد المحاولة بعد معالجة مشكلة الحفظ.");
       return;
     }
@@ -931,6 +964,11 @@ function showBackups() {
   const error=element("p");error.setAttribute("role","alert");
   body.append(date,error,element("p","تُحفظ الإعدادات وموضع القراءة والقوائم والملاحظات في Google Drive. عند تغيّر البيانات يُجدول النسخ التلقائي كل ١٥ دقيقة. قد يؤخّره أندرويد. لا يشمل التسجيلات أو النموذج."));
   function drawBackup(info){
+    if(info.readFailed){
+      delete window.backupChanged;
+      body.replaceChildren(actions);
+      return settingsRetry(showBackups);
+    }
     draw(info.backup==="auto");lastBackup(info.last);
     error.textContent=info.backupError||"";error.hidden=!error.textContent;
   }
@@ -944,15 +982,12 @@ function showSharing(){
   openPanel("مشاركة التطبيق",showSettings,true);
   button("مشاركة رابط التنزيل",()=>host?.service("link",""),row());
   button("إرسال ملف التطبيق APK",()=>host?.service("apk",""),row());
+  panel.dataset.sharing="true";
+  host?.watchSharing?.(true,panelVisit);
 }
-function showUpdates(){
-  openPanel("تحديثات التطبيق",showSettings,true);
+function updateOptions(){
   const prefs=parse(host?.options?.());
-  const check=button("تحديث",()=>{
-    check.disabled=true;
-    host?.service("check","");
-  },row(),"primary download-action");
-  check.insertAdjacentHTML("beforeend",'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>');
+  if(prefs.readFailed)return settingsRetry(showUpdates);
   const notify=element("label","تنبيه عند توفر تحديث");
   notify.className="feedback-option";
   const toggle=element("input");toggle.type="checkbox";toggle.checked=prefs.update==="notify";
@@ -963,6 +998,15 @@ function showUpdates(){
     host?.service("update",value?"auto":toggle.checked?"notify":"manual");
   });
   body.append(notify,element("p","الإصدار المثبّت "+(prefs.version||"")));
+}
+function showUpdates(){
+  openPanel("تحديثات التطبيق",showSettings,true);
+  const check=button("تحديث",()=>{
+    check.disabled=true;
+    host?.service("check","");
+  },row(),"primary download-action");
+  check.insertAdjacentHTML("beforeend",'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>');
+  updateOptions();
   const status=element("p");
   const phase=element("span"), amount=element("span");
   phase.setAttribute("role","status");
@@ -995,7 +1039,7 @@ function showUpdates(){
     note.hidden=alerts.parentElement.hidden=info.visible!==false;
   }
   window.downloadChanged=refreshDownload;
-  host?.watchUpdates?.(true);
+  host?.watchUpdates?.(true,panelVisit);
   refreshDownload();
 }
 let recordingPosition=null;
