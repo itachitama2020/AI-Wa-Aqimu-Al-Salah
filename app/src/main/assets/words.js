@@ -378,11 +378,15 @@ function hint() {
       paint();
       return;
     }
-    if(w.echoKey!==keyFrom(current))return;
+    // Once the previous ayah's hidden tail is exhausted, the gold cover
+    // belongs to a different ayah. Reveal that cover on this tap only.
+    const revealGold=w.echoKey!==keyFrom(current);
     clearReplayView();
     paint();
+    if(revealGold)return;
   }
-  if (!w.first || (listener==="idle" && current && !pageMap()[state.page].includes(keyFrom(current))))
+  if (!w.first || (listener==="idle" && current && !pageMap()[state.page].includes(keyFrom(current)) &&
+      nextPageAtEnd(keyFrom(current),tokenOf(current))?.page!==state.page))
     resetWords(state.selection || pageMap()[state.page][0]);
   let token = w.through ? following(w.through) : w.next;
   // A single SVG group represents both references in this ayah.
@@ -462,6 +466,10 @@ function engineEvent(raw) {
       !event.hold && !event.spanHold && !event.withdrawn?.length && !event.relocated){
     const expected=event.observed?.find(x=>x.per===0 && tokenOf(x.word)===w.next &&
       (!x.span || (tokenOf(x.span.start)===w.next && tokenOf(x.span.end)===w.next)));
+    // After a breath, an ambiguous word may fit the ayah being repeated
+    // just as well as the next opening. Silence alone cannot break that tie.
+    if(expected?.word.word===1 && (w.replay || event.observed.some(x=>
+      x.per===0 && keyFrom(x.word)===keyFrom(current))))return;
     if(expected){event.state="locked";event.observed=[expected];}
   }
   // Other ambiguous candidates need a separate locked confirmation.
@@ -508,6 +516,14 @@ function engineEvent(raw) {
       (lowError || best.confidence>=.6) && (!best.span || aligned);
     const direct=recognized && token===w.next;
     const oneMiss=recognized && w.next && token===following(w.next);
+    if(anchor && token===w.next && best.word.word===1){
+      // A rolling recognition window may still describe the previous
+      // ayah. Neither old audio nor a weak replay endpoint establishes
+      // the new opening. A fresh isolated lock or the next word still
+      // works immediately, without requiring the reader to repeat gold.
+      if(Number.isFinite(event.timeMs) && Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
+      if(!direct || (w.replay && (!clear || (spanStart && spanStart!==token && !exactSpan))))return;
+    }
     // A relock after a breath can point directly at the first hidden word,
     // or at the second after one omission. Do not accept a remote relocation
     // or use an overlapping replay window to justify a longer jump.
@@ -569,6 +585,9 @@ function engineEvent(raw) {
         // same position packet being delivered twice.
         const timed=Number.isFinite(event.timeMs);
         if(listener==="active" && (w.heard!==token || (timed && event.timeMs>w.heardAt))){
+          // Repeating just the final gold word produces no blue cursor,
+          // but it is still a replay for the next opening's evidence.
+          if(token===anchor && w.heard===token && best.word.word===wordCount(key))w.replay=token;
           w.heard=token;
           w.heardAt=timed?event.timeMs:null;
           if(typeof readingAdvanced==="function")readingAdvanced();

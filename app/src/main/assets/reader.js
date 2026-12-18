@@ -384,7 +384,6 @@ function openPanel(title, back = null) {
   window.exam?.leave();
   leavePanel();
   cancelPageGesture();
-  window.verseUI?.stop();
   window.verseUI?.dismiss();
   if (panel.hidden) {
     readerFocus = document.activeElement;
@@ -444,6 +443,21 @@ function jump(page, key = null, keepReview = false, swipe = false) {
   queueReaderSave(true);
 }
 function selectVerse(key) { jump(pageFor(key), key); }
+// A playback cursor can turn a page without dismissing the transport or
+// clearing the paused recognition session. Never commit an audio selection
+// as a spoken word.
+window.followPlayback=key=>{
+  if(!validKey(key)||!panel.hidden||listener!=="idle")return;
+  const page=pageFor(key);
+  if(state.page===page && state.selection===key && replayPage==null)return;
+  const turn=displayPage()!==page;
+  replayPage=replayKey=null;
+  state.page=page;state.selection=key;
+  pageSince=Date.now();lastBrowse=null;
+  if(turn)render(true);
+  else refreshLabels();
+  queueReaderSave(turn);
+};
 function refreshLabels() {
   const keys = pageMap()[displayPage()] || [];
   const key = replayKey || (keys.includes(state.selection) ? state.selection : keys[0]);
@@ -464,7 +478,9 @@ function refreshLabels() {
   get("locationPicker").setAttribute("aria-label", [Quran.chapters[chapter],get("juz").textContent,"صفحة "+arabic(displayPage()),get("hizbText").getAttribute("aria-label"),"فتح الفهرس"].join("، "));
   get("pageButton").setAttribute("aria-label","صفحة " + arabic(displayPage()));
   get("hide").setAttribute("aria-pressed", isHidden());
-  get("hint").disabled = !isHidden() || !!(pausedSession && current && !keys.includes(keyFrom(current)));
+  const pausedAway=listener==="idle" && pausedSession && current && !keys.includes(keyFrom(current)) &&
+    nextPageAtEnd(keyFrom(current),tokenOf(current))?.page!==displayPage();
+  get("hint").disabled = !isHidden() || !!pausedAway;
   get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
 }
 // Reuse the displayed SVG and its word lookup maps when reversing a swipe
@@ -574,7 +590,7 @@ async function render(keepRange=false) {
     reader.classList.remove("awaiting-mask");
     fitPage(entry.content);
     paint();
-    if(keepRange===true)window.verseUI?.refreshSelection();
+    window.verseUI?.refreshSelection();
     warmPages(directory,page);
   }catch(_){
     if(request!==generation)return;
@@ -1584,7 +1600,10 @@ reader.onclick = event=>{
     clearTimeout(tapTimer);tapTimer=null;commit({zoomed:!state.zoomed});fitPage(reader.querySelector("svg"));return;
   }
   clearTimeout(tapTimer);tapPoint={x:event.clientX,y:event.clientY,page:state.page};
-  tapTimer=setTimeout(()=>{tapTimer=null;if(validKey(key) && panel.hidden)verseMenu(key);},300);
+  tapTimer=setTimeout(()=>{
+    tapTimer=null;
+    if(panel.hidden && !document.hidden && !window.verseUI?.tap() && validKey(key))verseMenu(key);
+  },300);
 };
 function cancelPageGesture(){
   gesture=null;clearTimeout(tapTimer);tapTimer=null;
@@ -1645,7 +1664,7 @@ get("hide").onclick = () => {
     queueReaderSave();
 };
 get("mic").onclick = () => {
-  if(!panel.hidden || document.hidden || window.exam?.capturing() || !get("stopVerse").hidden)return;
+  if(!panel.hidden || document.hidden || window.exam?.capturing())return;
   if (listener !== "idle") window.stopRecitation(false);
   else start(state.selection || pageMap()[state.page][0],true);
 };

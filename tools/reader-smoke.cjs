@@ -175,31 +175,74 @@ const server=createServer(async (req,res)=>{
    document.querySelector(".verse-card .primary").click();
    check(latest.notes["1:1"]==="ملاحظة" && latest.lists["تجربة"].join()==="1:1","save note");
    commit({lists:{},notes:{}});
+   const click=selector=>document.querySelector(selector).click();
+   const repeat=()=>click('[data-setting="each"] button:last-of-type');
+   verseUI.quick();click(".audio-quick .audio-toggle");
+   check(document.querySelectorAll(".audio-scope [data-range]").length===8,"no selection asks for range");
+   repeat();click('[data-setting="count"] button:last-of-type');
+   verseUI.dismiss();
    verseUI.open("1:1",140,250);more();tool("تشغيل وتكرار");
-   const fields=document.querySelectorAll(".verse-card select");
-   fields[1].value=fields[2].value="2";
-   document.querySelector(".verse-card .primary").click();
-   for(let i=0;i<60&&!get("stopVerse").hidden;i++)await new Promise(r=>setTimeout(r,10));
-   check(get("stopVerse").hidden && calls.filter(c=>c.action==="play").map(c=>c.key).join()==="1:1,1:1,1:3,1:3,1:1,1:1,1:3,1:3","repeat order");
-   verseUI.open("1:1",140,250);more();tool("تشغيل وتكرار");
-   const playCard=document.querySelector(".playback-card"), choices=playCard.querySelectorAll("select");
-   const find=playCard.querySelector('input[type=search]');
+   const queue=calls.find(c=>c.action==="play");
+   check(queue.keys.join()==="1:1,1:3" && queue.count===2 && queue.each===2 && queue.speed===1,"native queue for exact selection");
+   check(get("verseLayer").hidden && !get("stopVerse").hidden,"starts with bar hidden");
+   check(verseUI.tap() && !!document.querySelector(".audio-bar"),"tap shows bar");
+   click(".audio-options");
+   const step=(id,up,n=1)=>{for(let i=0;i<n;i++)click('[data-setting="'+id+'"] button:'+(up?"last":"first")+'-of-type');};
+   step("speed",false,9);check(calls.at(-1).speed===.3,"min speed");
+   step("speed",true,25);check(calls.at(-1).speed===2,"max speed");
+   step("speed",false,10);check(calls.at(-1).speed===1,"normal speed");
+   for(const id of ["count","each"]){
+     step(id,true,5);check(calls.at(-1)[id]===0,"infinite "+id);
+     step(id,false);check(calls.at(-1)[id]===5,"step back from infinite "+id);
+     step(id,false,5);check(calls.at(-1)[id]===1,"minimum "+id);
+   }
+   await Promise.resolve();
+   check(get("stopVerse").hidden,"completion clears playback");
+   verseUI.dismiss();
+   verseUI.open("1:1",140,250);tool("تشغيل وتكرار");
+   check(document.querySelector(".audio-scope"),"one verse chooses scope");
+   click(".voice-choice");
+   const find=document.querySelector('.voice-picker input[type=search]');
    find.value="حدر";find.dispatchEvent(new Event("input"));
-   check(choices[0].options.length===2 && playCard.querySelector(".primary").disabled,"search without implicit choice");
-   choices[0].value="hadr";choices[0].dispatchEvent(new Event("change"));
+   check(!document.querySelector('[data-source=hadr]').hidden && state.reciter!=="hadr","search without implicit choice");
+   click(".voice-list [data-source=hadr]");
    check(state.reciter==="hadr" && latest.reciter==="hadr" && normalize(latest).reciter==="hadr","remember hadr");
-   check(choices[2].parentElement.hidden && choices[3].parentElement.hidden &&
-      playCard.textContent.includes("من البداية"),"chapter scope");
-   playCard.querySelector(".primary").click();
+   click('[data-range=verse]');
+   check(document.querySelector(".audio-message") && !calls.some(c=>c.source==="hadr"),"never expand untimed audio silently");
+   click(".audio-whole");
    check(!reader.querySelector(".selection-bands"),"untimed audio cannot highlight a verse");
    await Promise.resolve();
    check(calls.filter(c=>c.action==="play" && c.source==="hadr").map(c=>c.key).join()==="1:1","one track per chapter");
    verseUI.open("1:3",140,250);tool("تشغيل وتكرار");
-   const again=document.querySelectorAll(".playback-card select");
-   check(again[0].value==="hadr" && normalize({reciter:"unknown"}).reciter==="afasy","restore audio selection");
-   again[0].value="salama";again[0].dispatchEvent(new Event("change"));
-   check(!again[2].parentElement.hidden && !again[3].parentElement.hidden,"verse controls restored");
+   click(".voice-choice");
+   check(document.querySelector('.voice-list [data-source=hadr]').getAttribute("aria-pressed")==="true" && normalize({reciter:"unknown"}).reciter==="afasy","restore audio selection");
+   click(".voice-list [data-source=salama]");
+   check(!document.querySelector('[data-setting=each] button:last-of-type').disabled,"verse controls restored");
    verseUI.dismiss();
+   Host.verseAction=(action,raw)=>calls.push({action,...JSON.parse(raw)});
+   verseUI.open("1:1",160,301);
+   const ring=document.querySelector(".verse-wheel").getBoundingClientRect();
+   check(Math.abs(ring.x+ring.width/2-160)<2 && Math.abs(ring.y+ring.height/2-301)<2,"wheel centered on press");
+   tool("تشغيل وتكرار");click('[data-range=quran]');
+   const playlist=calls.at(-1);
+   check(playlist.keys.length===6236 && JSON.stringify(playlist).length<65536,"entire Quran fits bridge");
+   const reply=(kind,key)=>verseReply(playlist.id,kind,key);
+   reply("playing","1:1");
+   check(get("verseLayer").hidden && reader.querySelector(".selection-bands"),"highlight without auto-opening");
+   reply("paused","1:1");verseUI.quick();click(".audio-toggle");
+   check(calls.at(-1).action==="resume" && !document.querySelector(".audio-scope"),"quick resume retains position");
+   verseUI.dismiss();reply("playing","2:1");
+   async function pageReady(id){
+     for(let n=0;n<120;n++){
+       if(reader.querySelector("svg")?.dataset.page===String(id))return;
+       await new Promise(r=>setTimeout(r,20));
+     }
+     throw Error("audio turn "+id);
+   }
+   await pageReady(2);
+   check(reader.querySelector(".selection-bands"),"highlight follows audio");
+   reply("ended","");jump(1);await pageReady(1);
+   check(!reader.querySelector(".selection-bands,.verse-selected"),"no stale audio highlight on cached page");
    Host.verseAction=(action,raw)=>{
      const {key,id}=JSON.parse(raw);
      if(action==="list")verseReply(id,"list","");

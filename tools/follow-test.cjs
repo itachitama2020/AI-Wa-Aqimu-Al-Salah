@@ -25,6 +25,12 @@ module.exports=async page=>{
    check(state.page===49 && state.selection==="2:283" && !visited.has(49),"turn without credit");
    await at(49);
    check(!reader.querySelector("[data-token]:not(.word-hidden)"),"no early reveal");
+   get("pauseRecitation").click();
+   get("hint").click();
+   check(state.lastWord==="2:282:"+last && state.shownThrough==="2:283:1" &&
+      reader.querySelectorAll("[data-token]:not(.word-hidden)").length===1 &&
+      !practiceWords.correct.has("2:283:1"),"paused hint at automatic page turn");
+   get("mic").click();await at(49);
    jump(170);await at(170);check(state.lastWord==="2:282:"+last,"browse lost anchor");
    get("pauseRecitation").click();get("mic").click();await at(49);
    check(state.page===49,"resume at page break");
@@ -98,6 +104,48 @@ module.exports=async page=>{
    relock(31);check(state.lastWord===marker(27),"two consecutive hidden words skipped");
    relock(30);check(anchored(30) && !practiceWords.correct.has(marker(28)) &&
       !practiceWords.correct.has(marker(29)),"relock after pause and hint");
+   get("endRecitation").click();
+   // A replay must not be mistaken for the beginning of the next verse.
+   state.hide=true;state.replayMask=true;
+   jump(2);await at(2);get("mic").click();await at(2);
+   const ending=wordCount("2:2"),end="2:2:"+ending;
+   const prior={surah:2,ayah:2,word:ending-1},opening={surah:2,ayah:3,word:1};
+   const unseen=t=>reader.querySelector('[data-token="'+t+'"].word-hidden');
+   speak("2:2",ending);speak("2:2",ending-1);
+   get("hint").click();
+   check(state.lastWord===end && !reader.querySelector(".gold-mask") && unseen("2:3:1"),"unmask repeated ending");
+   get("hint").click();
+   check(!unseen("2:3:1") && state.lastWord===end && !practiceWords.correct.has("2:3:1"),"hint across verse");
+   speak("2:3",1);speak("2:2",ending-1);
+   get("hint").click();
+   check(reader.querySelector(".gold-mask") && !unseen(end),"replay prior verse before gold");
+   get("hint").click();
+   check(!reader.querySelector(".gold-mask") && unseen("2:3:2"),"unmask gold in following verse");
+   get("hint").click();get("hint").click();
+   check(!unseen("2:3:2") && !unseen("2:3:3") && unseen("2:3:4") &&
+      state.lastWord==="2:3:1" && !practiceWords.correct.has("2:3:2"),"successive hints after prior verse");
+   get("endRecitation").click();get("mic").click();
+   speak("2:2",ending);speak("2:2",ending-1);
+   const lockedOpening={type:"position",state:"locked",observed:[{word:opening,per:.12,
+      confidence:.68,span:{start:prior,end:opening}}]};
+   engineEvent(JSON.stringify({type:"position",state:"locked",timeMs,observed:[{word:opening,per:0}]}));
+   check(state.lastWord===end && unseen("2:3:1"),"old audio disclosed the next verse");
+   engineEvent(JSON.stringify({...lockedOpening,timeMs:++timeMs}));
+   check(state.lastWord===end && unseen("2:3:1"),"weak replay window disclosed an unheard opening");
+   speak("2:2",ending);
+   timeMs+=3000;
+   engineEvent(JSON.stringify({type:"position",state:"ambiguous",timeMs,
+     observed:[{word:prior,per:0},{word:opening,per:0}]}));
+   check(state.lastWord===end && unseen("2:3:1"),"ambiguous repetition after silence disclosed opening");
+   speak("2:3",1);
+   check(state.lastWord==="2:3:1" && !unseen("2:3:1"),"direct continuation after repetition");
+   get("endRecitation").click();
+   get("mic").click();
+   speak("2:2",ending);speak("2:2",ending);
+   engineEvent(JSON.stringify({...lockedOpening,timeMs:++timeMs}));
+   check(state.lastWord===end && unseen("2:3:1"),"repeating gold disclosed next opening");
+   speak("2:3",2);
+   check(state.lastWord==="2:3:2" && !practiceWords.correct.has("2:3:1"),"skip one after replay without false credit");
    get("endRecitation").click();
    state.hide=false;state.replayMask=false;
    jump(2);await at(2);get("mic").click();await at(2);

@@ -19,7 +19,7 @@
   function native(action, args={}, callback=()=>{}) {
     const id=++serial;
     if (!host?.verseAction) { callback("failed","افتح الميزة في تطبيق أندرويد.");return id; }
-    if (!["stop","cancelImage","share"].includes(action))requests.set(id,callback);
+    if (!["stop","cancelImage","share","previous","next","pause","resume","configure","sync"].includes(action))requests.set(id,callback);
     try{host.verseAction(action,JSON.stringify({id,...args}));}
     catch(_){
       requests.delete(id);
@@ -29,7 +29,7 @@
   }
   window.verseReply=(id,kind,value)=>{
     const receive=requests.get(id);
-    if(kind!=="playing")requests.delete(id);
+    if(!["playing","paused","loading","credited"].includes(kind))requests.delete(id);
     receive?.(kind,value);
   };
   let booksLoaded=false;
@@ -76,17 +76,28 @@
       });
     });
   }
+  // Adjacent SVGs remain cached when detached. Clear the original painted
+  // elements even if a page turn has already replaced the visible document.
+  let paintedBands=null;
+  const paintedPaths=[];
+  function clearMark(){
+    paintedBands?.remove();paintedBands=null;
+    for(const path of paintedPaths)path.classList.remove("verse-selected");
+    paintedPaths.length=0;
+  }
   function mark(){
-    const activeKeys=play ? (play.chapter?[]:[play.keys[play.index]]) : selected;
+    clearMark();
+    const activeKeys=selected.length ? selected : play && !play.chapter ? [play.key] : [];
+    if(!activeKeys.length)return;
     const svg=reader.querySelector("svg");
     if(!svg)return;
-    svg.querySelector(".selection-bands")?.remove();
     if(reader.dataset.mode==="print"){
       // The print already has exact per-verse polygons, including partial lines.
-      for(const [key,[polygon]] of svgGroups)polygon.classList.toggle("verse-selected",activeKeys.includes(key));
+      for(const [key,[polygon]] of svgGroups)if(activeKeys.includes(key)){
+        polygon.classList.add("verse-selected");paintedPaths.push(polygon);
+      }
       return;
     }
-    if(!activeKeys.length)return;
     const bands=document.createElementNS(svg.namespaceURI,"g");
     bands.setAttribute("class","selection-bands");
     for(const {key,left,right,top,bottom} of lineRuns(svg)){
@@ -97,7 +108,7 @@
       rect.setAttribute("rx",1.4);
       bands.append(rect);
     }
-    svg.prepend(bands);
+    if(bands.childElementCount){paintedBands=bands;svg.prepend(bands);}
   }
   let pendingImage=null;
   function dismiss(){
@@ -106,13 +117,13 @@
     }
     clearTimeout(timer);held=null;
     if(layer.hidden)return false;
-    origin=null;selected=[];multiple=false;layer.hidden=true;layer.replaceChildren();mark();
+    origin=null;selected=[];multiple=false;layer.hidden=true;layer.classList.remove("audio-overlay");layer.replaceChildren();mark();
     return true;
   }
   function open(key,x,y) {
     if(!validKey(key))return;
     origin=key;selected=[key];anchor={x,y};multiple=false;
-    layer.hidden=false;mark();wheel();
+    layer.classList.remove("audio-overlay");layer.hidden=false;mark();wheel();
   }
   function icon(title,id,action,parent) {
     const btn=button("",action,parent,"round-tool");
@@ -150,7 +161,7 @@
     layer.replaceChildren();multiple=false;
     const ring=element("div");ring.className="verse-wheel";layer.append(ring);
     ring.setAttribute("role","dialog");ring.setAttribute("aria-label","أدوات الآية");
-    positionWheel(ring,anchor.x,anchor.y<innerHeight/2?innerHeight:0);
+    positionWheel(ring,anchor.x,anchor.y);
     [
       ["حفظ في قائمة","save",()=>saveSheet(true)],
       ["تشغيل وتكرار","play",playSheet],
@@ -356,125 +367,326 @@
     }
     box.append(element("small","الموسوعة القرآنية · quranpedia.net"));
   }
-  function stop(){
-    if(!play)return;
-    const current=play;play=null;mark();
-    clearTimeout(current.timer);
-    // A cancelled prepare may never reply, and a late completion must not
-    // restart a previous repeat loop or credit it to the current goal.
-    const pending=requests.delete(current.request);
-    stopButton.hidden=true;
-    stopButton.removeAttribute("aria-busy");
-    if(pending)native("stop");
+  // Android owns the queue, timing and audio focus. The page only mirrors
+  // its current item and renders one control surface at a time.
+  const settings={each:1,count:1,delay:0,speed:1,offlineOnly:false};
+  const transportIcons={
+    previous:'<path d="M20 5v14M5 5l11 7-11 7Z"/>',
+    next:'<path d="M4 5v14M19 5 8 12l11 7Z"/>',
+    pause:'<path stroke-width="4" d="M8 5v14M16 5v14"/>',
+    stop:'<rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/>',
+    options:'<path d="M3 5h5m5 0h8M3 12h10m5 0h3M3 19h2m5 0h11"/><circle cx="10.5" cy="5" r="2.5"/><circle cx="15.5" cy="12" r="2.5"/><circle cx="7.5" cy="19" r="2.5"/>',
+    voice:'<path d="M3 11v3m4-7v10m5-14v18m5-14v10m4-7v4"/>',
+    delay:'<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 4v4l3 2m3-8 2-2"/>',
+    speed:'<path d="M4 19a10 10 0 1 1 16 0ZM12 15l5-6M5 12l2 1m1-6 1 2m3-3v2"/><circle cx="12" cy="15" r="1.3"/>',
+    each:'<path d="M3 11V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3m4 5v2a4 4 0 0 1-4 4H4l3 3m-3-3 3-3m3-5 2-2v6"/>',
+    count:'<path d="M3 12V9a4 4 0 0 1 4-4h13l-3-3m3 3-3 3m4 4v3a4 4 0 0 1-4 4H4l3 3m-3-3 3-3M9 10h6m-6 4h6"/>'
+  };
+  function glyph(id){
+    return '<svg aria-hidden="true" viewBox="0 0 24 24">'+(transportIcons[id]||icons[id])+'</svg>';
   }
-  stopButton.onclick=stop;
-  document.addEventListener("visibilitychange",()=>{if(document.hidden){stop();if(pendingImage!==null)dismiss();}});
-  function playSheet(){
-    const box=card("التلاوة","playback-card");
-    if(listener!=="idle"){box.append(element("p","أوقف التسميع قبل تشغيل التلاوة."));return;}
-    const scope=element("p",selected.length===1?verseLabel(selected[0]):"عدد الآيات المحدّدة · "+arabic(selected.length));
-    scope.className="playback-scope";box.append(scope);
-    const fields=element("div");fields.className="playback-fields";box.append(fields);
-    function field(title,choices){
-      const label=element("label",title), select=element("select");label.append(select);fields.append(label);
-      for(const [value,name] of choices)select.add(new Option(name,String(value)));
-      return select;
-    }
-    const source=field("القارئ",[]);
-    const chapters=[...new Set(selected.map(k=>k.split(":")[0]))];
-    const verseScope=scope.textContent;
-    scope.setAttribute("role","status");
-    const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ أو رواية";
-    search.setAttribute("aria-label",search.placeholder);
-    source.parentElement.before(search);
-    function populate(){
-      source.replaceChildren();
-      for(const whole of [false,true]){
-        const group=element("optgroup");group.label=whole?"السورة كاملة من البداية":"الآيات المحددة";
-        for(const [id,label,,chapter] of recitationSources){
-          if(whole===chapter && matchesVoice(label,search.value))
-            group.append(new Option(label,id));
-        }
-        if(group.childElementCount)source.append(group);
+  function div(parent,css){
+    const node=element("div");node.className=css;parent.append(node);return node;
+  }
+  function audioSheet(title,style){
+    layer.hidden=false;
+    layer.classList.add("audio-overlay");
+    const box=card(title,style);
+    box.classList.add("audio-sheet");
+    const head=box.querySelector(".verse-card-title");
+    let start;
+    head.onpointerdown=e=>{if(!e.target.closest("button")){start=e.clientY;head.setPointerCapture(e.pointerId);}};
+    head.onpointerup=e=>{if(start!=null && e.clientY-start>55)dismiss();start=null;};
+    head.onpointercancel=()=>{start=null;};
+    return box;
+  }
+  function here(){
+    const page=pageMap()[displayPage()];
+    return selected[0]||play?.key||(page.includes(state.selection)?state.selection:page[0]);
+  }
+  function locationOf(key){
+    const [chapter,verse]=key.split(":"),at=ordinals.get(key);
+    const position=list=>{
+      let low=0,high=list.length;
+      while(low+1<high){
+        const mid=(low+high)>>1;
+        if(ordinals.get(list[mid])<=at)low=mid;else high=mid;
       }
-      // Never switch to a different recording just because the filter changed.
-      source.value=state.reciter;
-      if(source.selectedIndex<0){
-        const prompt=new Option(source.options.length?"اختر التلاوة":"لا توجد نتائج","");
-        prompt.disabled=true;source.prepend(prompt);source.value="";
-      }
-    }
-    populate();
-    const count=field("تكرار التحديد",[[1,"مرة واحدة"],[2,"مرتان"],[3,"٣ مرات"],[5,"٥ مرات"],[-1,"عدد مخصّص"],[0,"بلا نهاية"]]);
-    const custom=element("input");custom.type="number";custom.required=true;custom.inputMode="numeric";custom.min="1";custom.max="9999";custom.value="10";
-    custom.hidden=true;custom.setAttribute("aria-label","عدد مرات التكرار");count.parentElement.after(custom);
-    count.onchange=()=>{custom.hidden=count.value!=="-1";if(!custom.hidden){custom.focus();custom.select();}};
-    const each=field("تكرار كل آية", [1,2,3,4,5,0].map(n=>[n,n?arabic(n):"بلا نهاية"]));
-    const hint=element("small","سيستمر تشغيل الآية الأولى حتى الإيقاف.");
-    hint.hidden=true;box.append(hint);
-    const delay=field("الفاصل بالثواني",Array.from({length:11},(_,i)=>[i,arabic(i)]));
-    const detail=element("small");box.append(detail);
-    const start=button("تشغيل",()=>{
-      if(listener!=="idle" || document.hidden || !panel.hidden || !selected.length || window.exam?.capturing())return;
-      const rounds=count.value==="-1"?Number(custom.value):Number(count.value);
-      if(count.value==="-1" && (!Number.isInteger(rounds)||rounds<1||rounds>9999)){custom.focus();custom.reportValidity();return;}
-      stop();
-      const voice=voiceById.get(source.value);
-      if(!voice)return;
-      const chapter=voice[3];
-      play={keys:chapter?chapters.map(id=>id+":1"):selected.slice(),chapter,index:0,rounds,round:1,
-        each:chapter?1:Number(each.value),repeat:1,delay:chapter?0:Number(delay.value),source:source.value};
-      dismiss();stopButton.hidden=false;playOne(play);
-    },box,"primary");
-    start.insertAdjacentHTML("afterbegin",'<svg aria-hidden="true" viewBox="0 0 24 24">'+icons.play+'</svg>');
-    function update(){
-      const voice=voiceById.get(source.value),whole=!!voice?.[3];
-      start.disabled=!voice;
-      scope.textContent=whole?chapters.map(id=>Quran.chapters[id]).join("، ")+" · من البداية كاملة":verseScope;
-      count.parentElement.firstChild.textContent=whole?(chapters.length>1?"تكرار السور":"تكرار السورة"):"تكرار التحديد";
-      each.parentElement.hidden=delay.parentElement.hidden=whole;
-      hint.hidden=whole||selected.length<2||each.value!=="0";
-      detail.textContent=voice?"عبر الإنترنت أو من التنزيلات · "+voice[4]:"";
-      start.lastChild.textContent=whole?(chapters.length>1?"تشغيل السور":"تشغيل السورة"):"تشغيل";
-    }
-    each.onchange=update;
-    source.onchange=()=>{
-      if(voiceById.has(source.value) && !commit({reciter:source.value}))source.value=state.reciter;
-      update();
+      return low;
     };
-    search.oninput=()=>{populate();update();};
-    update();
+    const page=pageMap()[displayPage()]?.includes(key)?displayPage():pageFor(key);
+    const quarter=position(quarterStarts);
+    return {chapter,verse,page,quarter,hizb:1+Math.floor(quarter/4),juz:position(Quran.juz)};
   }
-  function playOne(p){
-    if(play!==p)return;
-    if(listener!=="idle" || document.hidden || !panel.hidden || window.exam?.capturing())return stop();
-    const key=p.keys[p.index];
-    stopButton.setAttribute("aria-label","إيقاف · "+(p.chapter?Quran.chapters[key.split(":")[0]]:verseLabel(key)));
-    stopButton.setAttribute("aria-busy","true");
-    p.request=native("play",{key,source:p.source},(kind,text)=>{
-      if(play!==p)return;
-      stopButton.removeAttribute("aria-busy");
-      if(kind==="playing"){mark();return;}
-      if(kind==="ended"){
-        if(!p.chapter)window.creditListening?.(key);
-        else if(p.round===1 && p.source!=="tafsiraudio" && state.activity?.active)window.creditChapterListening?.(key.split(":")[0]);
-        if(p.each && ++p.repeat>p.each){
-          p.repeat=1;p.index++;
-          if(p.index===p.keys.length){
-            p.index=0;
-            if(p.rounds && ++p.round>p.rounds){stop();return;}
+  function voiceButton(box,back){
+    const [,label,,whole]=voiceById.get(back===playSheet?state.reciter:play?.source||state.reciter);
+    const choice=button("",()=>chooseVoice(back),box,"voice-choice");
+    choice.innerHTML=glyph("voice");
+    const text=div(choice,"voice-title");
+    text.append(element("b",label),element("span",whole?"سور كاملة · متصل":"آية بآية"));
+    choice.setAttribute("aria-label","اختيار القارئ · "+label);
+  }
+  function chooseVoice(back,verseOnly=false){
+    const box=audioSheet("اختيار القارئ","voice-picker");
+    const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ أو رواية";
+    search.setAttribute("aria-label",search.placeholder);box.append(search);
+    const list=div(box,"voice-list");
+    for(const [id,label,,chapter] of recitationSources){
+      if(verseOnly && chapter)continue;
+      const item=button(label,()=>{
+        if(state.reciter!==id && !commit({reciter:id}))return;
+        if(!verseOnly && back!==playSheet && play && play.source!==id){
+          if(chapter!==play.chapter){
+            // Timings are not interchangeable. Never expand a partial
+            // selection to a full chapter without the reader's consent.
+            const next=play.chapter?play.keys.flatMap(k=>chapterKeys(k.split(":")[0])):play.keys;
+            return startRange(next,play.kind==="paused");
           }
+          play.source=id;
+          native("configure",{source:id,label,...preferences(chapter)});
         }
-        p.timer=setTimeout(()=>playOne(p),p.delay*1000);
-      }else{
-        stop();
-        if(kind==="failed" && panel.hidden && layer.hidden){
-          layer.hidden=false;
-          card("التلاوة").append(element("p",text));
-        }
+        back();
+      },list);
+      item.append(element("small",chapter?"سور كاملة":"آية بآية"));
+      item.dataset.source=id;item.setAttribute("aria-pressed",id===(back===playSheet||verseOnly?state.reciter:play?.source||state.reciter));
+    }
+    const empty=element("p","لا توجد نتائج");empty.hidden=true;box.append(empty);
+    search.oninput=()=>{
+      let count=0;
+      for(const btn of list.children){
+        btn.hidden=!matchesVoice(voiceById.get(btn.dataset.source)[1],search.value);
+        if(!btn.hidden)count++;
       }
-    });
+      empty.hidden=!!count;
+    };
   }
+  function preferences(chapter){
+    return {...settings,each:chapter?1:settings.each};
+  }
+  function controls(box){
+    const grid=div(box,"audio-tuning");
+    for(const [id,title,low,high] of [["delay","الفاصل",0,10],["speed","السرعة",3,20],["each","تكرار الآية",1,6],["count","تكرار المقطع",1,6]]){
+      const tile=div(grid,"audio-step");tile.dataset.setting=id;
+      tile.innerHTML=glyph(id);
+      tile.append(element("span",title));
+      const output=element("b");output.dir=id==="delay"?"rtl":"ltr";output.setAttribute("aria-live","polite");
+      const halves=div(tile,"audio-halves");
+      const repeat=high===6;
+      function value(){
+        return id==="speed"?Math.round(settings.speed*10):repeat&&!settings[id]?6:settings[id];
+      }
+      function adjust(delta){
+        const next=Math.max(low,Math.min(high,value()+delta));
+        settings[id]=id==="speed"?next/10:repeat&&next===6?0:next;
+        if(play && !box.classList.contains("audio-scope"))native("configure",preferences(play.chapter));
+        update();
+      }
+      const minus=button("−",()=>adjust(-1),halves),plus=button("+",()=>adjust(1),halves);
+      halves.append(output);
+      function update(){
+        const n=value(),unsupported=id==="each"&&(play && !box.classList.contains("audio-scope")?play.chapter:voiceById.get(state.reciter)[3]);
+        const text=unsupported?"—":repeat&&n===6?"∞":id==="speed"?arabic(n/10)+"×":id==="delay"?arabic(n)+" ث":arabic(n);
+        output.textContent=text;
+        minus.disabled=unsupported||n===low;
+        plus.disabled=unsupported||n===high;
+        minus.setAttribute("aria-label","تقليل "+title+" · "+text);
+        plus.setAttribute("aria-label","زيادة "+title+" · "+text);
+      }
+      tile.updateValue=update;update();
+    }
+  }
+  function action(box,id,fn){
+    return button("",fn,box,"audio-"+id);
+  }
+  function setAction(btn,id,label,large){
+    btn.setAttribute("aria-label",label);
+    btn.innerHTML=glyph(id);
+    if(large)btn.append(element("span",label));
+  }
+  function toggle(){
+    if(play)native(play.kind==="paused"?"resume":"pause");
+    else playSheet();
+  }
+  function refreshControls(){
+    const ui=layer.firstElementChild;
+    if(!ui)return;
+    const large=ui.classList.contains("audio-settings");
+    const toggleBtn=ui.querySelector(".audio-toggle");
+    if(!toggleBtn)return;
+    const pause=play && play.kind!=="paused";
+    setAction(toggleBtn,pause?"pause":"play",pause?"إيقاف مؤقت":play?"استئناف":"تشغيل",large);
+    if(pause)toggleBtn.setAttribute("aria-label","إيقاف مؤقت");
+    for(const id of ["previous","next","stop"]){
+      const btn=ui.querySelector(".audio-"+id);
+      if(!btn)continue;
+      btn.disabled=!play || (id==="previous" && play.key===play.keys[0]) ||
+        (id==="next" && play.key===play.keys.at(-1));
+    }
+    if(large){
+      const {chapter,page,hizb,juz}=locationOf(here());
+      ui.querySelector("h3").textContent=Quran.chapters[chapter]+"  ·  "+arabic(page)+"  ·  جزء "+arabic(juz+1)+"  ·  حزب "+arabic(hizb);
+    }
+  }
+  function transport(box,large){
+    const group=div(box,"audio-transport");
+    setAction(action(group,"previous",()=>native("previous")),"previous","السابق",large);
+    action(group,"toggle",toggle);
+    setAction(action(group,"stop",()=>{stop();dismiss();}),"stop","إيقاف",large);
+    setAction(action(group,"next",()=>native("next")),"next","التالي",large);
+    refreshControls();
+  }
+  function options(){
+    if(!panel.hidden || listener!=="idle")return;
+    const box=audioSheet("خيارات التلاوة","audio-settings");
+    voiceButton(box,options);transport(box,true);controls(box);
+  }
+  function bar(shortcut){
+    if(!panel.hidden || listener!=="idle")return;
+    layer.hidden=false;layer.replaceChildren();
+    layer.classList.add("audio-overlay");
+    const box=div(layer,shortcut?"audio-quick":"audio-bar");
+    box.tabIndex=-1;box.setAttribute("role","toolbar");box.setAttribute("aria-label","الاستماع");
+    if(shortcut){
+      action(box,"toggle",toggle);
+      voiceButton(box,quick);refreshControls();
+    }else transport(box,false);
+    setAction(action(box,"options",options),"options","خيارات التلاوة",false);
+    box.focus({preventScroll:true});
+  }
+  function quick(){bar(true);}
+  function tap(){
+    if(!play)return false;
+    if(layer.hidden)bar(false);else dismiss();
+    return true;
+  }
+  function playSheet(){
+    if(listener!=="idle"){
+      audioSheet("التلاوة","audio-message").append(element("p","أوقف التسميع قبل تشغيل التلاوة."));
+      return;
+    }
+    if(selected.length>1)return startRange(selected.slice());
+    const key=here(),{chapter,verse,page,quarter,hizb,juz}=locationOf(key);
+    const box=audioSheet("الاستماع إلى","audio-scope");
+    const grid=div(box,"audio-ranges");
+    function range(id,title,keys){
+      const btn=button(title,()=>startRange(keys()),grid);btn.dataset.range=id;
+    }
+    function span(starts,i){
+      return allKeys.slice(ordinals.get(starts[i]),ordinals.get(starts[i+1]));
+    }
+    range("verse","آية "+arabic(verse),()=>[key]);
+    range("page","صفحة "+arabic(page),()=>pageMap()[page]);
+    range("chapter",Quran.chapters[chapter],()=>chapterKeys(chapter));
+    range("remainder",Quran.chapters[chapter]+" من آية "+arabic(verse),()=>chapterKeys(chapter).slice(Number(verse)-1));
+    range("juz","الجزء "+arabic(juz+1),()=>span(Quran.juz,juz));
+    range("quarter","الربع "+arabic(quarter%4+1)+" · حزب "+arabic(hizb),()=>span(quarterStarts,quarter));
+    range("quran","القرآن كاملًا من هنا",()=>allKeys.slice(ordinals.get(key)));
+    button("مخصّص",()=>customRange(key),grid).dataset.range="custom";
+    voiceButton(box,playSheet);
+    const streaming=element("label","البث من الإنترنت عند غياب التنزيل");
+    streaming.className="audio-streaming";
+    const check=element("input");check.type="checkbox";check.checked=!settings.offlineOnly;
+    check.onchange=()=>{settings.offlineOnly=!check.checked;};
+    streaming.append(check);box.append(streaming);
+    controls(box);
+  }
+  function customRange(key){
+    const box=audioSheet("نطاق مخصّص","audio-custom");
+    function entry(title){
+      const line=div(box,"audio-boundary");
+      line.append(element("span",title));
+      const surah=element("select"),verse=element("select");
+      surah.setAttribute("aria-label",title+" سورة");verse.setAttribute("aria-label",title+" آية");
+      for(const [id,name] of Object.entries(Quran.chapters))surah.add(new Option(name,id));
+      surah.value=key.split(":")[0];
+      surah.onchange=()=>{
+        verse.replaceChildren();
+        for(let i=1;i<=chapterSizes.get(Number(surah.value));i++)verse.add(new Option(arabic(i),String(i)));
+      };
+      surah.onchange();verse.value=key.split(":")[1];line.append(surah,verse);
+      return ()=>ordinals.get(surah.value+":"+verse.value);
+    }
+    const first=entry("من"),last=entry("إلى");
+    const msg=element("p");msg.setAttribute("role","alert");box.append(msg);
+    button("تشغيل",()=>{
+      const a=first(),b=last();
+      if(a>b){msg.textContent="اختر نهاية تلي البداية.";return;}
+      startRange(allKeys.slice(a,b+1));
+    },box,"primary");
+  }
+  function startRange(keys,paused=false){
+    if(listener!=="idle" || document.hidden || !panel.hidden || !keys.length || window.exam?.capturing())return;
+    const [source,label,,chapter]=voiceById.get(state.reciter);
+    let queue=keys;
+    if(chapter){
+      const chapters=[...new Set(keys.map(key=>key.split(":")[0]))];
+      if(chapters.reduce((n,id)=>n+chapterSizes.get(Number(id)),0)!==keys.length){
+        const box=audioSheet("هذا التسجيل للسور الكاملة","audio-message");
+        box.append(element("p",label+" لا يتضمّن توقيتًا للآيات."));
+        button("اختيار قارئ للآيات المحددة",()=>chooseVoice(()=>startRange(keys,paused),true),box,"primary");
+        button(chapters.length===1?"تشغيل "+Quran.chapters[chapters[0]]+" كاملة":"تشغيل السور كاملة",
+          ()=>startRange(chapters.flatMap(chapterKeys),paused),box,"audio-whole");
+        return;
+      }
+      queue=chapters.map(id=>id+":1");
+    }
+    stop();dismiss();
+    const p=play={keys:queue,key:queue[0],chapter,source,kind:paused?"paused":"loading"};
+    stopButton.hidden=false;
+    p.request=native("play",{source,label,key:p.key,keys:queue,paused,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
+  }
+  function receive(p,kind,text){
+    if(play!==p)return;
+    if(kind==="credited"){
+      if(!validKey(text))return;
+      if(!p.chapter)window.creditListening?.(text);
+      else if(p.source!=="tafsiraudio" && state.activity?.active)window.creditChapterListening?.(text.split(":")[0]);
+      return;
+    }
+    if(kind==="playing" || kind==="paused" || kind==="loading"){
+      if(!validKey(text))return;
+      if(p.key===text && p.kind===kind)return;
+      p.key=text;p.kind=kind;
+      refreshControls();
+      if(kind==="playing" && !document.hidden && panel.hidden && !selected.length){
+        window.followPlayback?.(text);mark();
+      }
+      return;
+    }
+    stop(false);
+    if(kind==="failed" && panel.hidden && layer.hidden && !document.hidden){
+      audioSheet("التلاوة","audio-message").append(element("p",text));
+    }
+  }
+  function stop(send=true){
+    if(!play)return;
+    const current=play;play=null;
+    requests.delete(current.request);
+    if(send)native("stop");
+    stopButton.hidden=true;
+    if(layer.querySelector(".audio-bar"))dismiss();else{refreshControls();mark();}
+  }
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){if(pendingImage!==null)dismiss();return;}
+    if(play && panel.hidden && !selected.length){window.followPlayback?.(play.key);mark();}
+  });
+  window.playbackOptions=()=>{
+    if(!panel.hidden)closeScreen();
+    options();
+  };
+  window.playbackSettings=data=>{
+    for(const id of ["each","count","speed","delay","offlineOnly"])if(data[id]!=null)settings[id]=data[id];
+    for(const tile of layer.querySelectorAll(".audio-step"))tile.updateValue();
+  };
+  window.playbackRestore=data=>{
+    if(play || !voiceById.has(data.source) || !validKey(data.key))return;
+    const p=play={keys:data.keys,key:data.key,chapter:voiceById.get(data.source)[3],source:data.source,request:data.id};
+    stopButton.hidden=false;
+    requests.set(data.id,(kind,text)=>receive(p,kind,text));
+    window.playbackSettings(data);receive(p,data.kind,p.key);
+  };
+  native("sync");
+
   function keyAt(target,x,y){
     const direct=target.closest("[data-word-verse]")?.dataset.wordVerse ||
       target.closest("[data-verse-number]")?.dataset.verseNumber;
@@ -570,10 +782,7 @@
   },true);
   function pageTurn(){
     if(layer.hidden || !(multiple || layer.querySelector(".verse-wheel")))return false;
-    // Remove highlights from the SVG before it enters the page cache.
-    const svg=reader.querySelector("svg");
-    svg?.querySelector(".selection-bands")?.remove();
-    for(const path of svg?.querySelectorAll(".verse-selected")||[])path.classList.remove("verse-selected");
+    clearMark();
     return true;
   }
   layer.addEventListener("keydown",e=>{
@@ -589,5 +798,5 @@
     const ring=layer.querySelector(".verse-wheel");
     if(ring)positionWheel(ring,ring.offsetLeft,ring.offsetTop);
   });
-  window.verseUI={open,playSheet,dismiss,stop,library,pageTurn,refreshSelection(){if(play||selected.length)mark();}};
+  window.verseUI={open,playSheet,quick,tap,dismiss,stop,library,pageTurn,refreshSelection(){if(play||selected.length)mark();}};
 })();

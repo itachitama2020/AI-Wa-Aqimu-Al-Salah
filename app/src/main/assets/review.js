@@ -61,17 +61,9 @@
     const control=get("review");
     hold(control,()=>showReviewGroups());
     const mic=get("mic");
-    mic.setAttribute("aria-description","اضغط مطولًا لاختيار الوضع");
+    mic.setAttribute("aria-description","اضغط مطوّلًا للاستماع واختيار القارئ");
     hold(mic,()=>{
-      if(listener!=="idle")return;
-      openPanel("اختر الوضع");
-      button("التسميع",()=>{closeScreen();mic.click();},row(),"primary");
-      button("الاستماع",()=>{
-        closeScreen();
-        window.verseUI.open(state.selection || pageMap()[state.page][0],innerWidth/2,innerHeight/2);
-        window.verseUI.playSheet();
-      },row());
-      button("اختبار",()=>showReviewGroups(),row());
+      if(listener==="idle")window.verseUI.quick();
     });
     control.setAttribute("aria-description","اضغط مطوّلًا لفتح الاختبار، أو افتحه من القائمة الرئيسية");
   }

@@ -6,10 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.*
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.os.Handler
-import android.os.HandlerThread
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -49,13 +45,6 @@ internal class VerseTools(
     private val ui: CoroutineScope,
     private val evaluate: (String) -> Unit
 ) {
-    // Keep all calls on a single Looper. In particular release() can block on
-    // network preparation and must never run inside the reader UI thread.
-    private var audioThread: HandlerThread? = null
-    private var audio: Handler? = null
-    private var player: MediaPlayer? = null // audio thread only
-    @Volatile private var playId: Int? = null
-    private var timeout: Job? = null
     private var imageJob: Job? = null
     private val downloads = mutableSetOf<String>()
     private val books = mapOf("easy" to "tafsir-book-2012", "short" to "tafsir-book-2003", "words" to "meanings")
@@ -104,11 +93,13 @@ internal class VerseTools(
                         reply(id,"failed","تعذّر فتح الكتاب.")
                     }
                 }
-                "play" -> if (verse.matches(key) && source in RecitationCache.ids) play(id,key,source)
+                "play" -> if (verse.matches(key) && source in RecitationCache.ids) RecitationService.begin(activity,this,data)
                     else reply(id,"failed","القارئ أو الآية غير متاح.")
                 "busy" -> reply(id,"failed","أوقف التسميع وانتظر اكتمال حفظ التسجيل.")
                 "inactive" -> reply(id,"stopped")
                 "stop" -> stop()
+                "sync" -> RecitationService.attach(this,id)
+                "next", "previous", "pause", "resume", "configure" -> RecitationService.control(action,data)
                 "cancelImage" -> cancelImage()
                 "copy" -> if (text.isNotBlank()) {
                     activity.getSystemService(ClipboardManager::class.java)
@@ -133,10 +124,7 @@ internal class VerseTools(
                 }
             }
         } catch (_: Exception) {
-            if (action == "play") {
-                playId = null
-                stop()
-            }
+            if (action == "play") stop()
             reply(id,"failed","تعذّر إتمام الطلب.")
         }
     }
@@ -185,74 +173,12 @@ internal class VerseTools(
         imageJob = null
     }
 
-    fun stop() {
-        timeout?.cancel()
-        timeout = null
-        val old = playId ?: return
-        releasePlayer()
-        reply(old,"stopped")
-    }
-
-    private fun releasePlayer() {
-        playId = null
-        audio?.post {
-            val previous = player
-            player = null
-            runCatching { previous?.release() }
-        }
-    }
-
-    fun close() {
-        stop()
-        audioThread?.quitSafely()
-        audioThread = null
-        audio = null
-    }
-
-    private fun play(id: Int, key: String, source: String) {
-        stop()
-        val queue = audio ?: Handler(HandlerThread("VerseAudio").also {
-            it.start()
-            audioThread = it
-        }.looper).also { audio = it }
-        playId = id
-        fun finish(ok: Boolean) {
-            ui.launch {
-                if (playId != id) return@launch
-                timeout?.cancel()
-                timeout = null
-                releasePlayer()
-                if (ok) reply(id,"ended") else reply(id,"failed","تعذّر تشغيل التلاوة. تحقّق من الإنترنت أو غيّر القارئ.")
-            }
-        }
-        timeout = ui.launch { delay(20_000L); finish(false) }
-        queue.post {
-            if (playId != id) return@post
-            try {
-                val media = MediaPlayer()
-                player = media
-                media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                media.setOnCompletionListener { finish(true) }
-                media.setOnErrorListener { _,_,_ -> finish(false); true }
-                media.setOnPreparedListener {
-                    if (playId != id || player !== it) return@setOnPreparedListener
-                    try {
-                        it.start()
-                        ui.launch {
-                            if (playId != id) return@launch
-                            timeout?.cancel()
-                            reply(id,"playing")
-                        }
-                    } catch (_: Exception) { finish(false) }
-                }
-                val location = RecitationCache.playback(activity,source,key)
-                if (playId != id) return@post
-                media.setDataSource(location)
-                if (playId == id) media.prepareAsync()
-            } catch (_: Exception) { finish(false) }
-        }
-    }
+    fun stop() = RecitationService.cancel()
+    fun close() = RecitationService.detach(this)
+    fun openOptions() = evaluate("window.playbackOptions?.()")
+    internal fun playbackReply(id: Int, kind: String, value: String) = reply(id,kind,value)
+    internal fun restore(data: JSONObject) = evaluate("window.playbackRestore?.($data)")
+    internal fun settings(data: JSONObject) = evaluate("window.playbackSettings?.($data)")
 
     private var lastBook: Pair<String,JSONObject>? = null
     private suspend fun download(id: String) {

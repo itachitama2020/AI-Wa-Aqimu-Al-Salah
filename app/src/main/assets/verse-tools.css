@@ -44,11 +44,109 @@
 #reader path.verse-selected{fill:#6756cd;fill-opacity:.23}
 #reader .selection-bands{fill:#8267ec;opacity:.25;pointer-events:none}
 #reader[data-theme=night] .selection-bands{fill:#b9b4ff;opacity:.35}
-#stopVerse{background:#a5112c;color:white;font-size:18px;border:none}
-#stopVerse:not([hidden])+#sessionButtons{display:none}
+
+#stopVerse{display:none}
+#verseLayer.audio-overlay+footer nav{visibility:hidden}
 #stopVerse[hidden],#verseLayer[hidden]{display:none}
 @media(max-height:410px){.verse-card{max-height:94dvh}}
 #reader [data-verse-number]{pointer-events:bounding-box}
 #reader{padding-inline:2px}
 .verse-card .verse-choice{width:100%;margin-top:6px}
 .verse-card .verse-choice[aria-pressed=true]{background:var(--accent);color:var(--card)}
+/* Only one of these surfaces can occupy the layer. Use an opaque fallback
+   before color-mix so older WebViews retain readable contrast. */
+#verseLayer :is(.audio-sheet,.audio-bar,.audio-quick){
+ position:absolute;left:50%;top:auto;bottom:8px;transform:translateX(-50%);
+ background:var(--card);background:color-mix(in srgb,var(--card) 93%,transparent);
+ backdrop-filter:blur(12px);border:1px solid var(--trim);
+ box-shadow:inset 0 1px 1px #ffffff5e,0 5px 24px #0d372f3d;outline:0;
+ color:var(--ink);font-size:.95rem;line-height:1.45;
+}
+#verseLayer .audio-sheet{
+ width:min(96%,470px);padding:0 10px 10px;border-radius:25px;
+ max-height:calc(100vh - 38px);max-height:calc(100dvh - 38px)
+}
+.audio-sheet .verse-card-title{padding:6px 0 1px;touch-action:none;
+ background:var(--card);border:0;gap:4px;justify-content:center}
+.audio-sheet .verse-card-title:before{
+ content:"";position:absolute;top:5px;width:40px;height:4px;border-radius:6px;background:var(--trim)
+}
+.audio-sheet .verse-card-title h3{text-align:center;flex:1;padding:8px 8px 0 0}
+.audio-settings .verse-card-title h3{font-size:.88rem}
+.audio-sheet .verse-card-title button{background:transparent}
+.audio-sheet button:not(.round-tool),.audio-step,.audio-streaming{
+ color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:16px;
+ padding:6px;font-size:.89rem;font-weight:600;line-height:1.4
+}
+.audio-sheet button:active,.voice-list button[aria-pressed=true]{background:var(--pale);color:var(--accent)}
+.audio-sheet button.primary,.audio-whole{width:100%;margin-top:8px}
+.audio-sheet button.primary{background:var(--wood);color:var(--pearl)}
+.audio-sheet :is(input,select){margin:4px 0;border:1px solid var(--trim);border-radius:14px}
+.audio-boundary{display:grid;grid-template-columns:32px 1fr 30%;gap:6px;align-items:center}
+.audio-ranges,.audio-tuning,.audio-sheet .audio-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.audio-ranges{grid-template-columns:repeat(2,minmax(0,1fr))}
+.audio-ranges button[data-range=custom]{border-color:var(--accent);color:var(--accent)}
+.audio-ranges button[data-range=custom]::before{content:"＋";margin-inline-end:4px}
+#verseLayer .audio-streaming{display:flex;align-items:center;justify-content:space-between;
+ gap:4px;padding:4px 12px;min-height:44px;margin-top:0;background:transparent;border:0;font-size:.84rem}
+.audio-streaming input{width:22px;height:22px;min-height:0;accent-color:var(--accent);margin:0}
+#verseLayer :is(.audio-quick,.audio-bar){
+ bottom:2px;display:flex;align-items:center;justify-content:space-evenly;gap:4px;
+ width:min(calc(100% - 16px),350px);padding:3px 5px;border-radius:32px
+}
+#verseLayer .audio-bar{max-width:288px}
+:is(.audio-bar,.audio-quick) button{background:none;border:none;border-radius:100px;padding:2px}
+.audio-bar .audio-transport{display:contents}
+#verseLayer :is(.audio-bar,.audio-quick,.audio-sheet) .audio-toggle{
+ background:linear-gradient(135deg,#187963,#0b4d41);color:#fff8da;border-color:#ead19b;
+ box-shadow:inset 0 1px #ffffff4d,0 2px 6px #002b2026
+}
+#verseLayer .audio-transport button{padding:5px 1px;font-size:.76rem}
+.audio-transport button span{display:block;margin-top:3px}
+.audio-transport button svg{width:23px;height:23px;stroke-width:1.8}
+.audio-sheet .audio-transport button:disabled{opacity:.55}
+#verseLayer .voice-choice{
+ display:flex;min-width:0;align-items:center;gap:9px;text-align:start;
+ font-size:.92rem;color:var(--ink);padding-inline:8px;flex:1
+}
+#verseLayer .audio-sheet .voice-choice{width:100%;margin:6px 0}
+.voice-choice::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 0 2px 2px;
+ transform:rotate(-45deg);margin-inline:0 3px;flex:none}
+.voice-choice .voice-title{min-width:0;flex:1}
+.voice-title :is(b,span){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-title span{font-size:.75rem;color:var(--muted);font-weight:500}
+.voice-choice svg{margin:0;flex:none;padding:6px;width:34px;height:34px;
+ background:var(--pale);color:var(--accent);border-radius:50%;box-shadow:0 0 0 1px var(--trim)}
+.voice-list{max-height:54vh;overflow-y:auto;overscroll-behavior:contain}
+#verseLayer .voice-list button:not([hidden]){display:flex;width:100%;align-items:center;gap:6px;
+ justify-content:space-between;margin-top:4px;text-align:start;padding-inline:10px}
+#verseLayer .voice-list button[aria-pressed=true]{border-color:var(--accent)}
+.voice-list small{color:var(--muted);margin:0;white-space:nowrap}
+.audio-tuning{margin-top:6px}
+.audio-step{padding:0;position:relative;display:grid;justify-items:center;align-content:start}
+.audio-step svg{width:20px;height:20px;stroke:var(--accent);stroke-width:1.7;fill:none;
+ stroke-linecap:round;stroke-linejoin:round;margin-top:7px}
+.audio-step span{font-size:.74rem;line-height:1.5;padding:2px 0 4px;text-align:center;color:var(--muted)}
+.audio-halves{display:flex;direction:ltr;align-items:center;width:100%;position:relative;margin-top:auto}
+#verseLayer .audio-halves button{
+ width:50%;min-width:0;min-height:46px;color:var(--accent);font-size:1rem;
+ border-radius:0 0 0 16px;border:0;border-top:1px solid var(--edge);
+ background:var(--card);padding:0 0 0 4px;text-align:left
+}
+#verseLayer .audio-halves button+button{border-left:1px solid var(--edge);
+ border-radius:0 0 16px;padding:0 4px 0 0;text-align:right}
+#verseLayer .audio-halves button:active{background:var(--pale)}
+.audio-halves b{position:absolute;left:50%;transform:translateX(-50%);padding:2px;
+ pointer-events:none;color:var(--accent);font-weight:700;background:var(--card);isolation:isolate;
+ border-radius:10px;font-size:.87rem;white-space:nowrap;z-index:1;min-width:28px;text-align:center}
+@media(max-width:374px){
+ .audio-tuning{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #verseLayer .audio-halves button{padding-inline:12px}
+ .audio-step{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px}
+ .audio-step svg{margin:4px 0 0;width:17px;height:17px}
+ .audio-step span{padding:4px 0 0}
+ .voice-choice svg{display:none}
+}
+@media(max-height:430px){
+ #verseLayer .audio-sheet{max-height:calc(100dvh - 15px)}
+}

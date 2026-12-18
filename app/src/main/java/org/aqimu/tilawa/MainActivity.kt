@@ -54,7 +54,20 @@ class MainActivity : Activity() {
         else -> "idle"
     }
     private fun signalListener(value: String, owner: Int = listenerId, background: Boolean = false) {
-        evaluate("window.nativeListening?.($owner,'$value',$background)")
+        if (closing) return
+        val script = "window.nativeListening?.($owner,'$value',$background)"
+        if (value != "active" && value != "idle" && value != "capturing") return evaluate(script)
+        // The ring is composited separately from the page. Request a frame
+        // after the DOM change is ready, even on a completely stationary page.
+        web.evaluateJavascript(script) {
+            if (!closing && owner == listenerId && web.isAttachedToWindow) {
+                web.postVisualStateCallback(owner.toLong(), object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (!closing && requestId == listenerId.toLong()) web.postInvalidateOnAnimation()
+                    }
+                })
+            }
+        }
     }
     private var started = false
     private var keepReaderAwake = false
@@ -105,7 +118,6 @@ class MainActivity : Activity() {
         // Screen-off can leave the activity paused before onStop arrives.
         if (!screenInteractive()) {
             finishSession(background = true)
-            verseTools.stop()
             recordings.stopPlayback()
         }
         super.onPause()
@@ -134,10 +146,15 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openUpdateNotice()
+        openNotificationTarget()
     }
 
-    private fun openUpdateNotice() {
+    private fun openNotificationTarget() {
+        if (pageLoaded && intent.action == "org.aqimu.tilawa.PLAYBACK_OPTIONS") {
+            intent.action = null
+            verseTools.openOptions()
+            return
+        }
         if (pageLoaded && intent.getBooleanExtra("updates", false)) {
             intent.removeExtra("updates")
             evaluate("showUpdates()")
@@ -177,7 +194,7 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 pageLoaded = true
-                openUpdateNotice()
+                openNotificationTarget()
                 offerUpdate()
             }
 
@@ -331,15 +348,16 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun verseAction(action: String, data: String) {
-            if (data.length > 24000) return
+            val playback = action == "play" || action == "resume"
+            if (data.length > (if (action == "play") 65536 else 24000)) return
             runOnUiThread {
                 // The WebView asks for its book list while loading, possibly before onStart.
                 if (closing) return@runOnUiThread
-                if (!started && action != "list") {
-                    if (action == "play") verseTools.handle("inactive", data)
+                if (!started && action != "list" && action != "sync" && action != "stop") {
+                    if (playback) verseTools.handle("inactive", data)
                     return@runOnUiThread
                 }
-                if (action == "play") {
+                if (playback) {
                     if (!screenInteractive()) {
                         verseTools.handle("inactive", data)
                         return@runOnUiThread
@@ -672,7 +690,10 @@ class MainActivity : Activity() {
                             mic.stop(keep) { if (!closing && !exam) ui.launch { cues.play(sound) } }
                             // A stalled event stream must not leave the mic button disabled forever.
                             if (keep && !session.isEnded && !closing) {
-                                collect.cancelAndJoin()
+                                collect.cancel()
+                                check(withTimeoutOrNull(2_000L) { collect.join() } != null) {
+                                    "pause event drain timeout"
+                                }
                                 held = Held(owner, session, clock.sentMs)
                             } else if (withTimeoutOrNull(2_000L) { collect.join() } == null)
                                 error("event drain timeout")
@@ -749,7 +770,7 @@ class MainActivity : Activity() {
             } finally {
                 // Clear the previous owner before announcing availability.
                 if (finishJob === coroutineContext[Job]) finishJob = null
-                signalListener("idle")
+                signalListener("idle", owner)
                 if (!closing) web.post { offerUpdate() }
             }
         }
@@ -779,7 +800,6 @@ class MainActivity : Activity() {
         started = false
         web.keepScreenOn = false
         recordings.stopPlayback()
-        verseTools.stop()
         verseTools.cancelImage()
         finishSession(background = true)
         super.onStop()
