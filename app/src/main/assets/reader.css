@@ -1,5 +1,7 @@
 @font-face{font-family:Plex;src:url(plex.woff2) format("woff2");font-weight:400 700;font-display:swap}
 *{box-sizing:border-box}
+body,button,label,select,summary,[role=button]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable]:not([contenteditable=false]){-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 :root{color-scheme:light;--shell:#eddfbe;--card:#fff9ea;--paper:#fcf1d7;--ink:#231c12;--trim:#b49451;--accent:#735018;--panel:#122c27;--pale:#eed7a1}
 main[data-theme=silver]{--shell:#cbd0d5;--card:#f4f6f7;--paper:#eef0f2;--ink:#192733;--trim:#8a99a6;--accent:#354b5d;--panel:#263540;--pale:#edf4f7}
 main[data-theme=sage]{--shell:#c8d6c5;--card:#f4f8eb;--paper:#e7efd9;--ink:#233d32;--trim:#839974;--accent:#315d45;--panel:#163e34;--pale:#dee8c3}
@@ -144,7 +146,8 @@ header{
 }
 header button{min-width:0}
 header #playlists svg{width:24px;height:24px}
-#review svg{width:29px;height:29px}
+#review svg{width:32px;height:32px;pointer-events:none;stroke-width:1.8}
+#review .test-check{stroke:#ffdc87;stroke-width:2.6}
 header #locationPicker{
   display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);
   padding:0;min-width:0;

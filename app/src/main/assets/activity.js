@@ -588,7 +588,7 @@
         const next={...p,done:[],startDay:day(start)};
         delete next.partialUnits;
         if(p.until){
-          const duration=Math.max(0,dayNumber(p.until)-dayNumber(p.startDay||p.until));
+          const duration=p.duration?p.duration-1:Math.max(0,dayNumber(p.until)-dayNumber(p.startDay||p.until));
           start.setDate(start.getDate()+duration);
           next.until=day(start);
         }
@@ -740,8 +740,12 @@
     meter.max=target || 1; meter.value=total ? meter.max : Math.min(count,target);
     meter.setAttribute("aria-hidden","true");
     open.append(meter);
+    const toggle=button("•••",()=>expand(actions.hidden),line,"goal-overflow");
+    toggle.setAttribute("aria-label","خيارات "+p.name);
     function expand(visible) {
       actions.hidden=!visible;
+      toggle.setAttribute("aria-expanded",String(visible));
+      if(visible)wrap.scrollIntoView({block:"nearest"});
     }
     expand(false);
     button("التفاصيل",()=>details(p.id,showMenu),actions);
@@ -749,30 +753,47 @@
     button("أرشفة",()=>archivePlan(p,showMenu),actions);
     button("حذف",()=>deletePlan(p,showMenu),actions);
     if(!p.noManual)button("إضافة قراءة",()=>manual(p.id,showMenu),actions);
-    swipeActions(line,actions,expand);
+    swipeActions(line,actions,expand,toggle);
   }
-  function swipeActions(line,actions,expand){
-    let start, suppressUntil=0;
+  function swipeActions(line,actions,expand,toggle){
+    let start, moved=false;
+    toggle.addEventListener("pointerup",e=>{
+      if(!line.contains(toggle) || !moved)finishTouchTap(e,toggle);
+    });
     line.addEventListener("pointerdown",e=>{
       if (!e.isPrimary || e.button!==0) return;
       start={id:e.pointerId,x:e.clientX,y:e.clientY};
-      suppressUntil=0;
+      moved=false;
     });
-    line.addEventListener("pointercancel",()=>{ start=null; });
+    function reset(){
+      start=null;
+      line.style.removeProperty("transform");
+    }
+    line.addEventListener("pointercancel",reset);
+    line.addEventListener("lostpointercapture",e=>{
+      if(e.target===line && e.pointerId===start?.id)reset();
+    });
     line.addEventListener("pointermove",e=>{
-      if (start?.id!==e.pointerId || Math.abs(e.clientX-start.x)<12) return;
-      if (!line.hasPointerCapture(e.pointerId)) line.setPointerCapture(e.pointerId);
+      if (start?.id!==e.pointerId) return;
+      const x=e.clientX-start.x, y=Math.abs(e.clientY-start.y);
+      if(!moved){
+        if(Math.max(Math.abs(x),y)<9)return;
+        moved=true;
+        if(y>=Math.abs(x))return reset();
+        line.setPointerCapture(e.pointerId);
+      }
+      line.style.transform="translateX("+Math.max(-22,Math.min(22,x*.4))+"px)";
     });
     line.addEventListener("pointerup",e=>{
       if (start?.id!==e.pointerId) return;
       const dx=Math.abs(e.clientX-start.x),dy=Math.abs(e.clientY-start.y);
-      start=null;
-      if (dx<42 || dx<1.4*dy) return;
-      suppressUntil=Date.now()+550;
+      reset();
+      if (dx<24 || dx<1.2*dy) return;
+      moved=true;
       expand(actions.hidden);
     });
     line.addEventListener("click",e=>{
-      if (e.detail && Date.now()<suppressUntil) {
+      if (e.detail && moved) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -1140,7 +1161,7 @@
     const a = data();
     button("＋ بدء هدف جديد", () => createGoal(showPlans), row(),"goal-start-new");
     title("الأهداف النشطة");
-    info("اسحب الهدف إلى اليمين لتعديله، أو اسحب المقبض لترتيبه.");
+    info("اسحب الهدف يمينًا أو يسارًا لعرض خياراته، واسحب المقبض لترتيبه.");
     const plans=a.plans.filter(p=>!p.archived),date=new Date();
     const today=a.plans.some(p=>p.repeat && !p.archived)?completedToday(a):null;
     function move(id,target){
@@ -1186,9 +1207,13 @@
       item.append(element("strong",p.name),element("small",goalSummary(p)),arrow);
       card.append(rangeMeter(p,today?.get(p.id)));
       const tools=element("div");tools.hidden=true;body.append(tools);
-      function expand(visible){tools.hidden=!visible;toggle.setAttribute("aria-expanded",String(visible));}
+      function expand(visible){
+        tools.hidden=!visible;
+        toggle.setAttribute("aria-expanded",String(visible));
+        if(visible)tools.scrollIntoView({block:"nearest"});
+      }
       expand(false);
-      swipeActions(item,tools,expand);
+      swipeActions(item,tools,expand,toggle);
       if(list.length>1){
         let drag=null,until=0;
         const reset=()=>{
@@ -1230,6 +1255,7 @@
       button("متابعة",()=>continuePlan(p.id),line);
       button("تعديل", () => editPlan(p),line).setAttribute("aria-label","تعديل " + p.name);
       button("أرشفة",()=>archivePlan(p,showPlans),line);
+      button("حذف",()=>deletePlan(p,showPlans),line);
       if(!p.noManual){
         const extra=row();tools.append(extra);
         button("إضافة قراءة",()=>manual(p.id,showPlans),extra).setAttribute("aria-label","إضافة قراءة إلى "+p.name);
@@ -1294,13 +1320,17 @@
     openPanel(old ? "تعديل الخطة" : "خطة جديدة", back,true);
     const source=old || preset || {kind:"تلاوة",daily:1};
     const name = field("اسم الهدف",source.name || "");
-    name.placeholder="اختياري · يُقترح اسم من اختيارك";name.maxLength=60;
+    name.placeholder="اختياري";name.maxLength=60;
     const kind=field("النية",kinds.includes(source.kind)?source.kind:"",
       "select",[...kinds.map(k=>[k,k]),["","نوع آخر"]]);
+    function pair(...labels){
+      const group=element("div");group.className="goal-pair";
+      labels[0].before(group);group.append(...labels);return group;
+    }
+    pair(name.parentElement,kind.parentElement).classList.add("goal-setup");
     const custom=field("النوع المخصص",kind.value?"":source.kind || "");
     custom.maxLength=40;
-    title("النطاق");
-    const list=element("div");body.append(list);
+    const list=element("div");list.className="goal-ranges";body.append(list);
     const rows=[];
     function addSpan(r){
       const box=element("div");box.className="goal-bounds";
@@ -1316,6 +1346,7 @@
         const pick=(label,value)=>{
           const input=field(label,value,u==="p"?"digits":"select",choices);
           line.append(input.parentElement);
+          if(u==="p")input.addEventListener("input",preview);
           input.onchange=preview;
           return input;
         };
@@ -1333,18 +1364,22 @@
     const existing=definitions(source);
     for(const r of existing.length?existing:[{u:"p",a:source.from||1,b:source.to||604}])addSpan(r);
     button("＋ نطاق آخر",()=>{if(rows.length<50){addSpan({u:"s",a:1,b:1});preview();}},row());
-    info("لعكس ترتيب السور، اختر سورة البداية بعد سورة النهاية. تبقى الآيات داخل كل سورة بترتيبها.");
-    title("الوِرد والجدول");
-    const amount=field("المقدار",source.dailyMinutes?"minutes":source.repeat?"repeat":source.until?"flex":source.anyAmount?"any":hasUnit(source)?source.unit:"fixed","select",[
-      ["minutes","عدد ثابت من الدقائق"],
-      ["fixed","عدد ثابت من الصفحات"],["s","عدد ثابت من السور"],["j","عدد ثابت من الأجزاء"],["h","عدد ثابت من الأحزاب"],
-      ["flex","إتمام النطاق بحلول تاريخ"],["repeat","تكرار النطاق كاملًا"],["any","أي مقدار"]]);
+    const amount=field("طريقة التقسيم",source.dailyMinutes?"minutes":source.repeat?"repeat":source.until?(source.duration?"duration":"flex"):source.anyAmount?"any":hasUnit(source)?source.unit:"fixed","select",[
+      ["duration","حسب المدة"],["fixed","صفحات يوميًا"],["minutes","دقائق يوميًا"],
+      ["s","سور يوميًا"],["j","أجزاء يوميًا"],["h","أحزاب يوميًا"],
+      ["flex","تاريخ الإتمام"],["repeat","تكرار النطاق"],["any","أي مقدار"]]);
     const daily=field("صفحات في اليوم",source.daily || 1,"digits");
     const minutes=field("دقائق لكل جلسة",source.dailyMinutes||10,"digits");
     minutes.maxLength=4;
     minutes.oninput=()=>{minutes.value=minutes.value.replace(/[^0-9٠-٩۰-۹]/g,"").slice(0,4);preview();};
     const until=field("تاريخ الإتمام",source.until || "","date");
     until.min=day(new Date());
+    const weeks=!source.duration || (source.weeks && source.duration%7===0);
+    const length=field("المدة",weeks?(source.duration||7)/7:source.duration,"digits");
+    const duration=field("الوحدة",weeks?"weeks":"days","select",[["days","أيام"],["weeks","أسابيع"]]);
+    const period=pair(length.parentElement,duration.parentElement);
+    period.className="goal-duration custom";
+    pair(amount.parentElement,daily.parentElement,minutes.parentElement,until.parentElement,period);
     const timing=field("التكرار",source.days===0?"none":!source.days || source.days===127?"daily":"days",
       "select",[["daily","كل يوم"],["days","أيام محددة كل أسبوع"],["none","دون جدول"]]);
     const days=element("div");days.className="goal-days";body.append(days);
@@ -1362,6 +1397,7 @@
       wrapper.className="feedback-option";wrapper.append(control);body.append(wrapper);return control;
     };
     const memory=checkbox("احتساب القراءة من الذاكرة فقط",!!source.memory);
+    pair(timing.parentElement,memory.parentElement);
     const advanced=element("details");advanced.className="goal-options";
     advanced.append(element("summary","الإعدادات المتقدمة"));body.append(advanced);
     const option=(label,value)=>{
@@ -1382,6 +1418,7 @@
       memory.disabled=kind.value==="حفظ جديد" || kind.value==="مراجعة الحفظ القديم";
       if(memory.disabled)memory.checked=true;
       rounding.parentElement.hidden=amount.value!=="flex";
+      period.hidden=amount.value!=="duration";
       minutes.parentElement.hidden=amount.value!=="minutes";
       const unit=amount.value==="fixed"?"p":amount.value;
       daily.parentElement.hidden=!units[unit];
@@ -1390,7 +1427,7 @@
       days.hidden=timing.value!=="days";
       browse.parentElement.hidden=listen.parentElement.hidden=memory.checked;
       strict.parentElement.hidden=amount.value==="repeat";
-      autoCycle.parentElement.hidden=["repeat","flex"].includes(amount.value);
+      autoCycle.parentElement.hidden=["repeat","flex","duration"].includes(amount.value);
       preview();
     }
     const summary=element("p");summary.className="goal-summary";body.append(summary);
@@ -1400,7 +1437,11 @@
     function drawSessions(){
       const p=draft();previewList.replaceChildren(previewHead);
       if(p.error || p.dailyMinutes || p.anyAmount)return;
-      const unitsList=hasUnit(p)?[...unitGroups(p).keys()]:bounds(p).order;
+      let unitsList=hasUnit(p)?[...unitGroups(p).keys()]:bounds(p).order;
+      if(p.duration && p.done.length){
+        const completed=new Set(p.done);
+        unitsList=unitsList.filter(n=>!completed.has(n));
+      }
       const when=new Date();
       when.setHours(12,0,0,0);
       let offset=0,session=0;
@@ -1447,10 +1488,24 @@
         p.daily=numeric(daily);
         const limit=hasUnit(p)?unitGroups(p).size:order.length;
         if(!valid(p.daily) || p.daily>limit)return {error:"اختر عددًا من ١ إلى "+arabic(limit)+"."};
-      }else if(amount.value==="flex"){
-        if(!until.value || until.value<day(new Date()))return {error:"حدد تاريخًا من اليوم فصاعدًا."};
-        p.until=until.value;
-        if(rounding.value!=="up")p.rounding=rounding.value;
+      }else if(amount.value==="flex" || amount.value==="duration"){
+        if(amount.value==="duration"){
+          if(!p.days)return {error:"اختر أيام القراءة لتقسيم المدة."};
+          if(duration.value==="weeks")p.weeks=true;
+          p.duration=numeric(length)*(p.weeks?7:1);
+          if(!Number.isInteger(p.duration) || p.duration<1 || p.duration>999)
+            return {error:p.weeks?"اختر مدة من ١ إلى ١٤٢ أسبوعًا.":"اختر مدة من ١ إلى ٩٩٩ يومًا."};
+          // Renaming an existing goal must never postpone its deadline.
+          if(old?.duration===p.duration && old.until>=day(new Date()))p.until=old.until;
+          else{
+            const end=new Date();end.setHours(12,0,0,0);
+            end.setDate(end.getDate()+p.duration-1);p.until=day(end);
+          }
+        }else{
+          if(!until.value || until.value<day(new Date()))return {error:"حدد تاريخًا من اليوم فصاعدًا."};
+          p.until=until.value;
+        }
+        if(!p.duration && rounding.value!=="up")p.rounding=rounding.value;
         if(!dueDays(p,new Date()))return {error:"حدد يومًا للقراءة قبل انتهاء المهلة."};
       }else if(amount.value==="minutes"){
         p.dailyMinutes=numeric(minutes);
@@ -1459,6 +1514,7 @@
         if(!manualCredit.checked && !voice.checked)return {error:"فعّل التسميع أو إضافة الجلسات لتسجيل الدقائق."};
       }else if(amount.value==="repeat")p.repeat=true;
       else p.anyAmount=true;
+      if(p.duration && old)p.done=retained(p,old.done);
       const title=p.kind+" · "+caption(spans[0])+(spans.length>1?" وأخرى":"");
       name.placeholder=title.slice(0,60);
       p.name=name.value.trim() || name.placeholder;
@@ -1469,29 +1525,37 @@
       previewList.hidden=!!p.error || !!p.anyAmount || !!p.dailyMinutes;
       if(previewList.open && !previewList.hidden)drawSessions();
       if(p.error){summary.textContent=p.error;return;}
-      const {target,size}=portion(p);
-      summary.textContent=goalSummary(p)+" · "+arabic(size)+" صفحة"+
+      const {target,size,remaining}=portion(p);
+      const count=p.duration?dueDays(p,new Date()):0;
+      summary.textContent=(p.duration?(remaining?(p.done.length?"المتبقي ":"")+arabic(remaining)+" صفحة ÷ "+arabic(count)+(count>=3 && count<=10?" أيام قراءة · ":" يوم قراءة · ")+
+        arabic(target)+" صفحة "+(remaining%count?"في أول يوم":"يوميًا")+" · حتى "+p.until:"اكتمل النطاق"):
+        goalSummary(p)+" · "+arabic(size)+" صفحة")+
+        (decode(p.ranges).some(r=>r.u==="s" && r.a>r.b)?" · ترتيب السور معكوس":"")+
         (hasUnit(p)?" · يُحتسب من كل "+unitNames[p.unit]+" ما يقع ضمن النطاق فقط.":"")+
-        (p.until?" · الورد الأول "+arabic(target)+" صفحة":"");
+        (p.until && !p.duration?" · الورد الأول "+arabic(target)+" صفحة":"");
     }
     daily.oninput=()=>{daily.value=daily.value.replace(/[^0-9٠-٩۰-۹]/g,"").slice(0,3);preview();};
-    until.onchange=timing.onchange=amount.onchange=memory.onchange=controls;
+    length.addEventListener("input",preview);
+    duration.onchange=until.onchange=timing.onchange=amount.onchange=memory.onchange=controls;
     custom.oninput=preview;
     advanced.addEventListener("change",preview);
     kind.onchange=()=>{memory.checked=["حفظ جديد","مراجعة الحفظ القديم"].includes(kind.value);controls();};
     controls();
-    button("حفظ",()=>{
-      const p=draft();if(p.error)return notice(p.error);
-      const a=data();p.id=old?.id || Date.now().toString(36);
-      const done=old?a.plans.find(item=>item.id===old.id)?.done || []:[];
+    function retained(p,done){
       // Different surahs can share one page. Retain credit only if all the
       // verses now required on that page were already covered by the goal.
-      p.done=done.filter(n=>{
+      return done.filter(n=>{
         if(!bounds(p).map.has(n))return false;
         if(p.ranges===old.ranges)return true;
         const before=new Set(selectedKeys(old,n));
         return selectedKeys(p,n).every(key=>before.has(key));
       });
+    }
+    button("حفظ",()=>{
+      const p=draft();if(p.error)return notice(p.error);
+      const a=data();p.id=old?.id || Date.now().toString(36);
+      const done=old?a.plans.find(item=>item.id===old.id)?.done || []:[];
+      p.done=retained(p,done);
       if(p.done.length<done.length && !confirm("سيُستبعد إنجاز الصفحات التي تغيّر محتواها أو خرجت من النطاق. متابعة؟"))return;
       if(hasUnit(p) && old){
         if(old.unit===p.unit && old.ranges===p.ranges && old.memory===p.memory && old.partialUnits)

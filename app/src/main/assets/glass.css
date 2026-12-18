@@ -34,10 +34,11 @@ body[data-ui=dark]{
  --trim:#486358;--accent:#a0ddc8;--pale:#284f44;--edge:#38524c;--muted:#bfd1c7;
  --highlight:#edd18d;--gleam:#423520;--wood:#081c18;--moss:#103f34;--bloom:none;
 }
-body[data-ui=calm]{
- --panel:#dfdfcf;--paper:#e6e7d7;--card:#f3f2e4;--ink:#1f4239;--edge:#c4c8af;
- --trim:#99a68e;--accent:#204e40;--pale:#c8ddca;--muted:#426353;--highlight:#745015;
- --gleam:#f0e5c2;--wood:#204b40;--moss:#365f50
+html body[data-ui=calm]{
+ --shell:#d5e0df;--panel:#e1e9e7;--paper:#e9efeb;--card:#f6f9f5;--ink:#20373e;--edge:#bdcfcc;
+ --trim:#94b0ac;--accent:#21545b;--pale:#c7deda;--muted:#405f61;--highlight:#76531e;
+ --gleam:#f1e5cb;--wood:#284e55;--moss:#366468;--leaf:#ffe6ad;
+ --glass:linear-gradient(110deg,#233f49,#335e63,#294c55);--bloom:0 2px 6px #152f3309
 }
 body[data-ui] #panel{
  --rule:var(--edge);--stroke:var(--trim);--secondary:var(--muted);
@@ -122,8 +123,8 @@ body[data-ui=dark] #panelBody button.primary:not(.exam-mic){background:#e8c981;c
 .exam .exam-hero{padding-block:16px}
 #panelBody .today-card h3,#panelBody .today-card button,.exam-hero h3{color:var(--leaf)}
 #panelBody .today-card .goal-name{color:var(--pearl)}
-#panelBody .today-card :is(.goal-actions,.goal-more[aria-expanded=true]) button,
-#panelBody .today-card .goal-more[aria-expanded=true]{color:var(--ink)}
+#panelBody .today-card .goal-actions button{color:var(--ink);background:var(--card)}
+#panelBody .today-card .goal-overflow[aria-expanded=true]{color:var(--wood);background:var(--leaf)}
 #panelBody .today-card :is(.goal-line,.goal-add){border-color:#ffedc430}
 #panelBody progress{border:0;border-radius:10px;overflow:hidden;height:8px;appearance:none}
 #panelBody progress::-webkit-progress-bar{background:var(--trim)}
@@ -202,7 +203,6 @@ body[data-ui=light]{
  --highlight:#855811;--pale:#ceeee9
 }
 body[data-ui=dark]{--glass:linear-gradient(110deg,#032722f5,#085044f5,#042a28f2)}
-body[data-ui=calm]{--glass:linear-gradient(110deg,#25493bf5,#396854f5,#244c3df2)}
 header,footer,#panel .sheet-heading,body .exam-dock,body .exam-group-dock{
  background:var(--glass);border-color:#f5d288;
  box-shadow:inset 0 1px 1px #ffffff66,inset 0 -1px 1px #ffffff23
@@ -285,7 +285,7 @@ main#reader svg path[data-rub]{
   border-radius:22px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)
 }
 body[data-ui=dark] .verse-card.commentary-card{--card:#14332f}
-body[data-ui=calm] .verse-card.commentary-card{--card:#f3f4ea}
+body[data-ui=calm] .verse-card.commentary-card{--card:#f6f9f5}
 .verse-card.commentary-card{max-height:min(62vh,500px)}
 .commentary-card .verse-card-title select{
   min-width:0;margin:0;color:var(--accent);font-weight:700;box-shadow:none;border:none;
@@ -313,7 +313,7 @@ body[data-ui=calm] .verse-card.commentary-card{--card:#f3f4ea}
 #sessionButtons{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}
 #sessionButtons button[hidden]{display:none}
 #sessionButtons button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-footer nav.two-actions{grid-template-columns:repeat(2,minmax(48px,1fr)) minmax(102px,1fr) repeat(2,minmax(48px,1fr))}
+footer nav.two-actions{grid-template-columns:minmax(102px,1fr) repeat(3,minmax(48px,1fr)) minmax(clamp(48px,100% - 246px,102px),1fr)}
 .two-actions #sessionButtons button{width:48px}
 #sessionButtons :is(#pauseRecitation,#endRecitation) svg{fill:currentColor;stroke:none}
 #pauseRecitation{background:#ffdb8c;color:#163831;box-shadow:inset 0 0 0 1px #fff2bf}

@@ -1021,6 +1021,14 @@ function backup(action) {
   }
   host?.backup(action);
 }
+// A fast second touch after a swipe may have no synthesized click.
+// Only complete a tap on the original control and consume its later click.
+function finishTouchTap(e,control){
+  if(e.pointerType!=="touch" || pressedView?.id!==e.pointerId || pressedView.cancelled ||
+     pressedView.control!==control || !control.contains(document.elementFromPoint(e.clientX,e.clientY)))return;
+  invalidatePress();
+  control.click();
+}
 function modeSwitch(label,auto,change){
   const group=element("div");
   group.className="mode-switch";
@@ -1046,7 +1054,8 @@ function modeSwitch(label,auto,change){
   group.onpointerup=e=>{
     if(!e.isPrimary||start===null)return;
     const dx=e.clientX-start;start=null;
-    if(Math.abs(dx)>=24){drag=true;select(dx>0);}
+    if(Math.abs(dx)>=24){drag=true;select(dx>0);return;}
+    if(e.target===automatic || e.target===manual)finishTouchTap(e,e.target);
   };
   group.addEventListener("click",e=>{
     if(drag&&e.detail){e.stopPropagation();drag=false;}

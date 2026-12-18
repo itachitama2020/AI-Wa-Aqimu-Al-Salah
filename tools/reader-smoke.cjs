@@ -43,6 +43,7 @@ const server=createServer(async (req,res)=>{
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./reader-regression-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+ await require('./goal-swipe-test.cjs')(page);
  await require('./goals-review-test.cjs')(page);
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./activity-review-test.cjs')(page);
@@ -106,6 +107,15 @@ const server=createServer(async (req,res)=>{
  }
  const touch=await page.context().newCDPSession(page);
  const finger=async(type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+ assert(await page.evaluate(()=>{
+   const buttons=[...document.querySelectorAll("footer button")].filter(b=>b.offsetWidth);
+   const rect=document.querySelector("#review").getBoundingClientRect();
+   return Math.abs(rect.x+rect.width/2-innerWidth/2)<1 && buttons.every(b=>{
+     const r=b.getBoundingClientRect();
+     return r.left>=0 && r.right<=innerWidth && r.width>=48 && getComputedStyle(b).userSelect==="none" &&
+       b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+   });
+ }),"centered test and independent footer controls");
  await page.locator("#mic").tap();
  await page.locator("#pauseRecitation").tap();
  await page.locator("#review").tap();
@@ -117,6 +127,7 @@ const server=createServer(async (req,res)=>{
  await page.locator(".review-grid button").first().tap();
  await page.locator(".review-apply .primary").tap();
  await page.locator("#panelBody input").fill("مراجعة الفاتحة");
+ assert.equal(await page.locator("#panelBody input").evaluate(el=>getComputedStyle(el).userSelect),"text");
  await page.locator("#panelBody input").press("Enter");
  assert.equal(await page.isVisible(".review-start"),true,"saved range ready");
  await page.locator(".review-start").tap();
