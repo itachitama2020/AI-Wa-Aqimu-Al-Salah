@@ -40,6 +40,9 @@ class MainActivity : Activity() {
     private var started = false
     private var keepReaderAwake = false
     private var closing = false
+    private var pageTransfer: Job? = null
+    private var editionTransfer: Job? = null
+    private val selections = kotlinx.coroutines.channels.Channel<Pair<String,Boolean>>(32)
     private var pageLoaded = false
     private fun screenInteractive() = getSystemService(PowerManager::class.java)?.isInteractive != false
     private val verseTools by lazy { VerseTools(this, ui, ::evaluate) }
@@ -133,6 +136,10 @@ class MainActivity : Activity() {
         }
         ui.launch(Dispatchers.IO) { ReaderJobs.cleanupInstalled(applicationContext) }
         ui.launch(Dispatchers.IO) {
+            ContentJobs.schedule(applicationContext)
+            for ((source,on) in selections) ContentJobs.select(applicationContext, source, on)
+        }
+        ui.launch(Dispatchers.IO) {
             runCatching { ReaderJobs.schedule(applicationContext) }.onFailure {
                 withContext(Dispatchers.Main) {
                     if (!closing) message("تعذّرت جدولة الخدمات. راجع إعدادات التحديث والنسخ.")
@@ -168,11 +175,22 @@ class MainActivity : Activity() {
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
                     "quran.js", "reader.js", "session-controls.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
-                    else -> if (PAGE_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
+                    else -> if (PAGE_ASSET.matches(path) || PRINT_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
                 }
                 return try {
-                    val stream = if (path.startsWith("pages/tajweed/")) {
-                        assets.open("$path.bin").use { PageData.unpack(it).inputStream() }
+                    val stream = if (path.startsWith("prints/")) {
+                        val source = path.split('/')[1]
+                        val n = path.takeLast(7).take(3).toInt()
+                        if (source !in EditionStore.ids || n !in 1..604) return unavailableAsset()
+                        ContentJobs.editions(applicationContext).read(source,n)?.inputStream()
+                            ?: return unavailableAsset()
+                    } else if (path.startsWith("pages/")) {
+                        val store = ContentJobs.store(applicationContext)
+                        val page = store.byPath[path] ?: return unavailableAsset()
+                        val bytes = store.read(page) ?: return unavailableAsset()
+                        if (path.startsWith("pages/tajweed/"))
+                            PageData.unpack(bytes.inputStream()).inputStream()
+                        else bytes.inputStream()
                     } else assets.open(path)
                     WebResourceResponse(type, if (path.endsWith(".woff2")) null else "UTF-8", stream)
                 } catch (_: java.io.IOException) {
@@ -197,7 +215,7 @@ class MainActivity : Activity() {
     }
 
     private fun unavailableAsset() = WebResourceResponse(
-        "text/plain", "UTF-8", 404, "Not Found", emptyMap(), byteArrayOf().inputStream()
+        "text/plain", "UTF-8", 404, "Not Found", mapOf("Cache-Control" to "no-store"), byteArrayOf().inputStream()
     )
 
     private fun evaluate(expression: String) {
@@ -221,6 +239,59 @@ class MainActivity : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface fun offlineStatus(): String = ContentJobs.status(applicationContext)
+        @JavascriptInterface fun offlineDownload(source: String, on: Boolean) {
+            if (source.length <= 20) selections.trySend(source to on)
+        }
+        @JavascriptInterface fun printPosition(source: String): Int {
+            if (source !in EditionStore.ids) return 1
+            return getSharedPreferences("print-positions",MODE_PRIVATE)
+                .getInt(source,1).coerceIn(1,604)
+        }
+        @JavascriptInterface fun printPage(source: String, page: Int, token: Int) {
+            if (source !in EditionStore.ids || page !in 1..604) return
+            runOnUiThread {
+                if (closing) return@runOnUiThread
+                editionTransfer?.cancel()
+                editionTransfer = ui.launch {
+                    val chapter = try {
+                        withContext(Dispatchers.IO) {
+                            val cache = ContentJobs.editions(applicationContext)
+                            if (cache.read(source,page) == null) {
+                                if (!ContentJobs.isSelected(applicationContext,source)) return@withContext 0
+                                cache.ensure(source,page)
+                            }
+                            cache.surah(source,page)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                      catch (_: Exception) { 0 }
+                    evaluate("window.printArrived?.($token,$chapter)")
+                }
+            }
+        }
+        @JavascriptInterface fun rememberPrint(source: String, page: Int) {
+            if (source in EditionStore.ids && page in 1..604)
+                getSharedPreferences("print-positions",MODE_PRIVATE).edit().putInt(source,page).apply()
+        }
+        @JavascriptInterface fun fetchPage(path: String, token: Int) {
+            if (!PAGE_ASSET.matches(path)) return
+            runOnUiThread {
+                if (closing) return@runOnUiThread
+                pageTransfer?.cancel()
+                pageTransfer = ui.launch {
+                    val ok = try {
+                        withContext(Dispatchers.IO) {
+                            val store = ContentJobs.store(applicationContext)
+                            val page = store.byPath.getValue(path)
+                            store.fetch(listOf(page), repair = true)
+                            store.present(page)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                      catch (_: Exception) { false }
+                    evaluate("window.pageArrived?.($token,$ok)")
+                }
+            }
+        }
         @JavascriptInterface fun verseAction(action: String, data: String) {
             if (data.length > 24000) return
             runOnUiThread {
@@ -410,6 +481,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // A WebView suspended during stop can miss the final message. Query the
+        // real owner on Main, without ending or restarting a later session.
+        @JavascriptInterface fun checkListening(ticket: Int) {
+            runOnUiThread {
+                if (closing) return@runOnUiThread
+                val state = when {
+                    finishJob?.isCompleted == false -> "stopping"
+                    stop != null -> "active"
+                    startJob?.isCompleted == false || permissionAction != null -> "loading"
+                    else -> "idle"
+                }
+                evaluate("window.reconcileListening?.($ticket,'$state')")
+            }
+        }
         @JavascriptInterface fun finishListening() = stopListening(false)
         @JavascriptInterface fun cancelExam() = stopListening(true)
 
@@ -532,6 +617,7 @@ class MainActivity : Activity() {
                 evaluate("listenState('idle')")
                 if (!examExited) readerError("تعذّرت تهيئة التسميع. أعد المحاولة.")
             } catch (failure: Exception) {
+                ensureActive()
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 evaluate("listenState('idle')")
                 if (!examExited) readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
@@ -562,6 +648,8 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 if (!examExited) readerError("أُوقف التسميع. تعذر إنهاء نتيجة الجلسة.")
             } finally {
+                // Clear the previous owner before announcing availability.
+                if (finishJob === coroutineContext[Job]) finishJob = null
                 evaluate("listenState('idle')")
                 if (!closing) web.post { offerUpdate() }
             }
@@ -643,6 +731,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ASSET_HOST = "appassets.androidplatform.net"
+        val PRINT_ASSET = Regex("prints/[a-z-]{1,20}/[0-9]{3}\\.svg")
         val PAGE_ASSET = Regex("pages/(hafs|tajweed)/[0-9]{3}\\.svg")
     }
 

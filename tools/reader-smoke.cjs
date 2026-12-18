@@ -334,6 +334,38 @@ const server=createServer(async (req,res)=>{
  closeScreen();
  if(isHidden())get("hide").click();
  start("112:1");check(!args[4],"fixed");get("endRecitation").click();
+ // Race delayed native stop, repeated taps, lost idle and an old callback.
+ {
+   const finish=Host.finishListening,begin=Host.start;
+   let stops=0;
+   Host.checkListening=()=>{};
+   Host.finishListening=()=>{stops++;listenState("stopping");};
+   for(let i=0;i<100;i++){
+     Host.start=()=>{if(i%2)listenState("active");};
+     start("112:1");
+     const ticket=stopTicket;
+     window.stopRecitation(false);
+     for(let j=0;j<5;j++){get("mic").click();window.stopRecitation(false);start("112:1");}
+     check(stops===i+1 && get("mic").disabled,"stop flood "+i);
+     listenState("active");
+     check(listener==="stopping","late activation");
+     window.reconcileListening(ticket,"idle");
+     check(listener==="idle"&&!activePassage&&!get("mic").hidden&&!get("mic").disabled&&!get("mic").classList.contains("running"),"mic reset "+i);
+     start("112:1");
+     window.reconcileListening(ticket,"idle");
+     check(listener!=="idle","old stop reply");
+     listenState("idle");
+   }
+   Host.start=begin;
+   Host.checkListening=ticket=>window.reconcileListening(ticket,"idle");
+   Host.finishListening=()=>{}; // neither stopping nor idle delivered
+   start("112:1");window.stopRecitation(true);
+   await new Promise(resolve=>setTimeout(resolve,1600));
+   check(listener==="idle"&&pausedSession&&!get("mic").disabled&&!stopProbe,"native idle probe");
+   get("endRecitation").click();
+   check(!pausedSession&&!get("mic").classList.contains("running"),"end after recovered pause");
+   Host.finishListening=finish;delete Host.checkListening;
+ }
  notice("هذا اختبار");
  check(!get("status"),"no bottom notification bar");
  check([...document.querySelectorAll('footer button')].filter(b=>b.getClientRects().length).length===5,"five buttons");
@@ -417,9 +449,17 @@ const server=createServer(async (req,res)=>{
  showMenu();check(document.querySelector(".today-card")&&panel.classList.contains("full"),"goals");
  showSettings();
  const services=body.querySelectorAll(".settings-services button");
- check(services.length===4,"separate settings actions");
+ check(services.length===6,"separate settings actions");
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
- services[1].click();
+ services[4].click();
+ check(body.querySelectorAll(".content-card").length===3 && body.textContent.includes("ياسر سلامة"),"reciter catalog");
+ check(!body.querySelector('[data-on="true"]'),"audio starts off");
+ check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
+ showDownloads(true);
+ check(body.textContent.includes("ورش")&&body.textContent.includes("قالون"),"optional editions");
+ showSettings();
+ check(!refreshContent,"leave cancels download watcher");
+ body.querySelectorAll(".settings-services button")[1].click();
  check(body.querySelector("progress"),"direct updates");
  const mode=body.querySelector(".mode-switch");
  mode.lastChild.click();check(!body.querySelector(".feedback-option").offsetHeight,"hide alerts");

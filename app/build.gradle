@@ -3,27 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-// Keep the source SVGs available to desktop tools. Only the APK substitutes
-// their verified, lossless binary representation.
-def pageClasses = layout.buildDirectory.dir('pageTools')
-def packedPages = layout.buildDirectory.dir('packedPages')
+// Page artwork is fetched independently using the signed index.
 def readerAssets = layout.buildDirectory.dir('readerAssets')
-def compilePageTools = tasks.register('compilePageTools', JavaCompile) {
-    source files('../tools/PackPages.java', 'src/main/java/org/aqimu/tilawa/PageData.java')
-    classpath = files()
-    destinationDirectory.set(pageClasses)
-    options.release.set(17)
-}
-def packPages = tasks.register('packPages', JavaExec) {
-    dependsOn compilePageTools
-    classpath = files(pageClasses)
-    mainClass.set('PackPages')
-    def originals = file('src/main/assets/pages/tajweed')
-    args originals.absolutePath, packedPages.get().asFile.absolutePath
-    inputs.dir(originals)
-    inputs.files(pageClasses)
-    outputs.dir(packedPages)
-}
 // Derive the compact save validator from the same text as the reader.
 def verseCounts = layout.buildDirectory.file('verseIndex/verse-counts.txt')
 def indexVerses = tasks.register('indexVerses') {
@@ -44,10 +25,9 @@ def indexVerses = tasks.register('indexVerses') {
     }
 }
 def stageAssets = tasks.register('stageReaderAssets', Sync) {
-    dependsOn packPages, indexVerses
+    dependsOn indexVerses
     from(verseCounts)
-    from('src/main/assets') { exclude 'pages/tajweed/**' }
-    from(packedPages) { into 'pages/tajweed' }
+    from('src/main/assets') { exclude 'pages/**' }
     into(readerAssets)
 }
 android.sourceSets.main.assets.setSrcDirs([readerAssets])
@@ -69,8 +49,8 @@ android {
         applicationId 'org.aqimu.tilawa'
         minSdk 26
         targetSdk 35
-        versionCode 29
-        versionName '0.8.7'
+        versionCode 30
+        versionName '0.8.8'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

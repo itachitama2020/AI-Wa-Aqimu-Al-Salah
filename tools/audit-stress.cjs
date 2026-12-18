@@ -83,6 +83,7 @@ async function exercise({quick,seed,legacy}){
   }
   await document.fonts.ready;
   const services=["النسخ الاحتياطي والاستعادة",update,"مشاركة التطبيق","التفسير ومعاني الكلمات"];
+  if(typeof showDownloads==="function")services.push("تحميل القراءات","تحميل المصاحف");
   const links=[test,"الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
   const rounds=quick?8:500;
   const updateActions=()=>{

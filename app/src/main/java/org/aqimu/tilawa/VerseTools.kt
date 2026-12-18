@@ -1,6 +1,7 @@
 package org.aqimu.tilawa
 
 import android.app.Activity
+import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -24,6 +25,24 @@ import java.net.URL
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
 
+/** Shared by playback and the opt-in offline job. The process holds no Activity here. */
+internal object RecitationCache {
+    val ids = RecitationFiles.ids
+    @Volatile private var cache: RecitationFiles? = null
+
+    private fun files(c: Context): RecitationFiles = cache ?: synchronized(this) {
+        val app = c.applicationContext
+        cache ?: RecitationFiles(File(app.noBackupFilesDir, "recitations"),
+            { source -> app.assets.open("reciters/$source.tsv") }).also { cache = it }
+    }
+
+    // The scheduler calls stored from its I/O worker.
+    fun stored(c: Context, source: String, key: String) = files(c).stored(source, key)
+    suspend fun ensure(c: Context, source: String, key: String): File =
+        withContext(Dispatchers.IO) { files(c).ensure(source, key) }
+    fun playback(c: Context, source: String, key: String) = files(c).playback(source, key)
+}
+
 /** The WebView sends verse keys and commands, never arbitrary URLs or paths. */
 internal class VerseTools(
     private val activity: Activity,
@@ -40,7 +59,6 @@ internal class VerseTools(
     private var imageJob: Job? = null
     private val downloads = mutableSetOf<String>()
     private val books = mapOf("easy" to "tafsir-book-2012", "short" to "tafsir-book-2003", "words" to "meanings")
-    private val reciters = mapOf("afasy" to "Alafasy_64kbps", "husary" to "Husary_64kbps")
     private fun book(id: String) = File(activity.filesDir, "tafsir-${books.getValue(id)}.json")
     private fun reply(id: Int, kind: String, value: String = "") {
         evaluate("verseReply($id,'$kind',${JSONObject.quote(value)})")
@@ -86,7 +104,8 @@ internal class VerseTools(
                         reply(id,"failed","تعذّر فتح الكتاب.")
                     }
                 }
-                "play" -> if (verse.matches(key) && source in reciters) play(id,key,source)
+                "play" -> if (verse.matches(key) && source in RecitationCache.ids) play(id,key,source)
+                    else reply(id,"failed","القارئ أو الآية غير متاح.")
                 "busy" -> reply(id,"failed","أوقف التسميع وانتظر اكتمال حفظ التسجيل.")
                 "inactive" -> reply(id,"stopped")
                 "stop" -> stop()
@@ -192,7 +211,6 @@ internal class VerseTools(
 
     private fun play(id: Int, key: String, source: String) {
         stop()
-        val file = key.split(":").joinToString("") { it.padStart(3,'0') }
         val queue = audio ?: Handler(HandlerThread("VerseAudio").also {
             it.start()
             audioThread = it
@@ -228,7 +246,9 @@ internal class VerseTools(
                         }
                     } catch (_: Exception) { finish(false) }
                 }
-                media.setDataSource("https://everyayah.com/data/${reciters.getValue(source)}/$file.mp3")
+                val location = RecitationCache.playback(activity,source,key)
+                if (playId != id) return@post
+                media.setDataSource(location)
                 if (playId == id) media.prepareAsync()
             } catch (_: Exception) { finish(false) }
         }

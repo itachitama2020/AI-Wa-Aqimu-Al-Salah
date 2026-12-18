@@ -8,8 +8,8 @@ const lib=path.join(home,"lib");
 const jdk=process.env.JAVA_HOME || ".toolchain/jdk-21.0.11+10";
 const java=fs.existsSync(jdk)?path.join(jdk,"bin","java"):"java";
 const cp=fs.readdirSync(lib).filter(f=>/^(kotlin-stdlib-|kotlinx-coroutines-core-jvm-)\d.*\.jar$/.test(f)).map(f=>path.join(lib,f)).join(path.delimiter);
-const suites=["PanelActionsTest","ScheduleTest","SilenceTest","DownloadTest","RecordingArchiveTest"];
-const source=["PanelOwner","ApkShare","SchedulePolicy","SilenceDetector","UpdateDownload","RecordingArchive"].map(n=>"app/src/main/java/org/aqimu/tilawa/"+n+".kt");
+const suites=["PanelActionsTest","ScheduleTest","SilenceTest","DownloadTest","RecordingArchiveTest","PageStoreTest","RecitationCacheTest","EditionStoreTest"];
+const source=["PanelOwner","ApkShare","SchedulePolicy","SilenceDetector","UpdateDownload","RecordingArchive","PageStore","RecitationCache","EditionStore"].map(n=>"app/src/main/java/org/aqimu/tilawa/"+n+".kt");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"wartil-tests-"));
 const options={stdio:"inherit",timeout:120000};
 try{

@@ -15,8 +15,8 @@ const themes = {
 };
 const editions = {
   print: "مصحف المدينة • حفص",
-  color: "التجويد الملوّن • المدينة ١٤٤١ هـ",
-  mono: "صفحات التجويد • حبر موحّد"
+  color: "المدينة ١٤٤١ هـ • أحكام التجويد الملوّنة",
+  mono: "المدينة ١٤٤١ هـ • حبر موحّد"
 };
 const host = window.Host;
 const defaults = () => ({
@@ -310,6 +310,9 @@ document.addEventListener("click",event=>{
 document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidatePress();});
 function leavePanel(){
   ++panelVisit;
+  clearTimeout(contentTimer);refreshContent=null;
+  delete window.printArrived;
+  panel.classList.remove("print-view");
   invalidatePress();
   if(panel.dataset.backups){
     delete panel.dataset.backups;
@@ -484,7 +487,19 @@ function warmPages(directory,page){
     }
   },180);
 }
+let pendingVisible=null;
+window.pageArrived=(token,ok)=>{
+  if(pendingVisible?.token===token)pendingVisible.finish(ok);
+};
+function fetchVisible(file,token){
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>window.pageArrived(token,false),75000);
+    pendingVisible={token,finish(ok){clearTimeout(timer);pendingVisible=null;resolve(ok);}};
+    host.fetchPage(file,token);
+  });
+}
 async function render(keepRange=false) {
+  pendingVisible?.finish(false);
   refreshLabels();
   const request=++generation, page=displayPage();
   clearTimeout(warmTimer);
@@ -503,7 +518,16 @@ async function render(keepRange=false) {
         svgGroups=new Map();wordGroups=new Map();paintRows=[];
       }
       reader.setAttribute("aria-busy","true");
-      const svg=await loadSource(file);
+      let svg;
+      try{svg=await loadSource(file);}
+      catch(error){
+        if(request!==generation||!host?.fetchPage)throw error;
+        const waiting=element("div","جارٍ تحميل الصفحة "+arabic(page)+"…");
+        waiting.className="load";waiting.setAttribute("role","status");
+        reader.replaceChildren(waiting);
+        if(!await fetchVisible(file,request)||request!==generation)throw error;
+        svg=await loadSource(file);
+      }
       if(request!==generation)return;
       if(svg.localName!=="svg")throw Error("asset");
       const content=document.adoptNode(svg);
@@ -532,7 +556,7 @@ async function render(keepRange=false) {
     svgGroups=new Map();wordGroups=new Map();paintRows=[];
     const message=element("div");
     message.className="load";
-    message.append(element("p","تعذّر عرض الصفحة."));
+    message.append(element("p","تعذّر عرض الصفحة. تحقّق من الاتصال والمساحة ثم أعد المحاولة."));
     button("إعادة المحاولة",render,message);
     reader.replaceChildren(message);
   }finally{
@@ -813,6 +837,125 @@ function choice(label, choices, selected, change) {
   };
   body.append(select);
 }
+const recitationSources=[
+  ["afasy","مشاري العفاسي","٨٥٨ م.ب"],
+  ["husary","محمود خليل الحصري","١٫٢٣ غ.ب"],
+  ["salama","ياسر سلامة","١٫٥٥ غ.ب"]
+];
+const otherPrints=[
+  ["warsh-kfqc","مصحف المدينة • ورش عن نافع","٣٤٥ م.ب قبل الضغط"],
+  ["qalon-kfqc","مصحف المدينة • قالون عن نافع","٣٠٨ م.ب قبل الضغط"]
+];
+let printSerial=0;
+function openPrint(source,label){
+  openPanel(label,()=>showDownloads(true));
+  panel.classList.add("print-view");
+  const area=element("div"),controls=element("form"),number=element("input");
+  area.className="print-page";
+  controls.className="print-controls";
+  const previous=button("السابقة",()=>go(page-1),controls);
+  number.type="text";number.inputMode="numeric";number.maxLength=3;
+  number.setAttribute("aria-label","رقم الصفحة من ١ إلى ٦٠٤");
+  number.onfocus=()=>number.select();
+  controls.append(number);
+  const next=button("التالية",()=>go(page+1),controls);
+  body.append(area,controls);
+  let page=host?.printPosition?.(source)||1,origin=null;
+  controls.onsubmit=e=>{
+    e.preventDefault();
+    const n=Number(number.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16)));
+    number.blur();
+    if(Number.isInteger(n)&&n>=1&&n<=604)go(n);
+    else number.value=arabic(page);
+  };
+  area.onpointerdown=e=>{if(e.isPrimary)origin=[e.clientX,e.clientY];else origin=null;};
+  area.onpointercancel=()=>{origin=null;};
+  area.onpointerup=e=>{
+    if(!origin||!e.isPrimary)return;
+    const delta=e.clientX-origin[0],vertical=e.clientY-origin[1];origin=null;
+    if(Math.abs(delta)>Math.max(48,Math.abs(vertical)*1.5))go(page+(delta>0?1:-1));
+  };
+  function go(n){
+    if(n<1||n>604)return;
+    const request=++printSerial;
+    page=n;number.value=arabic(n);previous.disabled=n===1;next.disabled=n===604;
+    const current=()=>request===printSerial&&area.isConnected;
+    get("panelTitle").textContent=label;
+    area.replaceChildren(element("p","جارٍ فتح الصفحة "+arabic(n)+"…"));
+    function failed(){
+      if(!current())return;
+      area.replaceChildren(element("p","الصفحة غير متاحة. تأكد من تفعيل التنزيل والاتصال بالإنترنت."));
+      button("إعادة المحاولة",()=>go(n),area);
+    }
+    window.printArrived=(token,chapter)=>{
+      if(token!==request||!current())return;
+      if(!chapter)return failed();
+      const img=element("img");
+      img.alt=label+" • صفحة "+arabic(n);img.draggable=false;
+      img.onerror=failed;
+      img.onload=()=>{
+        if(!current())return;
+        get("panelTitle").textContent=label+" · "+Quran.chapters[chapter];
+        area.replaceChildren(img);
+        host?.rememberPrint?.(source,n);
+      };
+      img.src="prints/"+source+"/"+String(n).padStart(3,"0")+".svg";
+    };
+    if(host?.printPage)host.printPage(source,n,request);else failed();
+  }
+  go(page);
+}
+let contentTimer,refreshContent;
+function showDownloads(books=false){
+  openPanel(books?"تحميل المصاحف":"تحميل القراءات",showSettings);
+  body.append(element("p",books?
+    "تُنزل صفحات حفص الناقصة تلقائيًا. الملوّن والحبر الموحّد لهما الرسم نفسه، وتظهر ألوان أحكام التجويد في الملوّن فقط.":
+    "يعمل كل قارئ عبر الإنترنت تلقائيًا. نزّل تلاوة كاملة للاستماع دون اتصال. إيقاف التنزيل يبقي الآيات المحفوظة."));
+  body.append(element("small","يستمر التنزيل في الخلفية على شبكة غير محدودة مثل واي فاي. يمكنك مغادرة هذه الشاشة."));
+  const items=[];
+  for(const [source,label,size] of books?[["pages","حفص عن عاصم · الطبعات الثلاث","١٦٥ م.ب"],...otherPrints]:recitationSources){
+    const core=source==="pages";
+    const card=element("section");card.className="content-card";body.append(card);
+    card.append(element("h3",label));
+    const info=element("small"),bar=element("progress"),actions=element("div");
+    actions.className="row";
+    bar.setAttribute("aria-label","تقدم تحميل "+label);
+    card.append(info,bar,actions);
+    const toggle=button("",()=>{
+      toggle.disabled=true;
+      host.offlineDownload(source,core||toggle.dataset.on!=="true");
+      clearTimeout(contentTimer);
+      contentTimer=setTimeout(()=>refreshContent?.(),450);
+    },actions);
+    const view=books&&!core?button("فتح المصحف",()=>openPrint(source,label),actions):null;
+    if(view)view.setAttribute("aria-label","فتح مصحف "+label);
+    items.push(data=>{
+      const d=data[source],n=d?.count||0,total=d?.total||(core?1208:books?604:6236);
+      const active=!!d?.enabled,done=n>=total;
+      const detail=done?"مكتمل":d?.error||(active?(n?"قيد الاستكمال":"بانتظار التنزيل"):n?"متوقف":books?"اختياري":"عبر الإنترنت");
+      info.textContent=[size,detail,n?arabic(n)+" من "+arabic(total)+(books?" صفحة":" آية"):""].filter(Boolean).join(" · ");
+      bar.max=total;bar.value=n;bar.hidden=done||(!n&&!active);
+      toggle.hidden=done||(core&&!d?.error);
+      toggle.disabled=!host?.offlineDownload||!d;
+      toggle.dataset.on=String(active);
+      toggle.textContent=core?"إعادة المحاولة":active?"إيقاف التنزيل":n?"استكمال التنزيل":"تنزيل";
+      toggle.setAttribute("aria-label",toggle.textContent+" "+label);
+      if(view)view.hidden=!n&&!active;
+      return active&&!done;
+    });
+  }
+  if(books)body.append(element("p","المصاحف الإضافية للقراءة من صفحاتها الأصلية. التسميع والتلوين التفاعلي متاحان في طبعات حفص."));
+  refreshContent=()=>{
+    clearTimeout(contentTimer);
+    if(document.hidden)return;
+    let data={};
+    try{data=JSON.parse(host?.offlineStatus?.()||"{}");}catch(_){}
+    const running=items.map(draw=>draw(data)).some(Boolean);
+    if(running)contentTimer=setTimeout(refreshContent,2500);
+  };
+  refreshContent();
+}
+
 function showSettings() {
   openPanel("الإعدادات",null,true);
   const services=element("nav");
@@ -824,7 +967,9 @@ function showSettings() {
     ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
     ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
     ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
-    ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"]
+    ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
+    ["تحميل القراءات",()=>showDownloads(false),"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"],
+    ["تحميل المصاحف",()=>showDownloads(true),"M4 4h16v16H4zM12 7v9m-4-4 4 4 4-4"]
   ]){
     const item=button(label,open,services);
     const icon=document.createElementNS(svgNS,"svg");
@@ -881,6 +1026,7 @@ function showSettings() {
     render();
   });
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
+  button("مصاحف ورش وقالون",()=>showDownloads(true));
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
     if(!commit({weight}))return false;
     refreshLabels();
@@ -1174,6 +1320,30 @@ window.screenSleep=()=>{
   clearWordLight();
   syncLight();
 };
+// Stop probes exist only while waiting for Android. A late reply cannot
+// take control of the next recording, even after a fast stop/start sequence.
+let stopTicket=0,stopProbe=0,stopRetried=false;
+function endStopProbe(){
+  clearTimeout(stopProbe);stopProbe=0;stopTicket++;stopRetried=false;
+}
+function watchStop(){
+  if(!host?.checkListening||stopProbe||document.hidden)return;
+  const ticket=stopTicket;
+  stopProbe=setTimeout(()=>{
+    stopProbe=0;
+    if(ticket!==stopTicket||document.hidden||(!stopIntent&&listener!=="stopping"))return;
+    watchStop();
+    host.checkListening(ticket);
+  },1200);
+}
+window.reconcileListening=(ticket,native)=>{
+  if(ticket!==stopTicket||(!stopIntent&&listener!=="stopping"))return;
+  if(native==="idle")listenState("idle");
+  else if(stopIntent&&!stopRetried&&(native==="active"||native==="loading")){
+    stopRetried=true;
+    host.finishListening();
+  }
+};
 window.stopRecitation=pause=>{
   if(!pause && pausedSession && listener==="idle" && !window.exam?.capturing()){
     // The recording and its activity were already closed at pause.
@@ -1188,10 +1358,11 @@ window.stopRecitation=pause=>{
   // Lock the buttons before the asynchronous Android acknowledgement. Keep
   // the real listener state until its last recognition events are drained.
   window.sessionControls.update("stopping",false,false);
+  watchStop();
   try{host.finishListening();}
   catch(_){
     if(activePassage && listener!=="stopping"){
-      stopIntent=null;
+      endStopProbe();stopIntent=null;
       window.sessionControls.update(listener,!!pausedSession,false);
       readerError("تعذر طلب إيقاف التسميع. حاول مجددًا.");
     }
@@ -1234,6 +1405,25 @@ function start(key, free = false) {
 function listenState(value) {
   if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent))return;
   if(value==="loading" && listener==="active")return;
+  if(value==="stopping")watchStop();
+  if(value==="idle")endStopProbe();
+  const testing=!!window.exam?.capturing();
+  try{
+    applyListenerState(value,testing);
+  }finally{
+    // UI cleanup must not depend on history, feedback, storage or SVG paint.
+    if(value==="idle"&&!testing&&activePassage){
+      pausedSession=stopIntent==="pause"?activePassage:null;
+      activePassage=stopIntent=null;
+    }
+    listener=value;
+    get("pronounce").disabled=value!=="idle";
+    get("review").disabled=value!=="idle";
+    window.sessionControls.update(value,!!pausedSession,testing && value!=="idle");
+    if(testing)window.exam.listen(value);
+  }
+}
+function applyListenerState(value,testing){
   const endedRecording=value==="idle"?recordingPosition?.id:null;
   if(value==="active" && !recordingPosition && host?.recordingRange){
     const id=host.recordingId();
@@ -1244,7 +1434,6 @@ function listenState(value) {
     if(first && last)host.recordingRange(id,first,last);
     window.refreshRecordings?.();
   }
-  const testing=!!window.exam?.capturing();
   if(!testing && value!=="active")clearReplayView();
   if(!testing && value==="active")pausedSession=null;
   if (!testing && value === "idle" && (listener === "active" || listener === "stopping")) {
@@ -1284,8 +1473,6 @@ function listenState(value) {
   }
   listener = value;
   syncLight();
-  get("pronounce").disabled=value!=="idle";
-  get("review").disabled=value!=="idle";
   if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
   if(!testing){
     if(value==="active" && current && followReadingPosition()){
@@ -1293,12 +1480,6 @@ function listenState(value) {
     }else if(state.edition==="print" && (value==="loading" || value==="idle"))render();
     else {refreshLabels();paint();}
   }
-  const mic = get("mic");
-  mic.classList.toggle("running",value!=="idle");
-  mic.ariaLabel = ({idle: "ابدأ التسميع", loading: "إلغاء التحميل", active: "أوقف التسميع", stopping: "جارٍ الإيقاف"})[value];
-  mic.disabled = value === "stopping";
-  window.sessionControls.update(value,!!pausedSession,testing && value!=="idle");
-  if(testing)window.exam.listen(value);
 }
 let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
@@ -1470,7 +1651,10 @@ document.addEventListener("visibilitychange",()=>{
   syncReadingClock();
   if(document.hidden){
     cancelPageGesture();clearTimeout(warmTimer);clearTimeout(previewTimer);
-  }else window.downloadChanged?.();
+  }else {
+    window.downloadChanged?.();refreshContent?.();
+    if(stopIntent||listener==="stopping")watchStop();
+  }
 });
 syncReadingClock();
 setupReview();

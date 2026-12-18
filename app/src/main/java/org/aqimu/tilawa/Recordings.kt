@@ -233,7 +233,16 @@ internal class Recordings(
 
         suspend fun stop(onStopped: suspend () -> Unit) {
             running = false
-            reader.join()
+            if (withTimeoutOrNull(3_500L) { reader.join() } == null) {
+                // A blocked vendor AudioRecord.stop must not own the controls.
+                // No further reads are accepted. Keep final AAC frames intact.
+                reader.cancel()
+                recognition.cancel()
+                engine.cancel()
+                audio.close()
+                withTimeoutOrNull(2_000L) { writer?.join() }
+                error("microphone release timeout")
+            }
             // AudioRecord has stopped and released. Emit once before the SDK drain.
             onStopped()
             // Both consumers drain in parallel. Bound the entire drain, including

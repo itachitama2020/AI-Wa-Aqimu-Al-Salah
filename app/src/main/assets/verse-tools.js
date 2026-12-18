@@ -379,7 +379,7 @@
       for(const [value,name] of choices)select.add(new Option(name,String(value)));
       return select;
     }
-    const source=field("القارئ", [["afasy","مشاري العفاسي"],["husary","محمود خليل الحصري"]]);
+    const source=field("القارئ", recitationSources.map(([id,name])=>[id,name]));
     const count=field("تكرار التحديد",[[1,"مرة واحدة"],[2,"مرتان"],[3,"٣ مرات"],[5,"٥ مرات"],[-1,"عدد مخصّص"],[0,"بلا نهاية"]]);
     const custom=element("input");custom.type="number";custom.required=true;custom.inputMode="numeric";custom.min="1";custom.max="9999";custom.value="10";
     custom.hidden=true;custom.setAttribute("aria-label","عدد مرات التكرار");count.parentElement.after(custom);
@@ -390,7 +390,7 @@
       hint.hidden=true;box.append(hint);each.onchange=()=>{hint.hidden=each.value!=="0";};
     }
     const delay=field("الفاصل بالثواني",Array.from({length:11},(_,i)=>[i,arabic(i)]));
-    box.append(element("small","التلاوة عبر الإنترنت · EveryAyah.com"));
+    box.append(element("small","التشغيل عبر الإنترنت أو من الحفظ المتاح · EveryAyah.com"));
     const start=button("تشغيل",()=>{
       if(listener!=="idle" || document.hidden || !panel.hidden || !selected.length || window.exam?.capturing())return;
       const rounds=count.value==="-1"?Number(custom.value):Number(count.value);

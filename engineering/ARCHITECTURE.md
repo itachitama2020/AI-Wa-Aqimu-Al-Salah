@@ -5,13 +5,13 @@
 | المسار | المالك والبيانات | البدء والنهاية والفشل |
 |---|---|---|
 | F-01, F-02 | AndroidManifest.xml وMainActivity.kt ينشئان WebView. index.html يحمّل وحدات JS وCSS. reader.js يملك state وصفحة المصحف وpanel وpanelBack وموضع التركيز. reader.css وglass.css للمظهر | ضغط أو سحب ثم jump/render وتحديث SVG. أبطل النتائج الأقدم وأزل مؤقتات العرض. أغلق الطبقة المؤقتة قبل الرجوع. ارفض اللمسة التي تغيّرت وجهتها |
-| F-01 | quran.js وhizb.js وheadings.js وملفات صفحات hafs وtajweed، PackPages.java وPageData.java وفهرس الآيات في app/build.gradle | تحقق من ٦٠٤ صفحة لكل مصدر ومن تطابق فك الضغط. عند فشل التحميل احتفظ بمسار الرجوع ولا تعرض صفحة أخرى كأنها المطلوبة |
+| F-01 | quran.js وhizb.js وheadings.js وملفات صفحات hafs وtajweed، PageStore.kt وPageData.java وEditionStore.kt وContentJobs.kt وفهرس الآيات في app/build.gradle | تحقق من ٦٠٤ صفحة لكل مصدر ومن تطابق فك الضغط. عند فشل التحميل احتفظ بمسار الرجوع ولا تعرض صفحة أخرى كأنها المطلوبة |
 | F-03, F-04 | session-controls.js وreader.js وwords.js وwords.css، Host.start وMainActivity مع Tilawa وRecordings وSilenceDetector وSessionCue | إذن ثم تهيئة واستماع وأحداث engineEvent. افصل الضوء عن موضع الجلسة والظهور. عند التوقف أو الفشل حرر الميكروفون، لا تسلم حدثًا لجلسة أحدث |
 | F-05 | review.js وexam.js وexam-engine.js وexam-pages.js وCSS المقابلة، حالة الاختبار مستقلة عن المؤشر | ضغط مطول ثم نطاق وسؤال وتسجيل وتقييم. الخروج يلغي المؤقت والتسجيل المؤقت ويعيد حالة المصحف |
 | F-06 | activity.js وgoals.css، خطط وأيام وملخصات في حالة القارئ | عرض أو حدث قراءة أو جلسة. ألغِ العمل المؤجل عند مغادرة العرض. لا تحتسب الدقيقة مرتين |
 | F-07 | Recordings.kt وRecordingArchive.kt، ربط الملف بالمعرّف، أخطاء words.js ومشغل القوائم | أغلق مسار الصوت عند المغادرة. ثبّت الملف قبل تقليم الأرشيف. بقاء الملخص لا يعني أن الصوت متوفر |
 | F-08 | Backups.kt وReaderBackup.kt وReaderJobs.kt وSchedulePolicy.kt. حفظ محلي للحالة ونسخة احتياطية مستقلة | تحقّق قبل الاستبدال. ارفض التالف، ولا تورّث التفويض بين حسابين. افصل البصمة عن وقت الحفظ |
 | F-09 | showUpdates وshowSharing ⇄ Host وPanelOwner وReaderJobs وUpdateService وUpdateDownload وApkShare | مالك منفصل لكل زيارة. لا تعيد نتيجة قديمة فتح حوار. ألغِ تجهيز المشاركة المهجورة، وأبقِ التنزيل المأذون. افحص الحجم والمدى والفشل قبل التثبيت |
-| F-10 | verse-tools.js وverse-tools.css وVerseTools.kt، نطاقات وأصول وطلبات تشغيل وتفسير، علامات reader.js | ضغط مطول وتحديد ثم طلب محدد. عند المغادرة أوقف التشغيل المعني وتجاهل الرد المتأخر وتحقق من المفتاح |
+| F-10 | verse-tools.js وverse-tools.css وVerseTools.kt وRecitationCache.kt، نطاقات وأصول وطلبات تشغيل وتفسير، علامات reader.js | ضغط مطول وتحديد ثم طلب محدد. عند المغادرة أوقف التشغيل المعني وتجاهل الرد المتأخر وتحقق من المفتاح |
 
 تُراجع الاعتماديات من ملفات Gradle وملف manifest في كل تغيير بناء. افصل اعتماديات التشغيل عن أدوات الاختبارات. حصر الجسر بالواجهة المحلية وتتبّع أسماء الدوال في الاتجاهين ضروريان قبل حذف كود يبدو غير مستعمل. لا تجعل ملفات التطبيق أو التحديث أو التسجيل مواد اختبار منشورة.

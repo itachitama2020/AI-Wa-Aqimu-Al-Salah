@@ -384,3 +384,21 @@ header #locationPicker:active{background-color:#ffffff20}
   box-shadow:0 0 9px #41faff,inset 0 1px 2px #ffffffbd;border-radius:12px;
 }
 #panelBody .locationTabs button{font-size:clamp(13px,3.9vw,17px);min-width:0}
+#panelBody .content-card{
+  margin-block:14px;padding:12px 14px;border-radius:18px;border:1px solid var(--edge);
+  color:var(--ink);background:var(--card);box-shadow:var(--bloom)
+}
+.content-card h3{margin-top:0}
+.content-card small{display:block;line-height:1.7}
+.content-card progress{width:100%;accent-color:var(--accent);margin-top:8px}
+.content-card .row{flex-wrap:wrap}
+.content-card .row button{flex:1 1 110px}
+.content-card [hidden]{display:none!important}
+#panel.print-view .sheet{height:100%;display:flex;flex-direction:column;padding:0 6px}
+#panel.print-view .sheet-heading{margin:0;padding:4px;gap:4px}
+.print-view h2{font-size:1rem;line-height:1.5}
+.print-view #panelBody{flex:1;min-height:240px;display:flex;flex-direction:column}
+.print-page{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:pan-y pinch-zoom}
+.print-page img{display:block;width:100%;height:100%;min-height:0;object-fit:contain;background:#fffdf6;user-select:none;pointer-events:none}
+.print-controls{display:grid;grid-template-columns:1fr 25% 1fr;gap:6px;padding-block:6px}
+.print-controls input{text-align:center;min-width:0}
