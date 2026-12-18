@@ -17,7 +17,7 @@ module.exports=async page=>{
     engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,observed:[{word,span,per:0}]}));
   };
   const color=t=>reader.querySelector('[data-token="'+t+'"]')?.dataset.feedback;
-  for(const edition of ["color","mono","print"]){
+  for(const edition of ["color","mono","print","classic","classic-color"]){
    state.edition=edition;state.hide=true;state.replayMask=false;
    jump(48);await at(48);get("mic").click();
    const last=wordCount("2:282");

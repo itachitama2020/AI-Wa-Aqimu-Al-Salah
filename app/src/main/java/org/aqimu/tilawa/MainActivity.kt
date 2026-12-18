@@ -193,12 +193,12 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "print-data.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "quran.js", "print-data.js", "classic.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> when {
                         PREVIEW.matches(path) -> "image/png"
                         SCAN_ASSET.matches(path) -> "image/jpeg"
-                        PAGE_ASSET.matches(path) || PRINT_ASSET.matches(path) -> "image/svg+xml"
+                        PAGE_ASSET.matches(path) || CLASSIC_ASSET.matches(path) || PRINT_ASSET.matches(path) -> "image/svg+xml"
                         else -> return unavailableAsset()
                     }
                 }
@@ -215,6 +215,10 @@ class MainActivity : Activity() {
                             ContentJobs.editions(applicationContext).read(source,n)?.inputStream()
                                 ?: return unavailableAsset()
                         }
+                    } else if (CLASSIC_ASSET.matches(path)) {
+                        val book=ScanFiles.wordBooks.getValue(path.split('/')[1])
+                        val number=path.takeLast(7).take(3).toInt()
+                        book.wordPage(noBackupFilesDir,number)?.inputStream() ?: return unavailableAsset()
                     } else if (path.startsWith("pages/")) {
                         val store = ContentJobs.store(applicationContext,path.startsWith("pages/mono/"))
                         val page = store.byPath[path.replace("pages/mono/","pages/tajweed/")] ?: return unavailableAsset()
@@ -545,8 +549,9 @@ class MainActivity : Activity() {
         engine?.let { return it }
         val pending = preparing?.takeUnless { it.isCancelled } ?: ui.async {
             withTimeoutOrNull(180_000L) {
-                Tilawa.create(applicationContext, TilawaOptions(telemetry = false, recordEvidence = false))
-                    .also { engine = it }
+                withContext(Dispatchers.Default) {
+                    Tilawa.create(applicationContext, TilawaOptions(telemetry = false, recordEvidence = false))
+                }.also { engine = it }
             } ?: error("model startup timeout")
         }.also { preparing = it }
         // The SDK may perform blocking I/O during its own cancellation. Bound
@@ -561,6 +566,14 @@ class MainActivity : Activity() {
         ui.launch { runCatching { withTimeoutOrNull(5_000L) { active.dispose() } } }
     }
 
+    // Cache keys from Tilawa 2.4's default lite manifest. This is only a
+    // pre-roll hint; the SDK remains responsible for loading its own files.
+    private suspend fun hasLocalModel(): Boolean = withContext(Dispatchers.IO) {
+        val folder = noBackupFilesDir.resolve("tilawa")
+        folder.resolve("tilawa-v3-lite-c16-l256-int8@1/model.onnx").length() == 24869045L &&
+            folder.resolve("reference/ref-v3.json").length() == 8517268L
+    }
+
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean, temporary: Boolean, exam: Boolean, resumeOwner: Int) {
         if (!started || closing || !screenInteractive()) {
             signalListener("idle")
@@ -572,11 +585,39 @@ class MainActivity : Activity() {
         signalListener("loading")
         if (exam) evaluate("window.exam?.message('تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.')")
         val owner = listenerId
+        val debug = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val startTime = if (debug) android.os.SystemClock.elapsedRealtime() else 0L
+        fun timing(stage: String) {
+            if (debug) android.util.Log.d("TilawaTiming", "$stage ${android.os.SystemClock.elapsedRealtime() - startTime} ms")
+        }
         startJob = ui.launch {
+            val input = CompletableDeferred<TilawaSession>()
+            var opening: Deferred<Result<Recordings.Capture>>? = null
+            var unbound: Recordings.Capture? = null
             try {
-                val active = readyEngine()
-                val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
                 val paused = held?.takeIf { !exam && it.owner == resumeOwner && !it.session.isEnded }
+                val clock = RecognitionClock(paused?.offset ?: 0L, !exam)
+                val cold = !exam && free && paused == null && engine == null
+                suspend fun openMic(): Recordings.Capture {
+                    currentCoroutineContext().ensureActive()
+                    check(started && !closing && screenInteractive() && owner == listenerId)
+                    return recordings.listen(input, clock, cold, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
+                        if (stop != null && !examExited && recordings.currentId == id)
+                            evaluate("window.silencePause?.(${JSONObject.quote(id)})")
+                    }) { if (owner == listenerId) finishSession() }.also {
+                        unbound = it
+                        timing("capture")
+                        if (cold && engine == null) signalListener("capturing",owner)
+                    }
+                }
+                // User-initiated normal reading only. Never capture during a
+                // model download or change the start of an exam or held session.
+                if (!exam && free && paused == null && (engine != null || hasLocalModel())) {
+                    opening = async(start = CoroutineStart.UNDISPATCHED) { runCatching { openMic() } }
+                }
+                val active = readyEngine()
+                timing("model")
+                val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
                 if (paused == null) dropHeld() else held = null
                 val session = paused?.session ?: try {
                     withTimeoutOrNull(20_000L) {
@@ -589,11 +630,16 @@ class MainActivity : Activity() {
                     retireEngine(active)
                     throw failure
                 }
-                val clock = RecognitionClock(paused?.offset ?: 0L, !exam)
+                timing("session")
+                var logFirst = debug
                 val collect = ui.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         session.events.collect { event ->
                             if (event is TilawaEvent.Position || event is TilawaEvent.Checker) {
+                                if (logFirst && event is TilawaEvent.Position) {
+                                    logFirst = false
+                                    timing("first-position")
+                                }
                                 val json = if (event is TilawaEvent.Checker) {
                                     val value = JSONObject(event.json)
                                     if (value.has("timeMs")) value.put("timeMs",clock.recordingMs(value.optLong("timeMs")))
@@ -611,10 +657,11 @@ class MainActivity : Activity() {
                 try {
                     ensureActive()
                     check(started && !closing && screenInteractive())
-                    val mic = recordings.listen(session, clock, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
-                        if (stop != null && !examExited && recordings.currentId == id)
-                            evaluate("window.silencePause?.(${JSONObject.quote(id)})")
-                    }) { if (owner == listenerId) finishSession() }
+                    val mic = opening?.await()?.getOrThrow() ?: openMic()
+                    currentCoroutineContext().ensureActive()
+                    check(started && !closing && screenInteractive() && owner == listenerId)
+                    input.complete(session)
+                    unbound = null
                     abandonRecognition = {
                         collect.cancel()
                         mic.discardRecognition()
@@ -639,6 +686,7 @@ class MainActivity : Activity() {
                         }
                     }
                     signalListener("active")
+                    timing("active")
                     // listenState renders the session's own controls. A global
                     // banner here could move controls on an unrelated panel
                     // after model startup, and temporary tests store no audio.
@@ -658,6 +706,12 @@ class MainActivity : Activity() {
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 signalListener("idle")
                 if (!examExited) readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
+            } finally {
+                opening?.cancel()
+                if (!input.isCompleted) {
+                    input.cancel()
+                    unbound?.discardRecognition()
+                }
             }
         }
     }
@@ -782,6 +836,7 @@ class MainActivity : Activity() {
         val SCAN_ASSET = Regex("prints/(hafs-old|tajweed-old)/[0-9]{3}\\.jpg")
         val PREVIEW = Regex("previews/[a-z-]{1,20}\\.png")
         val PRINT_ASSET = Regex("prints/[a-z-]{1,20}/[0-9]{3}\\.svg")
+        val CLASSIC_ASSET = Regex("pages/classic(-color)?/[0-9]{3}\\.svg")
         val PAGE_ASSET = Regex("pages/(hafs|tajweed|mono)/[0-9]{3}\\.svg")
     }
 

@@ -32,5 +32,37 @@ fun main() = kotlinx.coroutines.runBlocking {
     val exam = RecognitionClock(0,false)
     repeat(100){exam.feed(silent){}}
     check(exam.sentMs==10000L)
+    // Align to 45 fbank frames (400 + 44*160 samples), then every 32
+    // hops, without extra calls on each frame or a long wait on resume.
+    val window = 400 + 44 * 160
+    val stride = 32 * 160
+    for (offset in 0L..1000L) {
+        val first = RecognitionClock(offset, true).firstPacketSamples
+        check(first in 1..RecognitionClock.PACKET_SAMPLES)
+        check((window - offset * 16 - first) % RecognitionClock.PACKET_SAMPLES == 0L)
+    }
+    var oldDelay = 0
+    val aligned = RecognitionClock(0L, true)
+    var samples = 0
+    var calls = 0
+    repeat(100) { n ->
+        val due = window + n * stride
+        oldDelay += (1600 - due % 1600) % 1600
+        while (samples < due) {
+            val data = ShortArray(if (calls == 0) aligned.firstPacketSamples else RecognitionClock.PACKET_SAMPLES) { 500 }
+            aligned.feed(data) { check(it === data); samples += it.size; calls++ }
+        }
+        check(samples == due)
+    }
+    check(calls == 201 && oldDelay == 55 * 16 * 100)
+    val quietPacket = ShortArray(RecognitionClock.PACKET_SAMPLES)
+    val before = aligned.sentMs
+    repeat(60) { aligned.feed(quietPacket) {} }
+    val tail = shortArrayOf(200, 1000, 20)
+    val flushed = mutableListOf<ShortArray>()
+    aligned.feed(tail) { flushed.add(it) }
+    check(flushed.size == 2 && flushed.first() === quietPacket && flushed.last() === tail)
+    check(aligned.recordingMs(aligned.sentMs) == before + 60 * 160)
+    println("100 inference windows: queued 55 ms average -> 0 ms at packet boundaries; 201 calls, 1001 resume offsets")
     println("Silence detection passed disabled, 10..300 s, interrupted silence, quiet background, partial reads and one-shot")
 }

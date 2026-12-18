@@ -3,6 +3,7 @@
 // Tilawa ref-v3 is one-based. V4 has one final numbered medallion per verse.
 // The last two reference tokens of 37:130 share one printed group.
 const ERROR_LIMIT=10;
+function joinedWord(){return state.edition!=="classic"&&state.edition!=="classic-color";}
 const errorKinds=new Set(["wrong_word","omitted_word","skipped_passage","added_word","omission","insertion","substitution"]);
 function errorSummary(e){
   const item={key:e.key,date:e.date,kind:errorKinds.has(e.kind)?e.kind:"other"};
@@ -220,7 +221,7 @@ function mapWords(content, directory) {
     const row = words.map((node,i) => {
       const token = key + ":" + (i+1);
       node.dataset.token = token;
-      const partner = token==="37:130:3" ? "37:130:4" : null;
+      const partner = joinedWord() && token==="37:130:3" ? "37:130:4" : null;
       return {node,token,partner,end:orderOf(partner || token),score:0};
     });
     paintRows.push({key,row});
@@ -230,7 +231,7 @@ function mapWords(content, directory) {
 // has 1–128 words per verse. Never cache page-specific SVG geometry here.
 let textWordCounts;
 function wordCount(key) {
-  if (wordGroups.has(key)) return wordGroups.get(key).length + Number(key === "37:130");
+  if (wordGroups.has(key)) return wordGroups.get(key).length + Number(key === "37:130" && wordGroups.get(key).length===3);
   const index=ordinals.get(key);
   textWordCounts ??= new Uint8Array(allKeys.length);
   if (textWordCounts[index]) return textWordCounts[index];
@@ -264,7 +265,6 @@ function nextPageAtEnd(key,token){
   return first && first===allKeys[ordinals.get(key)+1] ? {page:page+1,key:first} : null;
 }
 function followReadingPosition(){
-  window.printFollow?.();
   if(!current)return false;
   const key=keyFrom(current);
   const turn=nextPageAtEnd(key,key+":"+current.word);
@@ -372,9 +372,9 @@ function hint() {
   if (state.replayMask && w.echo && listener==="active") {
     // Reveal just the next printed word here, never beyond the real boundary.
     let next=following(w.echoHint || w.echo);
-    if(next==="37:130:4")next=following(next);
+    if(joinedWord() && next==="37:130:4")next=following(next);
     if(next && keyFrom(refOf(next))===w.echoKey && orderOf(next)<=orderOf(w.through)){
-      w.echoHint=next==="37:130:3"?"37:130:4":next;
+      w.echoHint=joinedWord() && next==="37:130:3"?"37:130:4":next;
       paint();
       return;
     }
@@ -386,7 +386,7 @@ function hint() {
     resetWords(state.selection || pageMap()[state.page][0]);
   let token = w.through ? following(w.through) : w.next;
   // A single SVG group represents both references in this ayah.
-  if (token==="37:130:4") token=following(token);
+  if (joinedWord() && token==="37:130:4") token=following(token);
   const ref = refOf(token);
   const loading=reader.classList.contains("loading-page");
   if (!ref || (!loading && !wordGroups.has(keyFrom(ref))) || !pageMap()[state.page].includes(keyFrom(ref))) {
@@ -395,8 +395,8 @@ function hint() {
   }
   if (!current) state.hintFrom ||= token;
   w.hints.add(token);
-  if (token === "37:130:3") w.hints.add("37:130:4");
-  expose(token === "37:130:3" ? "37:130:4" : token);
+  if (joinedWord() && token === "37:130:3") w.hints.add("37:130:4");
+  expose(joinedWord() && token === "37:130:3" ? "37:130:4" : token);
   w.locating = false;
   w.gap = null;
   if(!loading)paint();
@@ -426,7 +426,7 @@ function rescore(token) {
 function resumeBoundary(w,anchor) {
   // Hints disclose words but grant no recitation credit. The two reference
   // positions printed together at 37:130 share a single visible boundary.
-  if(w.through==="37:130:3")return following("37:130:4");
+  if(joinedWord() && w.through==="37:130:3")return following("37:130:4");
   return w.through && w.through!==anchor ? following(w.through) : w.next;
 }
 // Tilawa reports one cumulative phoneme error rate for a rolling span.
@@ -540,7 +540,7 @@ function engineEvent(raw) {
     // Repeating in steps cannot walk the reader back across more ayahs.
     const anchorIndex=earlier ? ordinals.get(keyFrom(current)) : -1;
     if(earlier && ordinals.get(key)!==anchorIndex &&
-        (ordinals.get(key)+1!==anchorIndex || current.word>replayLimits[anchorIndex])){
+        (ordinals.get(key)+1!==anchorIndex || current.word>(joinedWord()?replayLimits:classicLimits)[anchorIndex])){
       if(w.echo){clearReplayView();paint();}
       w.replay=null;
       return;

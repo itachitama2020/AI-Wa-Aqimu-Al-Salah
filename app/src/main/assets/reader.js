@@ -14,10 +14,22 @@ const themes = {
   blue:"أزرق المصحف", lilac:"بنفسجي فاتح", rose:"وردي", night:"أسود"
 };
 const editions = {
+  classic:"حفص • تخطيط المدينة القديم",
+  "classic-color":"حفص • تخطيط المدينة القديم مع تلوين التجويد",
   print: "مصحف المدينة • حفص",
   color: "المدينة ١٤٤١ هـ • أحكام التجويد الملوّنة",
   mono: "المدينة ١٤٤١ هـ • حبر موحّد"
 };
+function classicEdition(id){return id==="classic"||id==="classic-color";}
+function availableEditions(){
+  const result={print:editions.print,color:editions.color,mono:editions.mono};
+  const data=parse(host?.offlineStatus?.());
+  for(const id of ["classic","classic-color"]){
+    const book=data[id];
+    if(id===state.edition || (book?.count>0&&book.count===book.total))result[id]=editions[id];
+  }
+  return result;
+}
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
@@ -53,6 +65,8 @@ function normalize(input) {
   if (owns(themes, theme)) result.theme = theme;
   if (owns(editions, input.edition)) result.edition = input.edition;
   if(typeof otherPrints!=="undefined" && otherPrints.some(([id])=>id===input.printSource))result.printSource=input.printSource;
+  if(input.printSource==="hafs-old")result.edition="mono";
+  if(input.printSource==="tajweed-old")result.edition="color";
   result.page = pageNumber(input.page);
   result.hide = input.hide === true;
   result.zoomed = input.zoomed === true;
@@ -132,7 +146,15 @@ function chapterKeys(id){
   const start=ordinals.get(id+":1");
   return start===undefined?[]:allKeys.slice(start,start+chapterSizes.get(Number(id)));
 }
-const pageMap = (edition = state.edition) => edition === "print" ? Quran.madinah : Quran.v4;
+let classicPages;
+function pageMap(edition=state.edition){
+  if(!classicEdition(edition))return edition==="print"?Quran.madinah:Quran.v4;
+  if(!classicPages){
+    classicPages={};
+    for(let p=1;p<=604;p++)classicPages[p]=allKeys.slice(classicBreaks[p-1],classicBreaks[p]);
+  }
+  return classicPages;
+}
 // Index each layout once. Preserve the first page for verses spanning a break.
 const pageIndexes=new WeakMap();
 function pageFor(key,edition=state.edition){
@@ -470,6 +492,7 @@ function loadSource(file){
   return request;
 }
 function pageDirectory(){
+  if(classicEdition(state.edition))return state.edition;
   if(state.edition==="print" && !isHidden() && listener==="idle")return "hafs";
   return state.edition==="color"?"tajweed":"mono";
 }
@@ -508,7 +531,7 @@ async function render(keepRange=false) {
   window.leavePrint?.();
   if(state.printSource && !isHidden())return renderPrint(state.printSource,page,request);
   const directory=pageDirectory();
-  const mode=directory==="mono" && state.edition==="print"?"mono":state.edition;
+  const mode=classicEdition(directory)?(directory==="classic"?"mono":"color"):directory==="mono" && state.edition==="print"?"mono":state.edition;
   const file=pagePath(directory,page);
   try{
     let entry=readyPages.get(file);
@@ -523,7 +546,7 @@ async function render(keepRange=false) {
       let svg;
       try{svg=await loadSource(file);}
       catch(error){
-        if(request!==generation||!host?.fetchPage)throw error;
+        if(request!==generation||classicEdition(directory)||!host?.fetchPage)throw error;
         const waiting=element("div","جارٍ تحميل الصفحة "+arabic(page)+"…");
         waiting.className="load";waiting.setAttribute("role","status");
         reader.replaceChildren(waiting);
@@ -535,7 +558,7 @@ async function render(keepRange=false) {
       const content=document.adoptNode(svg);
       content.setAttribute("aria-hidden","true");
       content.dataset.page=String(page);
-      if(directory!=="hafs")fixHeadings(content,page);
+      if(directory!=="hafs"&&!classicEdition(directory))fixHeadings(content,page);
       mapWords(content,directory);
       if(directory==="hafs")printStars(content,svgGroups);
       entry={content,svgGroups,wordGroups,paintRows};
@@ -559,6 +582,7 @@ async function render(keepRange=false) {
     const message=element("div");
     message.className="load";
     message.append(element("p","تعذّر عرض الصفحة. تحقّق من الاتصال والمساحة ثم أعد المحاولة."));
+    if(classicEdition(directory))button("تحميل طبعات المصحف",()=>showDownloads(true),message);
     button("إعادة المحاولة",render,message);
     reader.replaceChildren(message);
   }finally{
@@ -910,12 +934,10 @@ function showSettings() {
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
     sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#cdebf9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#d5ebae",night:"#000000"})[theme];
   }
-  if(state.printSource){
-    const active=otherPrints.find(([id])=>id===state.printSource);
-    choice("طبعة المصحف",{[active[0]]:active[1],...editions},active[0],chooseEdition);
-  }else choice("طبعة المصحف", editions, state.edition, chooseEdition);
+  const active=otherPrints.find(([id])=>id===state.printSource);
+  choice("طبعة المصحف",active?{[active[0]]:active[1],...availableEditions()}:availableEditions(),active?.[0]||state.edition,chooseEdition);
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
-  button("مصاحف ورش وقالون",()=>showDownloads(true));
+  button("تحميل طبعات المصحف",()=>showDownloads(true));
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
     if(!commit({weight}))return false;
     refreshLabels();
@@ -1245,6 +1267,13 @@ window.syncListening=()=>{
 window.nativeListening=(owner,status,background)=>{
   if(owner!==listenerOwner||!ownsListener())return;
   if(background)window.screenSleep();
+  // Capture is real but no SDK session exists yet. Stop is available,
+  // pause and word events wait for the actual session acknowledgement.
+  if(status==="capturing"){
+    if(listener==="loading" && !stopIntent && activePassage)
+      window.sessionControls.update("capturing",false,false);
+    return;
+  }
   listenState(status);
 };
 window.nativeWord=(owner,raw)=>{
@@ -1306,11 +1335,17 @@ window.silencePause=id=>{
   if(listener==="active" && activePassage?.timeout &&
       id && recordingPosition?.id===id)window.stopRecitation(true);
 };
+// The notice is device-local and can only be acknowledged, never reset by
+// a reader backup. Do not fetch the complete service settings at every tap.
+let audioNoticeSeen=false;
 function start(key, free = false) {
   if (listener !== "idle" || activePassage || window.exam?.capturing() || !host?.start || !validKey(key)) return;
-  if(host.options && !parse(host.options()).audioNotice){
-    if(!confirm("سيُحفظ آخر ١٠٠ تسجيل للتسميع على جهازك فقط. بدء التسميع؟"))return;
-    host.service("audioNotice","seen");
+  if(!audioNoticeSeen && host.options){
+    if(!parse(host.options()).audioNotice){
+      if(!confirm("سيُحفظ آخر ١٠٠ تسجيل للتسميع على جهازك فقط. بدء التسميع؟"))return;
+      host.service("audioNotice","seen");
+    }
+    audioNoticeSeen=true;
   }
   window.verseUI?.stop();
   const resume=free && pausedSession;
@@ -1335,10 +1370,15 @@ function start(key, free = false) {
   }catch(_){
     if(listener==="loading")listenState("idle");
     readerError("تعذّر بدء التسميع. حاول مجددًا.");
+    return;
   }
+  // Queue microphone acquisition before any SVG layout or page loads.
+  if(listener==="loading" || (listener==="active" && reader.dataset.mode==="print"))refreshListenerSurface("loading");
 }
 function listenState(value) {
   if(value!=="idle"&&!ownsListener())return;
+  // beginListener already entered loading before the native acknowledgement.
+  if(value===listener && (value==="loading" || value==="stopping"))return;
   if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent || examStop))return;
   if(value==="loading" && listener==="active")return;
   if(value==="idle"||value==="active")endStopProbe();
@@ -1362,6 +1402,9 @@ function listenState(value) {
   }
 }
 function applyListenerState(value,testing){
+  const closingSession=!testing && value==="idle" && !!activePassage;
+  const keepPosition=stopIntent==="pause" || (pausedSession && listener==="loading" && !stopIntent);
+  let savedWithHistory=false;
   const endedRecording=value==="idle"?recordingPosition?.id:null;
   if(value==="active" && !recordingPosition && host?.recordingRange){
     const id=host.recordingId();
@@ -1390,13 +1433,20 @@ function applyListenerState(value,testing){
         }
         if(full)completed.push(page);
       }
-      logVoice([...visited],completed,activePassage?.hidden===true,host?.audioTime?.() || 0,endedRecording,verses);
+      // logVoice commits the entire reader state. Exclude the finished
+      // cursor from that same snapshot, but keep practiceWords for scoring.
+      if(closingSession && !keepPosition){
+        delete state.lastWord;
+        delete state.shownThrough;
+        delete state.hintFrom;
+      }
+      savedWithHistory=logVoice([...visited],completed,activePassage?.hidden===true,host?.audioTime?.() || 0,endedRecording,verses);
     }
   }
-  if(!testing && value==="idle" && activePassage){
+  if(closingSession){
     // A pause ends the physical recording, not the reading position.
     // Preserve accepted words across segments so a page can still be completed.
-    if(stopIntent==="pause" || (pausedSession && listener==="loading" && !stopIntent)){
+    if(keepPosition){
       pausedSession=activePassage;
       practiceWords.gap=null;
       practiceWords.replay=null;
@@ -1407,22 +1457,41 @@ function applyListenerState(value,testing){
     }
     pageSince=Date.now();lastBrowse=null;
     activePassage=stopIntent=null;
-    save();
+    if(!savedWithHistory)save();
   }
   listener = value;
   syncLight();
   if(value==="idle"){practiceWords.free=false;practiceWords.locating=false;}
-  if(!testing){
+  if(!testing && value!=="loading")refreshListenerSurface(value);
+}
+function refreshListenerSurface(value){
     if(value==="active" && current && followReadingPosition()){
       // jump() has already requested the correct page.
     }else if(!state.printSource && state.edition==="print" && (value==="loading" || value==="idle"))render();
     else {refreshLabels();paint();}
-  }
 }
 let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
 // size, keeping the glyphs proportional and distributing spare space in RTL.
 function layoutRows(svg) {
+  if(svg.dataset.classic){
+    // Already justified by the edition generator, including waqf placement.
+    for(const node of svg.querySelectorAll(":scope > g[transform]")){
+      node.dataset.baseline=node.transform.baseVal.getItem(0).matrix.f;
+      node.dataset.baseTransform=node.getAttribute("transform");
+      const flower=node.querySelector("[data-flower]");
+      if(flower){
+        const kind=division(node.dataset.wordVerse||node.dataset.sign);
+        if(kind)flower.dataset.rub=kind;
+        if(kind==="crowned"){
+          const box=flower.getBBox(),m=flower.transform.baseVal.getItem(0).matrix;
+          crown(node,box.x+box.width/2+m.e,box.y+box.height/2+m.f,box.width/8);
+        }
+      }
+    }
+    svg.dataset.laidOut="1";
+    return;
+  }
   alignWaqf(svg);
   wordStars(svg);
   const rows = new Map();

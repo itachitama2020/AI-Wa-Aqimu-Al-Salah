@@ -49,6 +49,34 @@ fun main() = runBlocking {
             check(real.surah(source,1)==1 && real.surah(source,604)==112)
             for (n in 1..604) check(real.surah(source,n) in 1..114)
         }
+        check(ScanFiles.wordBooks.keys==setOf("classic","classic-color"))
+        System.getenv("CLASSIC_PACKS")?.let { dir ->
+            for ((name,book) in ScanFiles.wordBooks) {
+                val pack=File(dir,"$name.pack")
+                val digest=MessageDigest.getInstance("SHA-256")
+                pack.inputStream().use { input ->
+                    val buf=ByteArray(65536)
+                    while(true) {
+                        val n=input.read(buf)
+                        if(n<0)break
+                        digest.update(buf,0,n)
+                    }
+                }
+                val target=File(root,digest.digest().joinToString("") { "%02x".format(it) }+".pack")
+                pack.copyTo(target)
+                check(book.ready(root)==target)
+                book.download(root,{ check(it==100) }, { error("Redownload") })
+                check(book.wordPage(root,0)==null && book.wordPage(root,605)==null)
+                var count=0
+                for(n in 1..604) {
+                    val svg=checkNotNull(book.wordPage(root,n)).decodeToString()
+                    check(svg.contains("data-classic=") && !svg.contains("<image"))
+                    count+=Regex("data-word-verse=").findAll(svg).count()
+                }
+                check(count==77433+6236)
+                println("$name: all 604 indexed pages, $count word and verse groups, no redownload")
+            }
+        }
         println("Optional edition indices, gzip, cancellation-safe writes, cache integrity and deduplication passed")
     } finally {root.deleteRecursively()}
 }

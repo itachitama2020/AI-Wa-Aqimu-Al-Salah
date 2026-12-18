@@ -27,7 +27,7 @@ def indexVerses = tasks.register('indexVerses') {
 def stageAssets = tasks.register('stageReaderAssets', Sync) {
     dependsOn indexVerses
     from(verseCounts)
-    from('src/main/assets') { exclude 'pages/**' }
+    from('src/main/assets') { exclude 'pages/**', 'previews/hafs-old.png', 'previews/tajweed-old.png' }
     into(readerAssets)
 }
 android.sourceSets.main.assets.setSrcDirs([readerAssets])
@@ -49,8 +49,8 @@ android {
         applicationId 'org.aqimu.tilawa'
         minSdk 26
         targetSdk 35
-        versionCode 32
-        versionName '0.8.10'
+        versionCode 33
+        versionName '0.8.11'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

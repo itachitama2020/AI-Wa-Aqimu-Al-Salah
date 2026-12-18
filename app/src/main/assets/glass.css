@@ -394,15 +394,10 @@ header #locationPicker:active{background-color:#ffffff20}
 .content-card .row{flex-wrap:wrap}
 .content-card .row button{flex:1 1 110px}
 .content-card [hidden]{display:none!important}
-#reader[data-mode=facsimile]{grid-template-rows:minmax(0,1fr) auto}
-#reader[data-mode=facsimile]>svg{background:#fffdf6;overflow:hidden;pointer-events:none}
-.print-line[hidden]{display:none}
-.print-line{flex:1;text-align:center;min-width:0;background:#f7f6e6;color:#162d27;border-radius:10px;padding:4px;line-height:1.65}
-.print-line small{display:block}
-.print-line span{padding:0 3px;display:inline-block;border-radius:5px}
-.print-line .gold{background:#ffd533;box-shadow:0 0 5px #ffbe10}
-.print-line .blue{background:#8adfff}
-.print-line .read{color:#006238}
+main#reader svg[data-classic] :is(.reciting,.repeating){filter:drop-shadow(0 0 42px #ffbf00)}
+main#reader svg[data-classic] .repeating{filter:drop-shadow(0 0 42px #00cfff)}
+#reader[data-theme=night] svg[data-classic] path[fill="#006694"]{fill:#90dfff}
+#reader[data-theme=night] svg[data-classic] path[fill="#bd006c"]{fill:#ff90cf}
 /* Animate only the icon. Never inherit the dimensions of a pill button. */
 :is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true]{position:relative;opacity:1}
 :is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true] :is(svg,span){visibility:hidden}
@@ -428,3 +423,13 @@ header #locationPicker:active{background-color:#ffffff20}
 .content-done{display:grid;place-items:center;background:#077a47;width:44px;height:44px;border-radius:50%;margin:10px auto}
 .content-done::before{content:"";width:18px;height:10px;border-left:4px solid white;border-bottom:4px solid white;transform:translateY(-2px) rotate(-45deg)}
 @media(max-width:350px){#panelBody .edition-card{padding:10px;gap:8px}}
+
+#reader[data-mode=facsimile]{grid-template-rows:minmax(0,1fr) auto}
+#reader[data-mode=facsimile]>svg{background:#fffdf6;overflow:hidden;pointer-events:none}
+.print-line[hidden]{display:none}
+.print-line{flex:1;text-align:center;min-width:0;background:#f7f6e6;color:#162d27;border-radius:10px;padding:4px;line-height:1.65}
+.print-line small{display:block}
+.print-line span{padding:0 3px;display:inline-block;border-radius:5px}
+.print-line .gold{background:#ffd533;box-shadow:0 0 5px #ffbe10}
+.print-line .blue{background:#8adfff}
+.print-line .read{color:#006238}

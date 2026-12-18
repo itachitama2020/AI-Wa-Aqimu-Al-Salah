@@ -38,3 +38,8 @@
 - إذا تغيرت صفحات الكلمات فأعد توليد حدود الرجوع بالأمر `node tools/replay-lines.cjs`. قارِن الأصل المفكوك مع الفهرس المتضمَّن بالأمر `node tools/replay-lines.cjs --check`. لا يحتاج تشغيل التطبيق إلى تحليل الصفحات لهذا الغرض.
 - `node tools/replay-test.cjs` يختبر الحدّ عند كلمتي البقرة ٢٨٣ رقم ٩ و١٠ عبر الصفحة، و٢٨٤ رقم ١٤ و١٥ داخلها، واستمرار التسميع من التالية للذهبية.
 - `node tools/reader-smoke.cjs --touch` يفحص التغطية عند التكرار وإلغاءها عند الطلب، وانتظار البداية والنهاية والإيقاف المؤقت والاستئناف، وثبات الأبعاد بعد تكرار الردود.
+
+## التخطيط القديم والزمن • 0.8.11
+حضّر في مجلد مصدر مستقل oldmadina.otf وqurantext.service.ts من الإصدار الموضح في SOURCES.txt، وملف quran_text_old_madinah.ts من digitalkhatt-js باسم quran_text_verified.ts. شغّل node tools/classic-layout.cjs ثم python tools/classic-pages.py مع مسار المجلد لكل أمر. يتطلب المولّد Node 24 وfontTools وuharfbuzz. لا تنشر حزمة تغيّرت بصمتها دون مطابقة ScanFiles ومراجعة مواضع الكلمات.
+- اضبط CLASSIC_PACKS على المجلد عند تشغيل node tools/jvm-check.cjs للتحقق من البصمتين وجميع صفحات الحزمتين ومن عدم طلب شبكة للملف الموجود.
+- شغّل node tools/reader-smoke.cjs --touch على طبعات حفص الخمس. قارن capture وmodel وactive من TilawaTiming على جهاز التجربة. فحص حدود نافذة الاستدلال لا يقيس زمن اعتماد أول كلمة.

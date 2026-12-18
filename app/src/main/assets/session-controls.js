@@ -9,7 +9,11 @@ window.sessionControls=(()=>{
   end.onclick=()=>{if(!end.hidden)window.stopRecitation(false);};
   function update(status,paused,testing,pausing=false){
     const stopping=status==="stopping";
-    const active=status==="active" && !testing;
+    const active=(status==="active" || status==="capturing") && !testing;
+    // A stop tap locks the controls synchronously. Android acknowledges it
+    // later; leave the same spinner and accessibility focus untouched.
+    if(stopping && !testing && mic.dataset.phase===status && mic.disabled &&
+        group.querySelector('button[aria-busy="true"]'))return;
     const focused=group.contains(document.activeElement);
     group.setAttribute("aria-busy",String(stopping || status==="loading"));
     mic.dataset.phase=status;
@@ -35,11 +39,11 @@ window.sessionControls=(()=>{
     mic.disabled=stopping || testing;
     if(active)mic.setAttribute("aria-label","أوقف التسميع");
     if(stopping)mic.setAttribute("aria-label","جارٍ الإيقاف");
-    else if(status==="loading")mic.setAttribute("aria-label","إلغاء التحميل");
+    else if(status==="loading")mic.setAttribute("aria-label","إلغاء بدء التسميع");
     mic.hidden=active;
     mic.classList.toggle("resume",status==="idle" && paused);
     if(status==="idle")mic.setAttribute("aria-label",paused?"استئناف التسميع":"ابدأ التسميع");
-    pause.hidden=!active || state.stopMode==="end";
+    pause.hidden=!active || status==="capturing" || state.stopMode==="end";
     end.hidden=!active && !(paused && (status==="idle" || status==="loading") && !testing);
     group.parentElement.classList.toggle("two-actions",!end.hidden && (!pause.hidden || !mic.hidden));
     if(focused && !group.contains(document.activeElement)){

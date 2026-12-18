@@ -72,7 +72,7 @@ internal class Recordings(
     }.toString()
 
     @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    suspend fun listen(session: TilawaSession, clock: RecognitionClock, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
+    suspend fun listen(session: Deferred<TilawaSession>, clock: RecognitionClock, cold: Boolean, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
                        onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
         check(microphoneOwned.compareAndSet(false,true)) { "Microphone still releasing" }
@@ -110,21 +110,24 @@ internal class Recordings(
         elapsed = 0
         finishedFile = null
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(checkNotNull(opening), session, clock, currentId, silenceSeconds, persist, onSilence, onFailure)
+        return Capture(checkNotNull(opening), session, clock, currentId, cold, silenceSeconds, persist, onSilence, onFailure)
     }
 
     inner class Capture(
         private val mic: AudioRecord,
-        private val session: TilawaSession,
+        private val pending: Deferred<TilawaSession>,
         private val clock: RecognitionClock,
         id: String,
+        cold: Boolean,
         silenceSeconds: Int,
         persist: Boolean,
         onSilence: (String) -> Unit,
         private val onFailure: () -> Unit
     ) {
-        private val audio = Channel<ShortArray>(100)
-        private val recognition = Channel<ShortArray>(100)
+        private val audio = Channel<ShortArray>(RecognitionClock.QUEUE_PACKETS)
+        // Cold model loading can outlast the normal 10 s inference backlog.
+        // At most 30 s (~960 KB PCM), allocated only as packets arrive.
+        private val recognition = Channel<ShortArray>(RecognitionClock.QUEUE_PACKETS * if (cold) 3 else 1)
         @Volatile private var running = true
         @Volatile private var saving = persist
         @Volatile private var discarded = false
@@ -141,6 +144,9 @@ internal class Recordings(
 
         private val engine = ui.launch(Dispatchers.IO) {
             try {
+                // Capture may lead a cold local recognizer. Keep the bounded
+                // queue ordered; the AAC writer never waits for inference.
+                val session = pending.await()
                 var samples = 0L
                 for (pcm in recognition) {
                     if (session.isEnded) {
@@ -194,8 +200,10 @@ internal class Recordings(
         private val reader = ui.launch(Dispatchers.IO) {
             try {
                 val silence = SilenceDetector.create(RATE, silenceSeconds)
+                var packet = clock.firstPacketSamples
                 while (running && isActive) {
-                    val block = ShortArray(RATE / 10)
+                    val block = ShortArray(packet)
+                    packet = RecognitionClock.PACKET_SAMPLES
                     var count = 0
                     // Never wait for an indefinitely blocked microphone during a lifecycle stop.
                     val timeout = SystemClock.elapsedRealtime() + 3000
@@ -231,7 +239,7 @@ internal class Recordings(
             }
         }
 
-        // Called on the main thread only when the test has been abandoned.
+        // Called on the main thread if startup is cancelled or the test is abandoned.
         // Keep the separate AAC queue intact, including its last partial block.
         fun discardRecognition() {
             discarded = true
@@ -260,7 +268,7 @@ internal class Recordings(
             // coroutine is cancelled. Bound the wait independently of cleanup.
             val ending = ui.async(Dispatchers.IO) {
                 engine.join()
-                if (!keep && !discarded && !session.isEnded) session.end()
+                if (!keep && !discarded) pending.await().let { if (!it.isEnded) it.end() }
             }
             try {
                 if (withTimeoutOrNull(4_000L) { ending.await(); true } == null) {

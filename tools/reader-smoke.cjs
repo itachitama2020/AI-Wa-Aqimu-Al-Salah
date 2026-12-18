@@ -8,14 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(/^prints\/(hafs-old|tajweed-old)\/597\.jpg$/.test(relative)){
-    res.setHeader("Content-Type","image/png");return res.end(await readFile(resolve(root,"previews",relative.split("/")[1]+".png")));
-  }
-  if(/^prints\/(warsh|qalon)-kfqc\/597\.svg$/.test(relative)){
-    res.setHeader("Content-Type","image/svg+xml");
-    return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 345 550"><path class="ayahPolygon" surah="96" ayah="1" d="M10 10h325v530H10Z" fill-opacity="0"/></svg>');
-  }
-  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|classic|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono|classic|classic-color)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.png':'image/png','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative.replace("pages/mono/","pages/tajweed/"))));
  } catch {res.statusCode=404;res.end();}
@@ -378,6 +371,14 @@ const server=createServer(async (req,res)=>{
      check(listener!=="idle"&&listener!=="stopping","old stop reply");
      listenState("idle");
    }
+   Host.start=()=>{};
+   start("112:1",true);
+   window.nativeListening(listenerOwner,"capturing",false);
+   check(listener==="loading" && !get("endRecitation").hidden && get("pauseRecitation").hidden,"cold microphone can stop before engine");
+   get("endRecitation").click();
+   window.nativeListening(listenerOwner,"capturing",false);
+   check(listener==="stopping","late capture cannot undo stop");
+   listenState("idle");
    Host.start=begin;
    Host.finishListening=(id,pause)=>{check(id===listenerOwner && pause,"pause intent");listenState("stopping");listenState("idle");};
    start("112:1",true);
@@ -486,7 +487,7 @@ const server=createServer(async (req,res)=>{
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
  showDownloads(true);
- check(body.textContent.includes("ورش")&&body.textContent.includes("قالون"),"optional editions");
+ check(body.textContent.includes("تخطيط المدينة القديم")&&!body.textContent.includes("دار المعرفة"),"word editions");
  const cards=[...body.querySelectorAll(".edition-card")];
  check(cards.length===7 && new Set(cards.map(c=>c.dataset.source)).size===7,"seven independent editions");
  const changes=[];
@@ -504,14 +505,14 @@ const server=createServer(async (req,res)=>{
  }
  check(changes.join()===cards.map(c=>c.dataset.source).join(),"separate download actions");
  delete Host.offlineStatus;delete Host.offlineDownload;
- Host.printPage=(source,page,ticket)=>window.printArrived(ticket,scans.includes(source)?-1:96);
  const oldZoom=state.zoomed,originalEdition=state.edition;
- for(const [id,label] of otherPrints){
-   state.page=597;state.selection="96:1";openPrint(id);
-   check(panel.hidden&&!document.querySelector(".print-controls")&&get("mic").offsetWidth,"one reader "+id);
-   for(let i=0;!reader.querySelector("svg")&&i<100;i++)await new Promise(r=>setTimeout(r,20));
+ check(normalize({page:597,printSource:"hafs-old"}).edition==="mono" && !normalize({printSource:"tajweed-old"}).printSource,"retire paper reader");
+ for(const id of ["classic","classic-color"]){
+   state.page=597;state.selection="96:1";chooseEdition(id);closeScreen();
+   await render();
    const svg=reader.querySelector("svg");
-   check(svg?.dataset.source===id,"viewer "+id);
+   check(svg?.dataset.classic==="1"&&!svg.querySelector("image")&&get("mic").offsetWidth,"real word edition "+id);
+   check(pageFor("5:77")===121 && pageFor("5:77","color")===120,"edition-specific pages");
    const original=svg.getAttribute("viewBox");
    for(let i=0;i<2;i++)reader.dispatchEvent(new MouseEvent("click",{clientX:102,clientY:80}));
    check(state.zoomed!==oldZoom&&svg.getAttribute("viewBox")!==original,"double tap "+id);
@@ -519,15 +520,12 @@ const server=createServer(async (req,res)=>{
    check(listener==="active","optional recording "+id);
    const word={surah:96,ayah:1,word:1};
    engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word,per:0}]}));
-   check(reader.querySelector(".print-line .gold"),"tracking "+id);
-   if(!scans.includes(id))check(svg.querySelector("path").getAttribute("fill-opacity")===".34","Madani "+id);
+   check(reader.querySelector('[data-token="96:1:1"].reciting'),"tracking "+id);
    get("endRecitation").click();
    check(listener==="idle","optional stop "+id);
    commit({zoomed:oldZoom});
  }
  chooseEdition(originalEdition);
- check(!window.printFollow&&!window.printArrived,"release viewer");
- delete Host.printPage;
  showSettings();
  check(!refreshContent,"leave cancels download watcher");
  body.querySelectorAll(".settings-services button")[1].click();

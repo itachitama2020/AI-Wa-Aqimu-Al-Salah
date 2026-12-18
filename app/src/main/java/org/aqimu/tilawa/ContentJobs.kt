@@ -43,8 +43,8 @@ class ContentJobs : JobService() {
                     when (source) {
                         in builtIn -> downloadPages(source)
                         in EditionStore.ids -> downloadEdition(source, ::progress)
-                        in ScanFiles.books -> optional.withPermit {
-                            if (enabled(this@ContentJobs,source)) ScanFiles.books.getValue(source).download(noBackupFilesDir,::progress)
+                        in ScanFiles.wordBooks -> optional.withPermit {
+                            if (enabled(this@ContentJobs,source)) ScanFiles.wordBooks.getValue(source).download(noBackupFilesDir,::progress)
                         }
                         else -> downloadAudio(source, ::progress)
                     }
@@ -152,7 +152,7 @@ class ContentJobs : JobService() {
         private val jobs = mapOf(
             821 to PRINT, 822 to "afasy", 823 to "husary", 824 to "salama",
             825 to "warsh-kfqc", 826 to "qalon-kfqc", 827 to COLOR, 828 to MONO,
-            829 to "hafs-old", 830 to "tajweed-old"
+            831 to "classic", 832 to "classic-color"
         )
         private val jobIds = jobs.entries.associate { (id, source) -> source to id }
         private val builtIn = listOf(PRINT, COLOR, MONO)
@@ -193,7 +193,7 @@ class ContentJobs : JobService() {
         private fun prefs(c: Context) = c.getSharedPreferences("content-jobs", Context.MODE_PRIVATE)
         private fun total(source: String) = when(source) {
             in RecitationCache.ids -> 6236
-            in ScanFiles.books -> 100
+            in ScanFiles.wordBooks -> 100
             else -> 604
         }
         private fun directory(source: String) = if (source == PRINT) "pages/hafs/" else "pages/tajweed/"
@@ -268,7 +268,7 @@ class ContentJobs : JobService() {
             }
             for ((id, source) in jobs) {
                 if (!enabled(c, source)) continue
-                val scan=ScanFiles.books[source]
+                val scan=ScanFiles.wordBooks[source]
                 if (scan!=null) {
                     if (scan.ready(c.noBackupFilesDir)!=null) {
                         if (state.getInt("$source.count",0)!=100) state.edit().putInt("$source.count",100).apply()
