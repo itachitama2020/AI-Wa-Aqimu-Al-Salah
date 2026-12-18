@@ -77,19 +77,20 @@
     });
   }
   function mark(){
+    const activeKeys=play?[play.keys[play.index]]:selected;
     const svg=reader.querySelector("svg");
     if(!svg)return;
     svg.querySelector(".selection-bands")?.remove();
     if(reader.dataset.mode==="print"){
       // The print already has exact per-verse polygons, including partial lines.
-      for(const [key,[polygon]] of svgGroups)polygon.classList.toggle("verse-selected",selected.includes(key));
+      for(const [key,[polygon]] of svgGroups)polygon.classList.toggle("verse-selected",activeKeys.includes(key));
       return;
     }
-    if(!selected.length)return;
+    if(!activeKeys.length)return;
     const bands=document.createElementNS(svg.namespaceURI,"g");
     bands.setAttribute("class","selection-bands");
     for(const {key,left,right,top,bottom} of lineRuns(svg)){
-      if(!selected.includes(key))continue;
+      if(!activeKeys.includes(key))continue;
       const rect=document.createElementNS(svg.namespaceURI,"rect");
       rect.setAttribute("x",left);rect.setAttribute("y",top);
       rect.setAttribute("width",right-left);rect.setAttribute("height",bottom-top);
@@ -357,7 +358,7 @@
   }
   function stop(){
     if(!play)return;
-    const current=play;play=null;
+    const current=play;play=null;mark();
     clearTimeout(current.timer);
     // A cancelled prepare may never reply, and a late completion must not
     // restart a previous repeat loop or credit it to the current goal.
@@ -410,7 +411,7 @@
     p.request=native("play",{key,source:p.source},(kind,text)=>{
       if(play!==p)return;
       stopButton.removeAttribute("aria-busy");
-      if(kind==="playing")return;
+      if(kind==="playing"){mark();return;}
       if(kind==="ended"){
         window.creditListening?.(key);
         if(p.each && ++p.repeat>p.each){
@@ -435,7 +436,7 @@
       target.closest("[data-verse-number]")?.dataset.verseNumber;
     if(direct)return direct;
     const svg=reader.querySelector("svg");
-    if(!svg || !svg.getScreenCTM())return;
+    if(!svg || svg.dataset.source || !svg.getScreenCTM())return;
     const inverse=svg.getScreenCTM().inverse();
     const point=new DOMPoint(x,y).matrixTransform(inverse);
     if(reader.dataset.mode==="print"){
@@ -544,5 +545,5 @@
     const ring=layer.querySelector(".verse-wheel");
     if(ring)positionWheel(ring,ring.offsetLeft,ring.offsetTop);
   });
-  window.verseUI={open,playSheet,dismiss,stop,library,pageTurn,refreshSelection(){if(selected.length)mark();}};
+  window.verseUI={open,playSheet,dismiss,stop,library,pageTurn,refreshSelection(){if(play||selected.length)mark();}};
 })();

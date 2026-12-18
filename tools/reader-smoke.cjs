@@ -8,9 +8,16 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|(session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
-  const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
-  res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative)));
+  if(/^prints\/(hafs-old|tajweed-old)\/597\.jpg$/.test(relative)){
+    res.setHeader("Content-Type","image/png");return res.end(await readFile(resolve(root,"previews",relative.split("/")[1]+".png")));
+  }
+  if(/^prints\/(warsh|qalon)-kfqc\/597\.svg$/.test(relative)){
+    res.setHeader("Content-Type","image/svg+xml");
+    return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 345 550"><path class="ayahPolygon" surah="96" ayah="1" d="M10 10h325v530H10Z" fill-opacity="0"/></svg>');
+  }
+  if(!/^(index\.html|previews\/[a-z-]+\.png|(print-data|downloads|session-controls|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  const mime={'.png':'image/png','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
+  res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative.replace("pages/mono/","pages/tajweed/"))));
  } catch {res.statusCode=404;res.end();}
 });
 (async ()=>{
@@ -343,7 +350,7 @@ const server=createServer(async (req,res)=>{
    for(let i=0;i<100;i++){
      Host.start=()=>{if(i%2)listenState("active");};
      start("112:1");
-     const ticket=stopTicket;
+     const ticket=stopTicket,priorOwner=listenerOwner;
      window.stopRecitation(false);
      for(let j=0;j<5;j++){get("mic").click();window.stopRecitation(false);start("112:1");}
      check(stops===i+1 && get("mic").disabled,"stop flood "+i);
@@ -353,10 +360,20 @@ const server=createServer(async (req,res)=>{
      check(listener==="idle"&&!activePassage&&!get("mic").hidden&&!get("mic").disabled&&!get("mic").classList.contains("running"),"mic reset "+i);
      start("112:1");
      window.reconcileListening(ticket,"idle");
-     check(listener!=="idle","old stop reply");
+     window.nativeListening(priorOwner,"idle",false);
+     window.nativeListening(priorOwner,"stopping",false);
+     check(listener!=="idle"&&listener!=="stopping","old stop reply");
      listenState("idle");
    }
    Host.start=begin;
+   Host.finishListening=(id,pause)=>{check(id===listenerOwner && pause,"pause intent");listenState("stopping");listenState("idle");};
+   start("112:1",true);
+   const firstOwner=listenerOwner;
+   window.stopRecitation(true);
+   start("112:1",true);
+   check(window.args.at(-1)===firstOwner&&firstOwner!==listenerOwner,"reuse recognition context under a new capture owner");
+   Host.finishListening=finish;
+   window.stopRecitation(false);
    Host.checkListening=ticket=>window.reconcileListening(ticket,"idle");
    Host.finishListening=()=>{}; // neither stopping nor idle delivered
    start("112:1");window.stopRecitation(true);
@@ -457,6 +474,47 @@ const server=createServer(async (req,res)=>{
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
  showDownloads(true);
  check(body.textContent.includes("ورش")&&body.textContent.includes("قالون"),"optional editions");
+ const cards=[...body.querySelectorAll(".edition-card")];
+ check(cards.length===7 && new Set(cards.map(c=>c.dataset.source)).size===7,"seven independent editions");
+ const changes=[];
+ const catalog=Object.fromEntries(cards.map(c=>[c.dataset.source,{enabled:false,count:0,total:604}]));
+ Host.offlineStatus=()=>JSON.stringify(catalog);
+ Host.offlineDownload=(id,on)=>{changes.push(id);catalog[id].enabled=on;};
+ refreshContent();
+ for(const card of cards){
+   const image=card.querySelector("img");
+   image.loading="eager";await image.decode();
+   check(image.naturalHeight>300&&image.alt.includes("٥٩٧"),"printed preview "+card.dataset.source);
+   card.querySelector("[data-on]").click();
+   catalog[card.dataset.source].count=604;refreshContent();
+   check(card.querySelector("[data-on]").hidden&&!card.querySelector(".content-done").hidden,"done "+card.dataset.source);
+ }
+ check(changes.join()===cards.map(c=>c.dataset.source).join(),"separate download actions");
+ delete Host.offlineStatus;delete Host.offlineDownload;
+ Host.printPage=(source,page,ticket)=>window.printArrived(ticket,scans.includes(source)?-1:96);
+ const oldZoom=state.zoomed,originalEdition=state.edition;
+ for(const [id,label] of otherPrints){
+   state.page=597;state.selection="96:1";openPrint(id);
+   check(panel.hidden&&!document.querySelector(".print-controls")&&get("mic").offsetWidth,"one reader "+id);
+   for(let i=0;!reader.querySelector("svg")&&i<100;i++)await new Promise(r=>setTimeout(r,20));
+   const svg=reader.querySelector("svg");
+   check(svg?.dataset.source===id,"viewer "+id);
+   const original=svg.getAttribute("viewBox");
+   for(let i=0;i<2;i++)reader.dispatchEvent(new MouseEvent("click",{clientX:102,clientY:80}));
+   check(state.zoomed!==oldZoom&&svg.getAttribute("viewBox")!==original,"double tap "+id);
+   get("mic").click();
+   check(listener==="active","optional recording "+id);
+   const word={surah:96,ayah:1,word:1};
+   engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word,per:0}]}));
+   check(reader.querySelector(".print-line .gold"),"tracking "+id);
+   if(!scans.includes(id))check(svg.querySelector("path").getAttribute("fill-opacity")===".34","Madani "+id);
+   get("endRecitation").click();
+   check(listener==="idle","optional stop "+id);
+   commit({zoomed:oldZoom});
+ }
+ chooseEdition(originalEdition);
+ check(!window.printFollow&&!window.printArrived,"release viewer");
+ delete Host.printPage;
  showSettings();
  check(!refreshContent,"leave cancels download watcher");
  body.querySelectorAll(".settings-services button")[1].click();

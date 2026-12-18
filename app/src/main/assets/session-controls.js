@@ -12,7 +12,8 @@ window.sessionControls=(()=>{
     const active=status==="active" && !testing;
     const focused=group.contains(document.activeElement);
     group.setAttribute("aria-busy",String(stopping || status==="loading"));
-    mic.classList.toggle("running",status!=="idle");
+    mic.dataset.phase=status;
+    mic.classList.toggle("running",active);
     mic.disabled=stopping || testing;
     if(active)mic.setAttribute("aria-label","أوقف التسميع");
     if(stopping)mic.setAttribute("aria-label","جارٍ الإيقاف");

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -23,7 +24,7 @@ class ContentJobs : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val id = params.jobId
-        val source = sources.getOrNull(id - FIRST) ?: return false
+        val source = jobs[id] ?: return false
         tasks.remove(id)?.cancel()
         tasks[id] = scope.launch {
             val retry = withContext(Dispatchers.IO) {
@@ -40,8 +41,11 @@ class ContentJobs : JobService() {
                 }
                 try {
                     when (source) {
-                        PAGES -> downloadPages(::progress)
+                        in builtIn -> downloadPages(source)
                         in EditionStore.ids -> downloadEdition(source, ::progress)
+                        in ScanFiles.books -> optional.withPermit {
+                            if (enabled(this@ContentJobs,source)) ScanFiles.books.getValue(source).download(noBackupFilesDir,::progress)
+                        }
                         else -> downloadAudio(source, ::progress)
                     }
                     false
@@ -58,6 +62,9 @@ class ContentJobs : JobService() {
             ensureActive()
             tasks.remove(id)
             jobFinished(params, retry)
+        }.also { task ->
+            running[source] = task
+            task.invokeOnCompletion { running.remove(source, task) }
         }
         return true
     }
@@ -70,12 +77,9 @@ class ContentJobs : JobService() {
     }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
-    private suspend fun downloadPages(progress: (Int) -> Unit) {
-        val cache = store(this)
-        val missing = cache.pages.filterNot(cache::present)
-            .sortedBy { if (it.path.startsWith("pages/tajweed/")) 0 else 1 }
-        val initial = cache.pages.size - missing.size
-        progress(initial)
+    private suspend fun downloadPages(source: String) {
+        val cache = store(this, source == MONO)
+        val missing = synchronized(pageLock) { pendingPages(this, source).toList() }
         var i = 0
         while (i < missing.size) {
             currentCoroutineContext().ensureActive()
@@ -84,10 +88,22 @@ class ContentJobs : JobService() {
             var end = i + 1
             while (end < missing.size && end - i < 16 &&
                 missing[end].offset - missing[end-1].end in 0L..4096L) end++
-            cache.fetch(missing.subList(i, end))
+            val batch = missing.subList(i, end)
+            pagePermit.withPermit {
+                if (!enabled(this, source)) return
+                try {
+                    cache.fetch(batch)
+                } finally {
+                    // A cancelled range can still have published complete pages.
+                    synchronized(pageLock) {
+                        val pending = pendingPages(this, source)
+                        if (pending.removeAll(batch.filter(cache::present).toSet()))
+                            reportPages(this, source, pending.size)
+                    }
+                }
+            }
             check(cache.present(missing[i])) { "Missing page after download" }
             do { i++ } while (i < end && cache.present(missing[i]))
-            progress(initial + i)
         }
     }
 
@@ -129,76 +145,160 @@ class ContentJobs : JobService() {
     }
 
     companion object {
-        private const val FIRST = 821
-        private const val PAGES = "pages"
-        // Persisted job IDs 821 (pages), 822–824 (readers), 825+ (editions).
-        private val sources = listOf(PAGES) + RecitationCache.ids + EditionStore.ids
+        private const val PRINT = "print"
+        private const val COLOR = "color"
+        private const val MONO = "mono"
+        // Job IDs are persisted by Android. Legacy 821 now only owns Hafs.
+        private val jobs = mapOf(
+            821 to PRINT, 822 to "afasy", 823 to "husary", 824 to "salama",
+            825 to "warsh-kfqc", 826 to "qalon-kfqc", 827 to COLOR, 828 to MONO,
+            829 to "hafs-old", 830 to "tajweed-old"
+        )
+        private val jobIds = jobs.entries.associate { (id, source) -> source to id }
+        private val builtIn = listOf(PRINT, COLOR, MONO)
+        private val sources = jobs.values
+        private val running = ConcurrentHashMap<String, Job>()
+        private val pagePermit = Semaphore(1)
         private val optional = Semaphore(1)
         private val pageLock = Any()
+        private val pending = mutableMapOf<String, MutableSet<PageStore.Page>>()
         private val editionLock = Any()
         @Volatile private var editionCache: EditionStore? = null
         @Volatile private var pageCache: PageStore? = null
+        @Volatile private var monoCache: PageStore? = null
 
         internal fun editions(c: Context): EditionStore = editionCache ?: synchronized(editionLock) {
-            editionCache ?: EditionStore(File(c.noBackupFilesDir,"editions"),
-                { source -> c.assets.open("editions/$source.tsv") }).also { editionCache = it }
+            val app = c.applicationContext
+            editionCache ?: EditionStore(File(app.noBackupFilesDir,"editions"),
+                { source -> app.assets.open("editions/$source.tsv") }).also { editionCache = it }
         }
 
-        internal fun store(c: Context): PageStore = pageCache ?: synchronized(pageLock) {
-            pageCache ?: PageStore(File(c.noBackupFilesDir, "pages"), c.assets.open("page-index.tsv")).also { cache ->
-                for (name in listOf("tajweed", "hafs")) {
-                    val page = cache.byPath.getValue("pages/$name/001.svg")
-                    if (!cache.present(page)) c.assets.open("first-$name.bin").use { cache.seed(page, it.readBytes()) }
+        // Mono uses the same upstream page numbering but has its own files,
+        // in-flight transfers and progress. Never fall back to the color cache.
+        internal fun store(c: Context, mono: Boolean = false): PageStore {
+            fun current() = if (mono) monoCache else pageCache
+            return current() ?: synchronized(pageLock) {
+                val dir = if (mono) "pages-mono" else "pages"
+                current() ?: PageStore(File(c.noBackupFilesDir, dir), c.assets.open("page-index.tsv")).also { cache ->
+                    val folders = if (mono) listOf("tajweed") else listOf("tajweed", "hafs")
+                    for (name in folders) {
+                        val page = cache.byPath.getValue("pages/$name/001.svg")
+                        if (!cache.present(page)) c.assets.open("first-$name.bin").use { cache.seed(page, it.readBytes()) }
+                    }
+                    if (mono) monoCache = cache else pageCache = cache
                 }
-                val state = prefs(c)
-                if (state.getInt("pages.count", 0) < 2) state.edit().putInt("pages.count", 2).apply()
-                pageCache = cache
             }
         }
 
         private fun prefs(c: Context) = c.getSharedPreferences("content-jobs", Context.MODE_PRIVATE)
-        private fun total(source: String) = when (source) {
-            PAGES -> 1208
-            in EditionStore.ids -> 604
-            else -> 6236
+        private fun total(source: String) = when(source) {
+            in RecitationCache.ids -> 6236
+            in ScanFiles.books -> 100
+            else -> 604
+        }
+        private fun directory(source: String) = if (source == PRINT) "pages/hafs/" else "pages/tajweed/"
+        // Guarded by pageLock. One scan per directory, then constant-time
+        // updates shared by foreground requests and the background worker.
+        private fun pendingPages(c: Context, key: String) = pending.getOrPut(key) {
+            val cache = store(c, key == MONO)
+            val folder = directory(key)
+            cache.pages.filterTo(linkedSetOf()) { it.path.startsWith(folder) && !cache.present(it) }
+                .also { reportPages(c, key, it.size) }
+        }
+        private fun reportPages(c: Context, key: String, remaining: Int) {
+            val edit = prefs(c).edit().putInt("$key.count", total(key) - remaining)
+            if (remaining == 0) edit.remove("$key.error")
+            edit.apply()
+        }
+        fun pageFetched(c: Context, path: String) {
+            val source = when {
+                path.startsWith("pages/mono/") -> MONO
+                path.startsWith(directory(PRINT)) -> PRINT
+                path.startsWith(directory(COLOR)) -> COLOR
+                else -> return
+            }
+            val cache = store(c, source == MONO)
+            val page = cache.byPath[path.replaceFirst("pages/mono/", "pages/tajweed/")] ?: return
+            synchronized(pageLock) {
+                val left = pendingPages(c, source)
+                if (cache.present(page) && left.remove(page)) reportPages(c, source, left.size)
+            }
         }
         private fun enabled(c: Context, source: String) =
-            source == PAGES || prefs(c).getBoolean("$source.enabled", false)
+            prefs(c).getBoolean("$source.enabled", source in builtIn)
 
         fun isSelected(c:Context, source:String) = source in EditionStore.ids && enabled(c, source)
 
         fun status(c: Context): String {
             val state = prefs(c)
             val json = JSONObject()
-            for (source in sources) json.put(source, JSONObject()
-                .put("enabled", enabled(c, source))
-                .put("count", state.getInt("$source.count", 0))
-                .put("total", total(source))
-                .put("error", state.getString("$source.error", "")))
+            for (source in sources) {
+                val on = enabled(c, source)
+                val count = state.getInt("$source.count", 0)
+                json.put(source, JSONObject()
+                    .put("enabled", on)
+                    .put("active", on && count < total(source) && running[source]?.isActive == true)
+                    .put("count", count)
+                    .put("total", total(source))
+                    .put("error", if (on) state.getString("$source.error", "") else ""))
+            }
             return json.toString()
         }
 
         @Synchronized fun schedule(c: Context, updated: Boolean = false) {
-            for (source in sources) {
+            val state = prefs(c)
+            // One-time split from 0.8.8. Import verified local data, never
+            // download it again just to give the two modes independent files.
+            if (state.contains("pages.count")) {
+                val mono = store(c,true)
+                val original = store(c)
+                for (p in mono.pages) {
+                    if (!p.path.startsWith("pages/tajweed/") || mono.present(p)) continue
+                    original.importInto(mono,p)
+                }
+            }
+            // Never divide the old combined count. Either directory might be
+            // complete while the other contains just the bundled first page.
+            runCatching {
+                synchronized(pageLock) {
+                    for (key in builtIn) pendingPages(c, key)
+                    if (state.contains("pages.count") || state.contains("pages.error"))
+                        state.edit().remove("pages.count").remove("pages.error").apply()
+                }
+            }
+            for ((id, source) in jobs) {
                 if (!enabled(c, source)) continue
-                if (!updated && prefs(c).getInt("$source.count", 0) == total(source)) continue
+                val scan=ScanFiles.books[source]
+                if (scan!=null) {
+                    if (scan.ready(c.noBackupFilesDir)!=null) {
+                        if (state.getInt("$source.count",0)!=100) state.edit().putInt("$source.count",100).apply()
+                        continue
+                    }
+                    if (state.getInt("$source.count",0)==100) state.edit().remove("$source.count").apply()
+                }
+                if (state.getInt("$source.count", 0) == total(source)) {
+                    if (id == 821 && updated) c.getSystemService(JobScheduler::class.java).cancel(id)
+                    continue
+                }
                 enqueue(c, source)
             }
         }
 
         @Synchronized fun select(c: Context, source: String, on: Boolean) {
-            if (source !in sources || (source == PAGES && !on)) return
+            if (source !in sources) return
             val state = prefs(c)
             val failed = !state.getString("$source.error", "").isNullOrEmpty()
-            val edit = state.edit().remove("$source.error")
-            if (source != PAGES) edit.putBoolean("$source.enabled", on)
-            edit.apply()
-            if (on) enqueue(c, source, retry = failed)
-            else c.getSystemService(JobScheduler::class.java).cancel(FIRST + sources.indexOf(source))
+            state.edit().putBoolean("$source.enabled", on).remove("$source.error").apply()
+            if (!on) {
+                c.getSystemService(JobScheduler::class.java).cancel(jobIds.getValue(source))
+            } else {
+                if (source in builtIn && state.getInt("$source.count", 0) == total(source)) return
+                enqueue(c, source, retry = failed)
+            }
         }
 
         private fun enqueue(c: Context, source: String, retry: Boolean = false) {
-            val id = FIRST + sources.indexOf(source)
+            val id = jobIds.getValue(source)
             val result = runCatching {
                 val jobs = c.getSystemService(JobScheduler::class.java)
                 // A manual retry replaces a backed-off job with the same ID.

@@ -1,0 +1,274 @@
+"use strict";
+
+const recitationSources=[
+  ["afasy","مشاري العفاسي","٨٥٨ م.ب"],
+  ["husary","محمود خليل الحصري","١٫٢٣ غ.ب"],
+  ["salama","ياسر سلامة","١٫٥٥ غ.ب"]
+];
+const scans=["hafs-old","tajweed-old"];
+const otherPrints=[
+  ["hafs-old","مصحف المدينة • حفص عن عاصم ١٤٠٥ هـ","١٠٠ م.ب"],
+  ["tajweed-old","مصحف التجويد الملوّن • دار المعرفة ١٤٢٠ هـ","٢٠٢ م.ب"],
+  ["warsh-kfqc","مصحف المدينة • ورش عن نافع","٣٤٥ م.ب قبل الضغط"],
+  ["qalon-kfqc","مصحف المدينة • قالون عن نافع","٣٠٨ م.ب قبل الضغط"]
+];
+// Optional prints share the reader's header, gestures, session controls,
+// page lifecycle and saved position. Only the page surface differs.
+function openPrint(source){
+  if(!otherPrints.some(([id])=>id===source))return;
+  clearReplayView();
+  const saved=listener==="idle"&&!pausedSession?host?.printPosition?.(source):0;
+  const page=saved>=1&&saved<=604?saved:state.page;
+  if(!commit({printSource:source,hide:false,page,selection:page===state.page?state.selection:null}))return;
+  closeScreen();
+  render();
+}
+function renderPrint(source,page,request){
+  const scan=scans.includes(source),area=reader,n=page;
+  const label=otherPrints.find(([id])=>id===source)[1];
+  const ns="http://www.w3.org/2000/svg",abort=new AbortController();
+  const line=element("div");
+  line.className="print-line";line.hidden=true;
+  let viewport,frame,lastToken,highlight,marked=[];
+  reader.dataset.mode="facsimile";
+  reader.classList.remove("awaiting-mask");
+  reader.setAttribute("aria-busy","true");
+  svgGroups=new Map();wordGroups=new Map();paintRows=[];
+  const loading=element("p","جارٍ فتح الصفحة "+arabic(page)+"…");
+  loading.className="load";area.replaceChildren(loading);
+  const visible=()=>request===generation;
+  function failed(){
+    if(!visible())return;
+    reader.removeAttribute("aria-busy");
+    const box=element("div");box.className="load";
+    box.append(element("p","تعذّر فتح الصفحة. راجع تنزيل الطبعة."));
+    button("إعادة المحاولة",()=>render(),box);
+    button("تحميل طبعات المصحف",()=>showDownloads(true),box);
+    area.replaceChildren(box);
+  }
+  function fit(){
+    if(!viewport||!panel.hidden)return;
+    const [x,y,w,h]=frame;
+    let box=frame;
+    if(!state.zoomed && page<=2){
+      if(scan){
+        const [l,t,r,b]=printFrames[source][page-1];
+        const w0=Math.min(w,(r-l)*w/10000*1.18),h0=Math.min(h,(b-t)*h/10000*1.18);
+        box=[(l+r)*w/20000-w0/2,(t+b)*h/20000-h0/2,w0,h0];
+      }else{
+        const ext=viewport.getBBox();
+        if(ext.width&&ext.height)box=[ext.x+ext.width/2-w/2,ext.y+ext.height/2-h/2,w,h];
+      }
+    }
+    if(state.zoomed){
+      if(scan){
+        const frameBounds=printFrames[source][page-1];
+        // The extracted frame includes the inner rule plus scan bleed.
+        const margin=source==="hafs-old" && page>2 ? 66 : 0;
+        const [l,t,r,b]=frameBounds.map((value,i)=>value+(i<2?margin:-margin));
+        box=[l*w/10000,t*h/10000,(r-l)*w/10000,(b-t)*h/10000];
+      }else{
+        const ext=viewport.getBBox();
+        if(ext.width&&ext.height)box=[ext.x-1,ext.y-1,ext.width+2,ext.height+2];
+      }
+    }
+    // A tall screen can reveal the frame outside an SVG viewBox.
+    // Clip the image itself to the same measured text rectangle.
+    if(scan){
+      const clip=viewport.querySelector("clipPath rect");
+      for(const [i,attr] of ["x","y","width","height"].entries())clip.setAttribute(attr,box[i]);
+    }
+    viewport.setAttribute("viewBox",box.join(" "));
+    viewport.style.aspectRatio=box[2]+"/"+box[3];
+  }
+  function mark(){
+    for(const node of marked)node.setAttribute("fill-opacity","0");
+    marked=[];
+    if(!highlight||!viewport||scan)return;
+    const [s,a]=highlight.split(":");
+    if(!a)return;
+    marked=viewport.querySelectorAll('.ayahPolygon[surah="'+s+'"][ayah="'+a+'"]');
+    for(const node of marked){
+      node.setAttribute("fill","#f5bb20");
+      node.setAttribute("fill-opacity",".34");
+    }
+  }
+  function follow(){
+    if(!viewport)return;
+    const gold=tokenOf(current);
+    const token=(listener==="active"||pausedSession) && (practiceWords.echo||gold);
+    if(token===lastToken)return;
+    lastToken=token;
+    if(!token){
+      line.hidden=true;line.replaceChildren();
+      highlight=null;mark();return;
+    }
+    const ref=refOf(token),key=keyFrom(ref);
+    const parts=Quran.verses[key].trim().split(/\s+/u).filter(x=>/\p{L}/u.test(x));
+    if(ref.ayah===1 && ref.surah!==1 && ref.surah!==9)parts.splice(0,4);
+    const turn=nextPageAtEnd(key,token);
+    const index=ordinals.get(key);
+    const [number,printed,...cuts]=madaniIndex[index];
+    const verse=number+cuts.filter(c=>ref.word>c).length;
+
+    const nextMark=turn||key==="1:1"?null:ref.surah+":"+verse;
+    if(highlight!==nextMark){highlight=nextMark;mark();}
+    const destination=scan?pageFor(key):printed;
+    line.hidden=!!turn||page!==destination;
+    if(line.hidden)return;
+    // Keep the original print intact. The synchronized line uses the
+    // recognizer's reference, not guessed coordinates in a scan.
+    const n=ref.word-1;
+    const caption=element("small",verseLabel(key)+(scan?"":" · حفص"));
+    line.replaceChildren(caption);
+    if(parts.length!==wordCount(key)){
+      line.append(element("span","الكلمة "+arabic(ref.word)));
+      return;
+    }
+    for(let i=Math.max(n-2,0);i<=Math.min(n+2,parts.length-1);i++){
+      const word=element("span",parts[i]),id=key+":"+(i+1);
+      word.className=id===gold?"gold":id===token?"blue":practiceWords.correct.has(id)?"read":"";
+      line.append(word);
+    }
+  }
+  window.printFollow=follow;
+  window.fitPrint=fit;
+  window.leavePrint=()=>{
+    delete window.printArrived;delete window.printFollow;
+    delete window.fitPrint;delete window.leavePrint;abort.abort();
+  };
+    window.printArrived=async(token,chapter)=>{
+      if(token!==request||!visible())return;
+      if(!chapter)return failed();
+      const path="prints/"+source+"/"+String(n).padStart(3,"0");
+      try{
+        let svg;
+        if(scan){
+          const img=element("img");img.src=path+".jpg";
+          await img.decode();
+          if(!visible())return;
+          svg=document.createElementNS(ns,"svg");
+          const bitmap=document.createElementNS(ns,"image");
+          bitmap.setAttribute("href",img.src);
+          bitmap.setAttribute("width",img.naturalWidth);
+          bitmap.setAttribute("height",img.naturalHeight);
+          const clip=document.createElementNS(ns,"clipPath");
+          clip.id="page-frame-"+request;
+          clip.append(document.createElementNS(ns,"rect"));
+          bitmap.setAttribute("clip-path","url(#"+clip.id+")");
+          svg.append(clip,bitmap);
+          frame=[0,0,img.naturalWidth,img.naturalHeight];
+        }else{
+          svg=await readPage(path+".svg",abort.signal);
+          if(!visible())return;
+          frame=svg.getAttribute("viewBox").trim().split(/\s+/).map(Number);
+        }
+        svg.setAttribute("aria-label",label+" • صفحة "+arabic(n));
+        viewport=svg;svg.dataset.page=String(page);svg.dataset.source=source;
+        area.replaceChildren(svg,line);
+        reader.removeAttribute("aria-busy");
+        fit();follow();
+        if(replayPage==null)host?.rememberPrint?.(source,n);
+      }catch(_){failed();}
+    };
+    if(host?.printPage)host.printPage(source,n,request);else failed();
+  }
+
+let contentTimer,refreshContent;
+function showDownloads(books=false){
+  openPanel(books?"تحميل طبعات المصحف":"تحميل الأصوات",showSettings);
+  body.append(element("p",books?
+    "لمعاينة أول سورة العلق، اضغط صورة الصفحة ٥٩٧. يمكنك إيقاف كل طبعة أو استكمالها بشكل مستقل.":
+    "تعمل التلاوات عبر الإنترنت تلقائيًا. نزّل تلاوة القارئ الذي تختاره للاستماع دون اتصال."));
+  body.append(element("small","يستمر التنزيل في الخلفية على شبكة غير محدودة مثل واي فاي. تظل الملفات المحفوظة متاحة بعد الإيقاف."));
+
+  const sources=books?[
+    ["print",editions.print,"٩٥ م.ب"],
+    ["color",editions.color,"٧٠ م.ب"],
+    ["mono",editions.mono,"٧٠ م.ب"],
+    ...otherPrints
+  ]:recitationSources;
+  const items=[];
+  for(const [source,label,size] of sources){
+    const core=books&&owns(editions,source);
+    const scan=scans.includes(source);
+    if(books&&source===otherPrints[0][0]){
+      body.append(element("h3","طبعات اختيارية"),element("p","التسميع بمرجع حفص. تظهر متابعة الكلمات في سطر أسفل الصفحة المصوّرة."));
+    }
+    const card=element("section");card.className="content-card";card.dataset.source=source;
+    const heading=element("h3",label);
+    heading.id="download-"+source;
+    card.setAttribute("aria-labelledby",heading.id);
+    const info=element("small"),bar=element("progress"),actions=element("div");
+    actions.className="row";
+    bar.setAttribute("aria-label","تقدم تحميل "+label);
+    const details=element("div");details.className="content-info";
+    card.append(heading);
+    if(books){
+      card.classList.add("edition-card");
+      const thumb=button("",()=>{
+        const offset=panel.scrollTop;
+        openPanel(label,()=>{showDownloads(true);panel.scrollTop=offset;});
+        const page=element("img");
+        page.src=img.src;page.alt=img.alt;
+        page.className="edition-full";
+        body.append(page);
+      },card,"edition-thumb");
+      const img=element("img");
+      img.alt="معاينة الصفحة ٥٩٧ • "+label;
+      img.loading="lazy";img.decoding="async";
+      img.src="previews/"+source+".png";
+      thumb.append(img);
+    }
+    const check=element("span");
+    check.className="content-done";check.hidden=true;
+    check.setAttribute("role","img");check.setAttribute("aria-label","اكتمل تحميل "+label);
+    details.append(info,bar,check,actions);
+    card.append(details);body.append(card);
+    let requested=null,deadline=0;
+    function select(on){
+      if(requested!==null)return;
+      requested=on;deadline=Date.now()+4000;
+      toggle.disabled=retry.disabled=true;
+      try{host.offlineDownload(source,on);}
+      catch(_){requested=null;notice("تعذّر تغيير التنزيل. حاول مجددًا.");}
+      clearTimeout(contentTimer);
+      contentTimer=setTimeout(()=>refreshContent?.(),350);
+    }
+    const toggle=button("",()=>select(toggle.dataset.on!=="true"),actions);
+    const retry=button("إعادة المحاولة",()=>select(true),actions);
+    retry.setAttribute("aria-label","إعادة محاولة تنزيل "+label);
+    const view=books?button("فتح المصحف",()=>{
+      if(!core)openPrint(source);
+      else if(chooseEdition(source))closeScreen();
+    },actions):null;
+    if(view)view.setAttribute("aria-label","فتح "+label);
+    items.push(data=>{
+      const d=data[source],n=d?.count||0,total=d?.total||(books?604:6236);
+      const active=d?.enabled??core,done=n>=total;
+      check.hidden=!done;
+      if(requested!==null&&(active===requested||Date.now()>=deadline))requested=null;
+      const detail=done?"مكتمل":d?.error||(active?(d?.active?"جارٍ التحميل":"بانتظار التنزيل"):
+        n?"متوقف":books?"اختياري":"عبر الإنترنت");
+      const text=[size,detail,n?(scan?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":" آية")):""].filter(Boolean).join(" · ");
+      if(info.textContent!==text)info.textContent=text;
+      bar.max=total;bar.value=n;bar.hidden=done||(!n&&!active);
+      toggle.hidden=done;
+      toggle.disabled=retry.disabled=requested!==null||!host?.offlineDownload||!d;
+      toggle.dataset.on=String(active);
+      toggle.textContent=active?"إيقاف التحميل":n?"استكمال التحميل":"تحميل";
+      toggle.setAttribute("aria-label",toggle.textContent+" "+label);
+      retry.hidden=!active||done||!d?.error;
+      if(view)view.hidden=scan?!done:!core&&!n&&!active;
+      return requested!==null||!!d&&active&&!done;
+    });
+  }
+  refreshContent=()=>{
+    clearTimeout(contentTimer);
+    if(document.hidden)return;
+    let data={};
+    try{data=JSON.parse(host?.offlineStatus?.()||"{}")||{};}catch(_){}
+    if(items.map(draw=>draw(data)).some(Boolean))contentTimer=setTimeout(refreshContent,2500);
+  };
+  refreshContent();
+}

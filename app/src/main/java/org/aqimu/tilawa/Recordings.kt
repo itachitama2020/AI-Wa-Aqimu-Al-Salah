@@ -19,6 +19,9 @@ import org.json.JSONObject
 
 private const val RATE = 16000
 private const val PICK_REFERENCE = 914
+// A cancelled vendor start/stop can outlive its Activity. Never open a second
+// recorder until release() has actually returned on the audio worker.
+private val microphoneOwned = java.util.concurrent.atomic.AtomicBoolean(false)
 private val VERSE = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
 
 /** One microphone, two bounded consumers. Only finished AAC files are listed or shared. */
@@ -69,9 +72,10 @@ internal class Recordings(
     }.toString()
 
     @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    suspend fun listen(session: TilawaSession, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
+    suspend fun listen(session: TilawaSession, clock: RecognitionClock, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
                        onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
+        check(microphoneOwned.compareAndSet(false,true)) { "Microphone still releasing" }
         var opening: AudioRecord? = null
         try {
             // Audio server startup can block. Keep the reference until the main
@@ -98,18 +102,21 @@ internal class Recordings(
             }
             currentCoroutineContext().ensureActive()
         } catch (error: Exception) {
-            withContext(NonCancellable + Dispatchers.IO) { opening?.release() }
+            withContext(NonCancellable + Dispatchers.IO) {
+                try { opening?.release() } finally { microphoneOwned.set(false) }
+            }
             throw error
         }
         elapsed = 0
         finishedFile = null
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(checkNotNull(opening), session, currentId, silenceSeconds, persist, onSilence, onFailure)
+        return Capture(checkNotNull(opening), session, clock, currentId, silenceSeconds, persist, onSilence, onFailure)
     }
 
     inner class Capture(
         private val mic: AudioRecord,
         private val session: TilawaSession,
+        private val clock: RecognitionClock,
         id: String,
         silenceSeconds: Int,
         persist: Boolean,
@@ -120,7 +127,7 @@ internal class Recordings(
         private val recognition = Channel<ShortArray>(100)
         @Volatile private var running = true
         @Volatile private var saving = persist
-        private var discarded = false
+        @Volatile private var discarded = false
 
         private fun interrupt(reason: String = "انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.") {
             ui.launch {
@@ -142,7 +149,9 @@ internal class Recordings(
                     }
                     samples += pcm.size
                     elapsed = (samples * 1000 / RATE).toInt()
-                    session.pushAudio(FloatArray(pcm.size) { pcm[it] / 32768f }, RATE)
+                    clock.feed(pcm) { block ->
+                        session.pushAudio(FloatArray(block.size) { block[it] / 32768f }, RATE)
+                    }
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -218,7 +227,7 @@ internal class Recordings(
                 recognition.close()
                 audio.close()
                 runCatching { mic.stop() }
-                mic.release()
+                try { mic.release() } finally { microphoneOwned.set(false) }
             }
         }
 
@@ -231,7 +240,7 @@ internal class Recordings(
             engine.cancel()
         }
 
-        suspend fun stop(onStopped: suspend () -> Unit) {
+        suspend fun stop(keep: Boolean, onStopped: suspend () -> Unit) {
             running = false
             if (withTimeoutOrNull(3_500L) { reader.join() } == null) {
                 // A blocked vendor AudioRecord.stop must not own the controls.
@@ -247,19 +256,21 @@ internal class Recordings(
             onStopped()
             // Both consumers drain in parallel. Bound the entire drain, including
             // the SDK's final end request, rather than just the pushAudio queue.
-            if (withTimeoutOrNull(8_000L) {
-                    try {
-                        engine.join()
-                        if (!discarded && !session.isEnded) session.end()
-                    } finally {
-                        // Even a rejected SDK end request must not orphan the
-                        // last recording or race the subsequent range update.
-                        writer?.join()
-                    }
-                } == null) {
-                engine.cancel()
-                writer?.cancel()
-                error("audio drain timeout")
+            // SDK calls can remain inside a native dispatcher even after their
+            // coroutine is cancelled. Bound the wait independently of cleanup.
+            val ending = ui.async(Dispatchers.IO) {
+                engine.join()
+                if (!keep && !discarded && !session.isEnded) session.end()
+            }
+            try {
+                if (withTimeoutOrNull(4_000L) { ending.await(); true } == null) {
+                    engine.cancel()
+                    error("audio drain timeout")
+                }
+            } finally {
+                ending.cancel()
+                // Do not discard an AAC recording when recognition stalls.
+                withTimeoutOrNull(2_000L) { writer?.join() }
             }
         }
     }

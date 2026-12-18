@@ -394,11 +394,36 @@ header #locationPicker:active{background-color:#ffffff20}
 .content-card .row{flex-wrap:wrap}
 .content-card .row button{flex:1 1 110px}
 .content-card [hidden]{display:none!important}
-#panel.print-view .sheet{height:100%;display:flex;flex-direction:column;padding:0 6px}
-#panel.print-view .sheet-heading{margin:0;padding:4px;gap:4px}
-.print-view h2{font-size:1rem;line-height:1.5}
-.print-view #panelBody{flex:1;min-height:240px;display:flex;flex-direction:column}
-.print-page{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:pan-y pinch-zoom}
-.print-page img{display:block;width:100%;height:100%;min-height:0;object-fit:contain;background:#fffdf6;user-select:none;pointer-events:none}
-.print-controls{display:grid;grid-template-columns:1fr 25% 1fr;gap:6px;padding-block:6px}
-.print-controls input{text-align:center;min-width:0}
+#reader[data-mode=facsimile]{grid-template-rows:minmax(0,1fr) auto}
+#reader[data-mode=facsimile]>svg{background:#fffdf6;overflow:hidden;pointer-events:none}
+.print-line[hidden]{display:none}
+.print-line{flex:1;text-align:center;min-width:0;background:#f7f6e6;color:#162d27;border-radius:10px;padding:4px;line-height:1.65}
+.print-line small{display:block}
+.print-line span{padding:0 3px;display:inline-block;border-radius:5px}
+.print-line .gold{background:#ffd533;box-shadow:0 0 5px #ffbe10}
+.print-line .blue{background:#8adfff}
+.print-line .read{color:#006238}
+/* While stopping the red stop action is gone. Keep the microphone visible
+   but inactive until its previous owner has actually finished. */
+#mic[data-phase="stopping"],#mic[data-phase="loading"]{position:relative;opacity:1}
+#mic:is([data-phase="stopping"],[data-phase="loading"])::before{
+  content:"";position:absolute;inset:3px;border-radius:inherit;
+  border:2px solid transparent;border-inline-start-color:currentColor;
+  border-top-color:currentColor;animation:mic-wait .85s linear infinite
+}
+#mic[data-phase="loading"] svg{display:none}
+#mic[data-phase="loading"]::after{content:"×";font-size:1.6rem;line-height:1}
+@keyframes mic-wait{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#mic[data-phase]::before{animation:none}}
+#panelBody .edition-card{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:10px}
+.edition-card h3{grid-column:1/-1;text-align:start;margin:0}
+#panelBody .edition-thumb{display:block;width:100%;padding:0;background:#fff;overflow:hidden;border:1px solid var(--edge);border-radius:8px;aspect-ratio:700/1116}
+.edition-thumb img,.edition-full{display:block;width:100%;height:100%;object-fit:contain}
+.edition-full{height:auto}
+.content-info{min-width:0}
+.edition-card .content-info{text-align:center;overflow-wrap:anywhere}
+.edition-card .row{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0 0}
+.edition-card .row button{padding:5px 4px;line-height:1.5;min-height:46px}
+.content-done{display:grid;place-items:center;background:#077a47;width:44px;height:44px;border-radius:50%;margin:10px auto}
+.content-done::before{content:"";width:18px;height:10px;border-left:4px solid white;border-bottom:4px solid white;transform:translateY(-2px) rotate(-45deg)}
+@media(max-width:350px){#panelBody .edition-card{padding:10px;gap:8px}}

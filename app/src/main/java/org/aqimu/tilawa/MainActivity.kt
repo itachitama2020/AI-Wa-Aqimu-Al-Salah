@@ -21,6 +21,7 @@ import dev.tilawa.SessionPolicy
 import dev.tilawa.Tilawa
 import dev.tilawa.TilawaEvent
 import dev.tilawa.TilawaOptions
+import dev.tilawa.TilawaSession
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -32,11 +33,29 @@ class MainActivity : Activity() {
     private val cues by lazy { SessionCue(applicationContext) }
     private var engine: Tilawa? = null
     private var preparing: Deferred<Tilawa>? = null
-    private var stop: (suspend () -> Unit)? = null
+    private var stop: (suspend (Boolean) -> Unit)? = null
+    // Only the recognizer survives a pause, never AudioRecord or the file writer.
+    private data class Held(val owner: Int, val session: TilawaSession, val offset: Long)
+    private var held: Held? = null
+    private fun dropHeld() {
+        val old = held ?: return
+        held = null
+        old.session.dispose()
+    }
     private var abandonRecognition: (() -> Unit)? = null
     private var examExited = false
     private var startJob: Job? = null
     private var finishJob: Job? = null
+    private var listenerId = 0
+    private fun listenerStatus() = when {
+        finishJob?.isCompleted == false -> "stopping"
+        stop != null -> "active"
+        startJob?.isCompleted == false || permissionAction != null -> "loading"
+        else -> "idle"
+    }
+    private fun signalListener(value: String, owner: Int = listenerId, background: Boolean = false) {
+        evaluate("window.nativeListening?.($owner,'$value',$background)")
+    }
     private var started = false
     private var keepReaderAwake = false
     private var closing = false
@@ -73,6 +92,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         UpdateTransfer.foreground = this
+        if (pageLoaded) evaluate("window.syncListening?.()")
         notifyDownload()
         offerUpdate()
     }
@@ -173,26 +193,37 @@ class MainActivity : Activity() {
                 val type = when (path) {
                     "index.html" -> "text/html"
                     "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "reader.js", "session-controls.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "quran.js", "print-data.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
-                    else -> if (PAGE_ASSET.matches(path) || PRINT_ASSET.matches(path)) "image/svg+xml" else return unavailableAsset()
+                    else -> when {
+                        PREVIEW.matches(path) -> "image/png"
+                        SCAN_ASSET.matches(path) -> "image/jpeg"
+                        PAGE_ASSET.matches(path) || PRINT_ASSET.matches(path) -> "image/svg+xml"
+                        else -> return unavailableAsset()
+                    }
                 }
                 return try {
                     val stream = if (path.startsWith("prints/")) {
                         val source = path.split('/')[1]
                         val n = path.takeLast(7).take(3).toInt()
-                        if (source !in EditionStore.ids || n !in 1..604) return unavailableAsset()
-                        ContentJobs.editions(applicationContext).read(source,n)?.inputStream()
-                            ?: return unavailableAsset()
+                        if (n !in 1..604) return unavailableAsset()
+                        if (SCAN_ASSET.matches(path)) {
+                            ScanRenderer.image(ScanFiles.books.getValue(source),noBackupFilesDir,n)
+                                ?: return unavailableAsset()
+                        } else {
+                            if (source !in EditionStore.ids) return unavailableAsset()
+                            ContentJobs.editions(applicationContext).read(source,n)?.inputStream()
+                                ?: return unavailableAsset()
+                        }
                     } else if (path.startsWith("pages/")) {
-                        val store = ContentJobs.store(applicationContext)
-                        val page = store.byPath[path] ?: return unavailableAsset()
+                        val store = ContentJobs.store(applicationContext,path.startsWith("pages/mono/"))
+                        val page = store.byPath[path.replace("pages/mono/","pages/tajweed/")] ?: return unavailableAsset()
                         val bytes = store.read(page) ?: return unavailableAsset()
-                        if (path.startsWith("pages/tajweed/"))
+                        if (!path.startsWith("pages/hafs/"))
                             PageData.unpack(bytes.inputStream()).inputStream()
                         else bytes.inputStream()
                     } else assets.open(path)
-                    WebResourceResponse(type, if (path.endsWith(".woff2")) null else "UTF-8", stream)
+                    WebResourceResponse(type, if (path.endsWith(".woff2") || type=="image/jpeg" || type=="image/png") null else "UTF-8", stream)
                 } catch (_: java.io.IOException) {
                     unavailableAsset()
                 }
@@ -244,18 +275,20 @@ class MainActivity : Activity() {
             if (source.length <= 20) selections.trySend(source to on)
         }
         @JavascriptInterface fun printPosition(source: String): Int {
-            if (source !in EditionStore.ids) return 1
+            if (source !in EditionStore.ids && source !in ScanFiles.books) return 1
             return getSharedPreferences("print-positions",MODE_PRIVATE)
-                .getInt(source,1).coerceIn(1,604)
+                .getInt(source,0).coerceIn(0,604)
         }
         @JavascriptInterface fun printPage(source: String, page: Int, token: Int) {
-            if (source !in EditionStore.ids || page !in 1..604) return
+            if ((source !in EditionStore.ids && source !in ScanFiles.books) || page !in 1..604) return
             runOnUiThread {
                 if (closing) return@runOnUiThread
                 editionTransfer?.cancel()
                 editionTransfer = ui.launch {
                     val chapter = try {
                         withContext(Dispatchers.IO) {
+                            val book = ScanFiles.books[source]
+                            if (book != null) return@withContext if (book.ready(noBackupFilesDir)!=null) -1 else 0
                             val cache = ContentJobs.editions(applicationContext)
                             if (cache.read(source,page) == null) {
                                 if (!ContentJobs.isSelected(applicationContext,source)) return@withContext 0
@@ -270,7 +303,7 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface fun rememberPrint(source: String, page: Int) {
-            if (source in EditionStore.ids && page in 1..604)
+            if ((source in EditionStore.ids || source in ScanFiles.books) && page in 1..604)
                 getSharedPreferences("print-positions",MODE_PRIVATE).edit().putInt(source,page).apply()
         }
         @JavascriptInterface fun fetchPage(path: String, token: Int) {
@@ -281,9 +314,10 @@ class MainActivity : Activity() {
                 pageTransfer = ui.launch {
                     val ok = try {
                         withContext(Dispatchers.IO) {
-                            val store = ContentJobs.store(applicationContext)
-                            val page = store.byPath.getValue(path)
+                            val store = ContentJobs.store(applicationContext,path.startsWith("pages/mono/"))
+                            val page = store.byPath.getValue(path.replace("pages/mono/","pages/tajweed/"))
                             store.fetch(listOf(page), repair = true)
+                            ContentJobs.pageFetched(applicationContext,path)
                             store.present(page)
                         }
                     } catch (e: CancellationException) { throw e }
@@ -416,7 +450,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (started && !closing && stop == null && startJob?.isCompleted != false &&
                     finishJob?.isCompleted != false && permissionAction == null)
-                    ui.launch { cues.play(mode == "sound") }
+                    { dropHeld(); ui.launch { cues.play(mode == "sound") } }
             }
         }
         private var nextSilenceSeconds = 0
@@ -432,50 +466,44 @@ class MainActivity : Activity() {
                 }
             }
         }
-        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, temporary: Boolean, exam: Boolean) {
+        @JavascriptInterface fun start(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, temporary: Boolean, exam: Boolean, owner: Int, resumeOwner: Int) {
             val sound = nextSound
             nextSound = false
             val silenceSeconds = nextSilenceSeconds
             nextSilenceSeconds = 0
             runOnUiThread {
-                if ((!started || !screenInteractive()) && !closing) {
-                    evaluate("listenState('idle')")
+                if (closing) return@runOnUiThread
+                val status = listenerStatus()
+                if (status != "idle") {
+                    signalListener(if (owner == listenerId) status else "idle", owner)
                     return@runOnUiThread
                 }
-                if (closing) return@runOnUiThread
-                // A duplicate tap must not orphan a loading UI or reset a live
-                // session. The owner will deliver its final idle notification.
-                if (finishJob?.isCompleted == false || stop != null ||
-                    startJob?.isCompleted == false || permissionAction != null) {
-                    val state = when {
-                        finishJob?.isCompleted == false -> "stopping"
-                        stop != null -> "active"
-                        else -> "loading"
-                    }
-                    evaluate("listenState('$state')")
+                listenerId = owner
+                if (!started || !screenInteractive()) {
+                    signalListener("idle")
                     return@runOnUiThread
                 }
                 if (backups.inProgress) {
-                    evaluate("listenState('idle')")
+                    signalListener("idle")
                     readerError("أكمل عملية النسخ أو الاستعادة قبل بدء التسميع.")
                     return@runOnUiThread
                 }
                 if (surah !in 1..114 || first !in 1..286 || last !in first..286) {
-                    evaluate("listenState('idle')")
+                    signalListener("idle")
                     return@runOnUiThread
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam)
+                    begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam, resumeOwner)
                 } else if (requestingNotifications) {
-                    evaluate("listenState('idle')")
+                    signalListener("idle")
                     readerError("أكمل طلب إذن الإشعارات ثم أعد تشغيل التسميع.")
                 } else {
-                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam) }
+                    permissionAction = { if (started && !closing) begin(surah, first, last, pronunciation, free, silenceSeconds, sound, temporary, exam, resumeOwner) }
                     try {
                         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                     } catch (_: RuntimeException) {
                         permissionAction = null
-                        evaluate("listenState('idle')")
+                        signalListener("idle")
                         readerError("تعذّر طلب إذن الميكروفون. تحقّق من إعدادات التطبيق.")
                     }
                 }
@@ -483,23 +511,19 @@ class MainActivity : Activity() {
         }
         // A WebView suspended during stop can miss the final message. Query the
         // real owner on Main, without ending or restarting a later session.
-        @JavascriptInterface fun checkListening(ticket: Int) {
+        @JavascriptInterface fun checkListening(ticket: Int, owner: Int) {
             runOnUiThread {
                 if (closing) return@runOnUiThread
-                val state = when {
-                    finishJob?.isCompleted == false -> "stopping"
-                    stop != null -> "active"
-                    startJob?.isCompleted == false || permissionAction != null -> "loading"
-                    else -> "idle"
-                }
-                evaluate("window.reconcileListening?.($ticket,'$state')")
+                val state = if (owner == listenerId) listenerStatus() else "idle"
+                evaluate("window.reconcileListening?.($ticket,'$state',$owner)")
             }
         }
-        @JavascriptInterface fun finishListening() = stopListening(false)
-        @JavascriptInterface fun cancelExam() = stopListening(true)
+        @JavascriptInterface fun finishListening(owner: Int, pause: Boolean) = stopListening(owner, false, pause)
+        @JavascriptInterface fun cancelExam(owner: Int) = stopListening(owner, true)
 
-        private fun stopListening(discard: Boolean) {
+        private fun stopListening(owner: Int, discard: Boolean, pause: Boolean = false) {
             runOnUiThread {
+                if (owner != listenerId || closing) return@runOnUiThread
                 if (discard) {
                     // Keep this hook through a pending pause or overload drain.
                     examExited = true
@@ -507,10 +531,10 @@ class MainActivity : Activity() {
                 }
                 if (permissionAction != null) {
                     permissionAction = null
-                    evaluate("listenState('idle')")
+                    signalListener("idle")
                 } else if (stop == null && startJob?.isCompleted != false && finishJob?.isCompleted != false) {
-                    evaluate("listenState('idle')")
-                } else finishSession()
+                    signalListener("idle")
+                } else finishSession(pause = pause)
             }
         }
     }
@@ -537,21 +561,24 @@ class MainActivity : Activity() {
         ui.launch { runCatching { withTimeoutOrNull(5_000L) { active.dispose() } } }
     }
 
-    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean, temporary: Boolean, exam: Boolean) {
+    private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean, temporary: Boolean, exam: Boolean, resumeOwner: Int) {
         if (!started || closing || !screenInteractive()) {
-            evaluate("listenState('idle')")
+            signalListener("idle")
             return
         }
         examExited = false
         recordings.stopPlayback()
         verseTools.stop()
-        evaluate("listenState('loading')")
+        signalListener("loading")
         if (exam) evaluate("window.exam?.message('تهيئة التسميع. قد يحتاج التشغيل الأول إلى تنزيل نموذج التعرّف ومرجع الآيات.')")
+        val owner = listenerId
         startJob = ui.launch {
             try {
                 val active = readyEngine()
                 val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
-                val session = try {
+                val paused = held?.takeIf { !exam && it.owner == resumeOwner && !it.session.isEnded }
+                if (paused == null) dropHeld() else held = null
+                val session = paused?.session ?: try {
                     withTimeoutOrNull(20_000L) {
                         if (free) active.startFreeRecitation(policy)
                         else active.startMemorization(Passage(surah, first, last), policy)
@@ -562,35 +589,45 @@ class MainActivity : Activity() {
                     retireEngine(active)
                     throw failure
                 }
+                val clock = RecognitionClock(paused?.offset ?: 0L, !exam)
                 val collect = ui.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         session.events.collect { event ->
                             if (event is TilawaEvent.Position || event is TilawaEvent.Checker) {
-                                evaluate("engineEvent(${JSONObject.quote(event.json)})")
+                                val json = if (event is TilawaEvent.Checker) {
+                                    val value = JSONObject(event.json)
+                                    if (value.has("timeMs")) value.put("timeMs",clock.recordingMs(value.optLong("timeMs")))
+                                    value.toString()
+                                } else event.json
+                                evaluate("window.nativeWord?.($owner,${JSONObject.quote(json)})")
                             }
                         }
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
                         if (!examExited) readerError("توقف المحرك أثناء التسميع. حاول مرة أخرى.")
-                        ui.launch { finishSession() }
+                        ui.launch { if (owner == listenerId) finishSession() }
                     }
                 }
                 try {
                     ensureActive()
                     check(started && !closing && screenInteractive())
-                    val mic = recordings.listen(session, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
+                    val mic = recordings.listen(session, clock, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
                         if (stop != null && !examExited && recordings.currentId == id)
                             evaluate("window.silencePause?.(${JSONObject.quote(id)})")
-                    }) { finishSession() }
+                    }) { if (owner == listenerId) finishSession() }
                     abandonRecognition = {
                         collect.cancel()
                         mic.discardRecognition()
                     }
-                    stop = {
+                    stop = { pause ->
+                        val keep = pause && !exam && !closing
                         try {
-                            mic.stop { if (!closing && !exam) cues.play(sound) }
+                            mic.stop(keep) { if (!closing && !exam) ui.launch { cues.play(sound) } }
                             // A stalled event stream must not leave the mic button disabled forever.
-                            if (withTimeoutOrNull(2_000L) { collect.join() } == null)
+                            if (keep && !session.isEnded && !closing) {
+                                collect.cancelAndJoin()
+                                held = Held(owner, session, clock.sentMs)
+                            } else if (withTimeoutOrNull(2_000L) { collect.join() } == null)
                                 error("event drain timeout")
                         } catch (failure: Exception) {
                             retireEngine(active)
@@ -598,10 +635,10 @@ class MainActivity : Activity() {
                         } finally {
                             abandonRecognition = null
                             collect.cancel()
-                            session.dispose()
+                            if (held?.session !== session) session.dispose()
                         }
                     }
-                    evaluate("listenState('active')")
+                    signalListener("active")
                     // listenState renders the session's own controls. A global
                     // banner here could move controls on an unrelated panel
                     // after model startup, and temporary tests store no audio.
@@ -614,21 +651,21 @@ class MainActivity : Activity() {
                 // A cancelled SDK deferred is distinct from cancelling this
                 // Activity's startup, for which finishSession owns the idle.
                 ensureActive()
-                evaluate("listenState('idle')")
+                signalListener("idle")
                 if (!examExited) readerError("تعذّرت تهيئة التسميع. أعد المحاولة.")
             } catch (failure: Exception) {
                 ensureActive()
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
-                evaluate("listenState('idle')")
+                signalListener("idle")
                 if (!examExited) readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
             }
         }
     }
 
-    private fun finishSession(background: Boolean = false) {
+    private fun finishSession(background: Boolean = false, pause: Boolean = false) {
         if (background && permissionAction != null) {
             permissionAction = null
-            evaluate("listenState('idle')")
+            signalListener("idle")
             return
         }
         if (finishJob?.isCompleted == false) return
@@ -638,11 +675,19 @@ class MainActivity : Activity() {
         if (close == null && startup?.isCompleted != false) return
         // Stop capture natively even if Android suspends WebView timers. Deliver
         // the pause intent before stopping in one ordered JS call on return.
-        evaluate(if (background) "window.screenSleep?.();listenState('stopping')"
-                 else "listenState('stopping')")
-        finishJob = ui.launch {
+        val owner = listenerId
+        signalListener("stopping", owner, background)
+        val finishing = ui.launch(start = CoroutineStart.LAZY) {
             try {
-                if (close == null) startup?.cancelAndJoin() else close()
+                if (close == null) {
+                    startup?.cancel()
+                    // A vendor AudioRecord or SDK start can ignore cancellation.
+                    // The cancelled owner cannot publish a capture or events.
+                    if (withTimeoutOrNull(2_500L) { startup?.join() } == null) {
+                        if (startJob === startup) startJob = null
+                        engine?.let(::retireEngine)
+                    }
+                } else close(pause || background)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -650,10 +695,12 @@ class MainActivity : Activity() {
             } finally {
                 // Clear the previous owner before announcing availability.
                 if (finishJob === coroutineContext[Job]) finishJob = null
-                evaluate("listenState('idle')")
+                signalListener("idle")
                 if (!closing) web.post { offerUpdate() }
             }
         }
+        finishJob = finishing
+        finishing.start()
     }
 
     @Deprecated("Android activity back fallback for the local reader")
@@ -690,6 +737,7 @@ class MainActivity : Activity() {
         backups.dismissStaleDialog()
         preparing?.cancel()
         verseTools.close()
+        dropHeld()
         finishSession()
         ui.launch {
             finishJob?.join()
@@ -713,7 +761,7 @@ class MainActivity : Activity() {
             if (started) runPermissionAction()
         } else {
             permissionAction = null
-            evaluate("listenState('idle')")
+            signalListener("idle")
             readerError("امنح إذن الميكروفون من إعدادات الهاتف لتشغيل التسميع.")
         }
     }
@@ -731,8 +779,10 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ASSET_HOST = "appassets.androidplatform.net"
+        val SCAN_ASSET = Regex("prints/(hafs-old|tajweed-old)/[0-9]{3}\\.jpg")
+        val PREVIEW = Regex("previews/[a-z-]{1,20}\\.png")
         val PRINT_ASSET = Regex("prints/[a-z-]{1,20}/[0-9]{3}\\.svg")
-        val PAGE_ASSET = Regex("pages/(hafs|tajweed)/[0-9]{3}\\.svg")
+        val PAGE_ASSET = Regex("pages/(hafs|tajweed|mono)/[0-9]{3}\\.svg")
     }
 
     @Deprecated("Android platform activity result callback")

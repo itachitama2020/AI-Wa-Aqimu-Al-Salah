@@ -50,10 +50,10 @@ module.exports=async function readerRegression(page){
    Host.recordingId=()=>"1234567890123-"+"a".repeat(32);
    Host.recordingRange=(...data)=>spans.push(data);
    const observed=(ayah,word,locked="locked")=>engineEvent(JSON.stringify({type:"position",state:locked,observed:[{word:{surah:1,ayah,word},per:0}]}));
-   listenState("active");observed(1,1,"ambiguous");listenState("idle");
+   start("1:1");observed(1,1,"ambiguous");listenState("idle");
    check(!spans.length,"fabricated recording position");
    resetWords("1:1");beginWordTracking(false);
-   listenState("active");for(let i=1;i<=4;i++)observed(1,i);observed(2,1);listenState("idle");
+   start("1:1");for(let i=1;i<=4;i++)observed(1,i);observed(2,1);listenState("idle");
    check(spans.length===1 && spans[0][1]==="1:1" && spans[0][2]==="1:2","recording range");
    const originalHide=state.hide;
    state.hide=true;

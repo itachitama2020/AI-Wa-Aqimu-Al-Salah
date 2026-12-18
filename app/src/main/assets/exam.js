@@ -279,7 +279,8 @@
     // filtered against the exact token range below, never the entire mushaf.
     const partial=a.next>a.q.prompt+5 || surah!==Number(a.q.endKey.split(":")[0]) || a.q.tokens[0].word!==1;
     const [startChapter,startAyah]=a.q.tokens[a.next].key.split(":").map(Number);
-    try{host.sessionCue?.(state.sessionCue);host.start(partial?startChapter:surah,partial?startAyah:first,partial?chapterSizes.get(startChapter):last,state.pronunciation,partial,s.opts.temporary,true);}
+    const owner=beginListener();
+    try{host.sessionCue?.(state.sessionCue);host.start(partial?startChapter:surah,partial?startAyah:first,partial?chapterSizes.get(startChapter):last,state.pronunciation,partial,s.opts.temporary,true,owner,0);}
     catch(_){listenState("idle");message("تعذّر بدء التسميع. حاول مرة أخرى.");}
   }
   function stop(intent){
@@ -288,7 +289,10 @@
     if(capture.intent)return;
     capture.intent=intent;
     update(capture.a);
-    host.finishListening();
+    if(!requestExamStop(false)&&capture){
+      capture.intent=null;update(capture.a);
+      message("تعذّر إيقاف التسميع. أعد المحاولة.");
+    }
   }
   function leave(){
     window.cancelReviewHold?.();
@@ -296,7 +300,7 @@
     const s=session;session=null;freeze(s);clearTimeout(s.transition);
     if(capture && capture.s===s){
       capture.intent="exit";
-      if(host.cancelExam)host.cancelExam();else host.finishListening();
+      requestExamStop(true);
     }
     saveMistakes(s);
     if(!s.opts.temporary && s.pages.size)logVoice([...s.pages],[],true,s.elapsed||0);

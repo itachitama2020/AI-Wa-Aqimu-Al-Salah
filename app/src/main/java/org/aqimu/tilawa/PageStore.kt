@@ -33,6 +33,16 @@ internal class PageStore(private val dir: File, index: InputStream) {
     private fun file(p:Page) = File(dir,p.digest + ".page")
     fun present(p:Page) = file(p).length() == p.packed.toLong()
 
+    fun importInto(destination:PageStore,p:Page) {
+        if (!present(p)) return
+        // A foreground request can arrive during the upgrade. Share the same
+        // path lock and never overwrite an already published record.
+        synchronized(destination.pending) {
+            if (destination.pending.containsKey(p.path) || destination.present(p)) return
+            try { destination.seed(p,file(p).readBytes()) }
+            catch (_: IOException) { /* Leave this page eligible for repair. */ }
+        }
+    }
     fun seed(p:Page, data:ByteArray) {
         if (present(p)) return
         require(data.size == p.packed)

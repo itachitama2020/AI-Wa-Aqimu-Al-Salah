@@ -43,3 +43,18 @@ Verse streams and optional private offline files, EveryAyah.
 https://everyayah.com/data/Alafasy_64kbps/
 https://everyayah.com/data/Husary_64kbps/
 https://everyayah.com/data/Yaser_Salamah_128kbps/
+
+Optional scans are downloaded directly to private storage after user selection.
+Madinah, Hafs (1405 AH), printed pages 1-604, PDF 4-607, sample printed page 597.
+https://archive.org/download/holy-quran-pdf/%D9%85%D8%B5%D8%AD%D9%81%20%D8%A7%D9%84%D9%85%D8%AF%D9%8A%D9%86%D8%A9%20%D8%A7%D9%84%D8%A7%D9%95%D8%B5%D8%AF%D8%A7%D8%B1%20%D8%A7%D9%84%D9%82%D8%AF%D9%8A%D9%85.pdf
+Tajweed Quran, Dar Al-Maarifah, 4th edition (1420 AH), printed pages 1-604,
+PDF 10-613, sample printed page 597. All rights retained by the publisher.
+https://surahquran.com/tajweed.html
+https://media.way2quran.com/quran-pdf/%D9%85%D8%B5%D8%AD%D9%81-%D8%A7%D9%84%D8%AA%D8%AC%D9%88%D9%8A%D8%AF.pdf
+
+Verse numbering for the optional Warsh and Qalun viewers
+quran-ws, Qiraat Ayah Map, v0.1.0, https://github.com/quran-ws/qiraat-ayah-map
+Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/
+Adapted Kufi / Madani-last boundary positions and included page lookup
+verified against the two 6,214-ayah Quran SVG indexes. The recognizer and
+the accompanying word strip use the Hafs reference.

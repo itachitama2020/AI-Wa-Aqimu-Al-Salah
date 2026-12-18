@@ -14,7 +14,7 @@ const keyFrom = w=>w ? w.surah+":"+w.ayah : null;
 const validKey = k=>Object.hasOwn(Quran.verses,k);
 const liveErrors=new Map(), wordGroups=new Map(), visited=new Set(), parse=JSON.parse;
 let current,listener="active",state={page:1,selection:"2:282",marks:[]};
-const pageMap=()=>({1:["2:282"],2:["2:283"],4:["2:285"]}),pageFor=k=>k==="2:282"?1:k==="2:285"?4:2;
+let pageMap=()=>({1:["2:282"],2:["2:283"],4:["2:285"]}),pageFor=k=>k==="2:282"?1:k==="2:285"?4:2;
 const jump=(p,k)=>{state.page=p;state.selection=k};
 const actualPaint=paint;
 let signals=0, writes=0;
@@ -50,12 +50,12 @@ send(ref(18),ref(3));verify(14);
 send(ref(16),ref(16),{},0);verify(16);
 send(ref(18),ref(18),{},0);verify(18);
 assert(!practiceWords.correct.has("2:282:15") && !practiceWords.correct.has("2:282:17"));
-send(ref(20),ref(14));verify(18);
+send(ref(20),ref(14));verify(20);
 back(14);send(ref(20),ref(14));verify(20);
 back(10);send(ref(21));verify(21);
-back(2);send(ref(23));verify(21);
-back(4);send(ref(24));verify(21);
-send(ref(22));verify(22);
+back(2);send(ref(23));verify(23);
+back(4);send(ref(26));verify(23);
+send(ref(24));verify(24);
 assert.equal(practiceWords.replay,null);
 const last=wordCount("2:282");
 resetWords("2:282");beginWordTracking(true);
@@ -94,7 +94,7 @@ for(const pause of [()=>{},lost,()=>beginWordTracking(true),()=>{back(4);lost();
   anchor10();pause();relock(12);verify(12);
   assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12"]);
   relock(14);verify(14);relock(17);verify(14);
-  anchor10();pause();relock(12,12,.14,.75);verify(10);
+  anchor10();pause();relock(12,12,.14,.75);verify(12);
   send(ref(13));verify(13);
   assert(!practiceWords.correct.has("2:282:11"));
   anchor10();pause();relock(14,12);verify(14);
@@ -106,12 +106,49 @@ for(const pause of [()=>{},lost,()=>beginWordTracking(true),()=>{back(4);lost();
   relock(15);verify(10);relock(14);verify(14);
   assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:14"]);
 }
+for(const pause of [lost,()=>beginWordTracking(true)]){
+  anchor10();pause();
+  send(ref(11),ref(11),{state:"ambiguous"},0,.5);verify(11);
+  anchor10();pause();
+  send(ref(11),ref(11),{state:"ambiguous"},.22,.5);verify(10);
+  send(ref(12));verify(12);
+  send(ref(13));verify(13);
+}
 anchor10();lost();send(ref(12),ref(12),{state:"ambiguous"},0);verify(10);
 send(ref(13),ref(13),{},0);verify(13);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13"]);
 anchor10();send(ref(12),ref(12),{state:"ambiguous"},0);lost();relock(13);verify(10);
 anchor10();lost();send(ref(13),ref(13),{state:"ambiguous"},0);relock(14);verify(10);
 anchor10();relock(12,12,.4,.9);verify(10);
+// An imperfect rolling lock can arrive several words after a breath.
+// Two successive endpoints backed by the same span are evidence. The
+// intervening words must not receive unearned credit.
+for(const start of [9,11,12]){
+  anchor10();lost();
+  send(ref(13),ref(start),{},.06,.89);verify(10);
+  send(ref(14),ref(start),{},.07,.84);verify(14);
+  assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13","2:282:14"]);
+  send(ref(15));verify(15);
+}
+for(const interrupt of [lost,()=>send(ref(13),ref(11),{hold:"start"}),
+    ()=>send(ref(13),ref(11),{spanHold:true}),()=>send(ref(13),ref(11),{},.6,.25),
+    ()=>send(ref(13),ref(11),{expected:ref(70)}),
+    ()=>send(ref(13),ref(11),{relocated:{from:ref(3),to:ref(70)}})]){
+  anchor10();send(ref(13),ref(11));interrupt();send(ref(14),ref(11));verify(10);
+}
+anchor10();send(ref(11),ref(11),{},.9,.01);verify(10);
+send(ref(11),ref(11),{relocated:{from:ref(5),to:ref(90)}},0);verify(10);
+send(ref(17),ref(11));send(ref(18),ref(11));verify(10);
+send(ref(11));verify(11);
+// Reproduce the two locks on Ya-Sin 36:5:1 from the recorded tracker trace.
+const y=(ayah,word)=>({surah:36,ayah,word});
+const openingY=y(5,1),originY=y(3,1);
+resetWords("36:4");beginWordTracking(true);
+send(y(4,3),originY,{timeMs:11240},.063,.821);
+const lockY=timeMs=>send(openingY,originY,{timeMs,expected:openingY},.075,.6360544217687075);
+lockY(14960);assert.equal(state.lastWord,"36:5:1");lockY(14960);
+lockY(15880);assert.equal(state.lastWord,"36:5:1");
+assert(practiceWords.correct.has("36:5:1"));
 // A user-requested hint allows the next word, never implicit credit for
 // the hint or automatic disclosure of a later unsupported phrase.
 anchor10();
@@ -127,10 +164,10 @@ assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:13"]);
 for(const interrupt of [()=>send(ref(70)),()=>send(ref(12),ref(12),{hold:true}),
     ()=>send(ref(12),ref(12),{state:"ambiguous"}),()=>send(ref(12),ref(12),{spanHold:true}),
     ()=>send(ref(12),ref(12),{state:"lost"})]){
-  anchor10();send(ref(12));interrupt();send(ref(13));verify(10);
+  anchor10();send(ref(12),ref(12),{},null,.47);interrupt();send(ref(13));verify(10);
 }
 anchor10();send(ref(12),ref(12),{},.9,.01);send(ref(13));verify(10);
-anchor10();send(ref(12));send(ref(13),ref(13),{},.9,.01);verify(10);
+anchor10();send(ref(12));verify(12);send(ref(13),ref(13),{},.9,.01);verify(12);
 anchor10();send(ref(13),ref(12),{},0);verify(13);
 assert(!practiceWords.correct.has("2:282:11"));
 assert(practiceWords.correct.has("2:282:12"));
@@ -180,7 +217,7 @@ for(const [per,confidence] of [[0,.47],[.15,.8],[null,.9],[.08,.75]]){
 anchor10();send(ref(12));send(ref(15),ref(13),{},0);verify(15);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:13","2:282:14","2:282:15"]);
 anchor10();send(ref(13));send(ref(16),ref(14),{},0);verify(10);
-anchor10();send(ref(12));send(ref(14));send(ref(15));verify(10);
+anchor10();send(ref(12));verify(12);send(ref(14));verify(14);send(ref(15));verify(15);
 anchor10();send(ref(12));send(ref(12),ref(12),{},0);verify(12);
 send(ref(14));send(ref(15));verify(15);
 assert.deepEqual([...practiceWords.correct],["2:282:10","2:282:12","2:282:14","2:282:15"]);
@@ -199,7 +236,7 @@ send(far(2),far(2),{},0);verify(10);
 send(far(3),far(3),{},0);verify(10);
 send(far(4),far(3),{},0);verify(10);
 assert.deepEqual([...practiceWords.correct],["2:282:10"]);
-anchor10();send(ref(12),ref(12),{},.15,.79);verify(10);
+anchor10();send(ref(12),ref(12),{},.15,.79);verify(12);
 send(ref(13));verify(13);
 function atEnd(){
   state.page=1;resetWords("2:282");beginWordTracking(true);
@@ -207,7 +244,7 @@ function atEnd(){
   assert.equal(state.page,2);
 }
 const opener=ref(1,283),second=ref(2,283);
-atEnd();send(opener);assert.equal(current.ayah,282);
+atEnd();send(opener);assert.equal(state.lastWord,"2:283:1");
 send(second);assert.equal(state.lastWord,"2:283:2");
 assert(practiceWords.correct.has("2:283:1"));
 atEnd();send(opener,opener,{},0);assert.equal(state.lastWord,"2:283:1");
@@ -220,13 +257,13 @@ send(ref(last-1));send(second,second,{},0);verify(last-1);
 send(ref(4,283),second,{},0);verify(last-1);
 send(second,opener,{},0);assert.equal(state.lastWord,"2:283:2");
 assert(!practiceWords.correct.has("2:282:"+last) && practiceWords.correct.has("2:283:1"));
-atEnd();send(opener);send(second,second,{hold:true});send(second);
+atEnd();send(opener,opener,{},null,.47);send(second,second,{hold:true});send(second,second,{},null,.47);
 assert.equal(current.ayah,282);
 state.page=1;resetWords("2:282");beginWordTracking(true);
 send(opener,opener,{},null,.47);assert.equal(state.lastWord,"2:283:1");
 for (const confirm of ["opening","second","overlap","following"]) {
   state.page=1;resetWords("2:282");beginWordTracking(true);
-  send(ref(last-2));send(ref(last));send(opener);
+  send(ref(last-2));send(ref(last),ref(last),{},null,.47);send(opener,opener,{},null,.47);
   assert.equal(current.word,last-2);
   const end=confirm==="opening"?1:confirm==="following"?4:2;
   send(ref(end,283),confirm==="overlap"?opener:confirm==="following"?second:ref(end,283),{},0);
@@ -264,16 +301,18 @@ send(ref(wordCount("2:286"),286));
 const chapter3=word=>({surah:3,ayah:1,word});
 send({surah:3,ayah:2,word:1},undefined,{},0);
 assert.equal(current.surah,2);
-send(chapter3(1));assert.equal(current.surah,2);
+send(chapter3(1));assert.equal(state.lastWord,"3:1:1");
 send({surah:3,ayah:2,word:1},undefined,{},0);
 assert.equal(state.lastWord,"3:2:1");
-// Only a clean repeat from an adjacent previous chapter may move the
-// display cursor. The real anchor and page stay put.
+// The preceding ayah may be blue, the one before it must be ignored.
+send(chapter3(1),chapter3(1),{},0);
+assert.equal(practiceWords.echo,"3:1:1");
 send(ref(1,286),ref(1,286),{},0);
 assert.equal(state.lastWord,"3:2:1");
-assert.equal(practiceWords.echo,"2:286:1");
+assert(!practiceWords.echo);
 send(far(1),far(1),{},0);
-assert.equal(practiceWords.echo,"2:286:1");
+assert(!practiceWords.echo);
+send({surah:3,ayah:2,word:2});assert.equal(state.lastWord,"3:2:2");
 state.page=1;resetWords("2:282");beginWordTracking(true);
 const end286=wordCount("2:286");
 send(ref(end286-2,286));send(chapter3(1),chapter3(1),{},0);
@@ -340,5 +379,66 @@ send(ref(2,283));assert.equal(visual,null);assert.equal(JSON.stringify(state),la
 send(ref(4));assert.equal(visual,1);clearReplayView();
 assert.equal(visual,null);assert(!practiceWords.echo);
 assert.equal(JSON.stringify(state),lastPageState);
+// One lock per word, with no previous word in the span or future
+// confirmation. Simulate a breath at each verse and each chapter.
+resetWords("1:1");beginWordTracking(true);
+let transitions=0;
+for(const key of allKeys){
+  if(current)lost();
+  for(let n=1;n<=wordCount(key);n++){
+    const t=key+":"+n,word=refOf(t);
+    send(word,word,{expected:word},.08,.70);
+    assert.equal(state.lastWord,t,"standalone successor "+t);
+    transitions++;
+  }
+}
+console.log("Standalone locks across all ayahs:",transitions);
+// Sweep both real page maps. A final word during replay must advance the
+// viewport again, preserving the original gold word and credit.
+paint=()=>{};
+for(const pages of [Quran.v4,Quran.madinah]){
+  const index=new Map();
+  for(let n=1;n<=604;n++)for(const key of pages[n])index.set(key,n);
+  pageMap=()=>pages;pageFor=key=>index.get(key);
+  for(let n=1;n<=604;n++){
+    const key=pages[n].at(-1),lastRef=refOf(key+":"+wordCount(key));
+    state.page=n;resetWords(key);beginWordTracking(true);
+    send(lastRef,lastRef,{},0);
+    assert.equal(displayPage(),Math.min(604,n+1));
+    if(n===604)continue;
+    const first=refOf(following(tokenOf(lastRef)));
+    const second=refOf(following(tokenOf(first)));
+    const third=refOf(following(tokenOf(second)));
+    send(first,first,{},.10,.61);
+    send(second,first,{},.08,.75);
+    send(third,first,{},.06,.84);
+    assert.equal(state.lastWord,tokenOf(third),"continuation after "+n);
+    // Repeat from the first ayah of the new page. On short openings
+    // the third word can already be two or three ayahs ahead.
+    if(keyFrom(third)!==keyFrom(first)){
+      send(lastRef,lastRef,{},0);
+      assert(!practiceWords.echo);assert.equal(displayPage(),n+1);
+      state.page=n;resetWords(key);beginWordTracking(true);
+      send(lastRef,lastRef,{},0);send(first,first,{},0);
+    }
+    const earned=[...practiceWords.correct],next=practiceWords.next,saved=state.lastWord;
+    for(let i=0;i<2;i++){
+      const prev=lastRef.word>1 ? {...lastRef,word:lastRef.word-1} : refOf(pages[n].at(-2)+":1");
+      send(prev,prev,{timeMs:i*2+1},0);
+      if(keyFrom(prev)===key)assert.equal(displayPage(),n);
+      send(lastRef,lastRef,{timeMs:i*2+2},0);
+      assert.equal(displayPage(),n+1,"replay after "+n);
+      assert.equal(state.lastWord,saved);
+      assert.equal(practiceWords.next,next);
+      assert.deepEqual([...practiceWords.correct],earned);
+    }
+    // A manual swipe changes the backing page. Replay still follows.
+    state.page=n;practiceWords.heard=practiceWords.heardAt=null;
+    send(lastRef,lastRef,{timeMs:5},0);
+    assert.equal(displayPage(),n+1,"manual return to "+n);
+    assert.equal(state.lastWord,saved);
+    clearReplayView();
+  }
+}
 `,context);
 console.log("Replay, retained anchor, confidence, gaps, holds and page boundaries passed");

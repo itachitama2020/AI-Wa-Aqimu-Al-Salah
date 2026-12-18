@@ -52,6 +52,7 @@ function normalize(input) {
   const theme = ({silver:"mist",sage:"mist",sand:"latte",peach:"coffee",linen:"ivory",oat:"gold",clay:"latte",stone:"mist"})[input.theme] || input.theme;
   if (owns(themes, theme)) result.theme = theme;
   if (owns(editions, input.edition)) result.edition = input.edition;
+  if(typeof otherPrints!=="undefined" && otherPrints.some(([id])=>id===input.printSource))result.printSource=input.printSource;
   result.page = pageNumber(input.page);
   result.hide = input.hide === true;
   result.zoomed = input.zoomed === true;
@@ -311,8 +312,6 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateP
 function leavePanel(){
   ++panelVisit;
   clearTimeout(contentTimer);refreshContent=null;
-  delete window.printArrived;
-  panel.classList.remove("print-view");
   invalidatePress();
   if(panel.dataset.backups){
     delete panel.dataset.backups;
@@ -471,7 +470,8 @@ function loadSource(file){
   return request;
 }
 function pageDirectory(){
-  return state.edition==="print" && !isHidden() && listener==="idle"?"hafs":"tajweed";
+  if(state.edition==="print" && !isHidden() && listener==="idle")return "hafs";
+  return state.edition==="color"?"tajweed":"mono";
 }
 function warmPages(directory,page){
   clearTimeout(warmTimer);
@@ -505,8 +505,10 @@ async function render(keepRange=false) {
   clearTimeout(warmTimer);
   clearTimeout(tapTimer);tapTimer=null;
   if(keepRange!==true)window.verseUI?.dismiss();
+  window.leavePrint?.();
+  if(state.printSource && !isHidden())return renderPrint(state.printSource,page,request);
   const directory=pageDirectory();
-  const mode=directory==="tajweed" && state.edition==="print"?"mono":state.edition;
+  const mode=directory==="mono" && state.edition==="print"?"mono":state.edition;
   const file=pagePath(directory,page);
   try{
     let entry=readyPages.get(file);
@@ -533,7 +535,7 @@ async function render(keepRange=false) {
       const content=document.adoptNode(svg);
       content.setAttribute("aria-hidden","true");
       content.dataset.page=String(page);
-      if(directory==="tajweed")fixHeadings(content,page);
+      if(directory!=="hafs")fixHeadings(content,page);
       mapWords(content,directory);
       if(directory==="hafs")printStars(content,svgGroups);
       entry={content,svgGroups,wordGroups,paintRows};
@@ -778,7 +780,7 @@ function showPage() {
     if (q) list.scrollTop = 0;
     clearTimeout(previewTimer);
     const target=Number(q);
-    if(target>=1 && target<=604)previewTimer=setTimeout(()=>{
+    if(!state.printSource && target>=1 && target<=604)previewTimer=setTimeout(()=>{
       if(document.hidden || !field.isConnected || panel.hidden || field.value!==q)return;
       const file=pagePath(pageDirectory(),target);
       if(!readyPages.has(file))loadSource(file);
@@ -837,125 +839,14 @@ function choice(label, choices, selected, change) {
   };
   body.append(select);
 }
-const recitationSources=[
-  ["afasy","مشاري العفاسي","٨٥٨ م.ب"],
-  ["husary","محمود خليل الحصري","١٫٢٣ غ.ب"],
-  ["salama","ياسر سلامة","١٫٥٥ غ.ب"]
-];
-const otherPrints=[
-  ["warsh-kfqc","مصحف المدينة • ورش عن نافع","٣٤٥ م.ب قبل الضغط"],
-  ["qalon-kfqc","مصحف المدينة • قالون عن نافع","٣٠٨ م.ب قبل الضغط"]
-];
-let printSerial=0;
-function openPrint(source,label){
-  openPanel(label,()=>showDownloads(true));
-  panel.classList.add("print-view");
-  const area=element("div"),controls=element("form"),number=element("input");
-  area.className="print-page";
-  controls.className="print-controls";
-  const previous=button("السابقة",()=>go(page-1),controls);
-  number.type="text";number.inputMode="numeric";number.maxLength=3;
-  number.setAttribute("aria-label","رقم الصفحة من ١ إلى ٦٠٤");
-  number.onfocus=()=>number.select();
-  controls.append(number);
-  const next=button("التالية",()=>go(page+1),controls);
-  body.append(area,controls);
-  let page=host?.printPosition?.(source)||1,origin=null;
-  controls.onsubmit=e=>{
-    e.preventDefault();
-    const n=Number(number.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16)));
-    number.blur();
-    if(Number.isInteger(n)&&n>=1&&n<=604)go(n);
-    else number.value=arabic(page);
-  };
-  area.onpointerdown=e=>{if(e.isPrimary)origin=[e.clientX,e.clientY];else origin=null;};
-  area.onpointercancel=()=>{origin=null;};
-  area.onpointerup=e=>{
-    if(!origin||!e.isPrimary)return;
-    const delta=e.clientX-origin[0],vertical=e.clientY-origin[1];origin=null;
-    if(Math.abs(delta)>Math.max(48,Math.abs(vertical)*1.5))go(page+(delta>0?1:-1));
-  };
-  function go(n){
-    if(n<1||n>604)return;
-    const request=++printSerial;
-    page=n;number.value=arabic(n);previous.disabled=n===1;next.disabled=n===604;
-    const current=()=>request===printSerial&&area.isConnected;
-    get("panelTitle").textContent=label;
-    area.replaceChildren(element("p","جارٍ فتح الصفحة "+arabic(n)+"…"));
-    function failed(){
-      if(!current())return;
-      area.replaceChildren(element("p","الصفحة غير متاحة. تأكد من تفعيل التنزيل والاتصال بالإنترنت."));
-      button("إعادة المحاولة",()=>go(n),area);
-    }
-    window.printArrived=(token,chapter)=>{
-      if(token!==request||!current())return;
-      if(!chapter)return failed();
-      const img=element("img");
-      img.alt=label+" • صفحة "+arabic(n);img.draggable=false;
-      img.onerror=failed;
-      img.onload=()=>{
-        if(!current())return;
-        get("panelTitle").textContent=label+" · "+Quran.chapters[chapter];
-        area.replaceChildren(img);
-        host?.rememberPrint?.(source,n);
-      };
-      img.src="prints/"+source+"/"+String(n).padStart(3,"0")+".svg";
-    };
-    if(host?.printPage)host.printPage(source,n,request);else failed();
-  }
-  go(page);
+function chooseEdition(value) {
+  if (!owns(editions,value))return false;
+  clearReplayView();
+  const key=state.selection || pageMap()[state.page][0];
+  if(!commit({edition:value,printSource:null,page:pageFor(key,value)}))return false;
+  render();
+  return true;
 }
-let contentTimer,refreshContent;
-function showDownloads(books=false){
-  openPanel(books?"تحميل المصاحف":"تحميل القراءات",showSettings);
-  body.append(element("p",books?
-    "تُنزل صفحات حفص الناقصة تلقائيًا. الملوّن والحبر الموحّد لهما الرسم نفسه، وتظهر ألوان أحكام التجويد في الملوّن فقط.":
-    "يعمل كل قارئ عبر الإنترنت تلقائيًا. نزّل تلاوة كاملة للاستماع دون اتصال. إيقاف التنزيل يبقي الآيات المحفوظة."));
-  body.append(element("small","يستمر التنزيل في الخلفية على شبكة غير محدودة مثل واي فاي. يمكنك مغادرة هذه الشاشة."));
-  const items=[];
-  for(const [source,label,size] of books?[["pages","حفص عن عاصم · الطبعات الثلاث","١٦٥ م.ب"],...otherPrints]:recitationSources){
-    const core=source==="pages";
-    const card=element("section");card.className="content-card";body.append(card);
-    card.append(element("h3",label));
-    const info=element("small"),bar=element("progress"),actions=element("div");
-    actions.className="row";
-    bar.setAttribute("aria-label","تقدم تحميل "+label);
-    card.append(info,bar,actions);
-    const toggle=button("",()=>{
-      toggle.disabled=true;
-      host.offlineDownload(source,core||toggle.dataset.on!=="true");
-      clearTimeout(contentTimer);
-      contentTimer=setTimeout(()=>refreshContent?.(),450);
-    },actions);
-    const view=books&&!core?button("فتح المصحف",()=>openPrint(source,label),actions):null;
-    if(view)view.setAttribute("aria-label","فتح مصحف "+label);
-    items.push(data=>{
-      const d=data[source],n=d?.count||0,total=d?.total||(core?1208:books?604:6236);
-      const active=!!d?.enabled,done=n>=total;
-      const detail=done?"مكتمل":d?.error||(active?(n?"قيد الاستكمال":"بانتظار التنزيل"):n?"متوقف":books?"اختياري":"عبر الإنترنت");
-      info.textContent=[size,detail,n?arabic(n)+" من "+arabic(total)+(books?" صفحة":" آية"):""].filter(Boolean).join(" · ");
-      bar.max=total;bar.value=n;bar.hidden=done||(!n&&!active);
-      toggle.hidden=done||(core&&!d?.error);
-      toggle.disabled=!host?.offlineDownload||!d;
-      toggle.dataset.on=String(active);
-      toggle.textContent=core?"إعادة المحاولة":active?"إيقاف التنزيل":n?"استكمال التنزيل":"تنزيل";
-      toggle.setAttribute("aria-label",toggle.textContent+" "+label);
-      if(view)view.hidden=!n&&!active;
-      return active&&!done;
-    });
-  }
-  if(books)body.append(element("p","المصاحف الإضافية للقراءة من صفحاتها الأصلية. التسميع والتلوين التفاعلي متاحان في طبعات حفص."));
-  refreshContent=()=>{
-    clearTimeout(contentTimer);
-    if(document.hidden)return;
-    let data={};
-    try{data=JSON.parse(host?.offlineStatus?.()||"{}");}catch(_){}
-    const running=items.map(draw=>draw(data)).some(Boolean);
-    if(running)contentTimer=setTimeout(refreshContent,2500);
-  };
-  refreshContent();
-}
-
 function showSettings() {
   openPanel("الإعدادات",null,true);
   const services=element("nav");
@@ -968,8 +859,8 @@ function showSettings() {
     ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
     ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
     ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
-    ["تحميل القراءات",()=>showDownloads(false),"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"],
-    ["تحميل المصاحف",()=>showDownloads(true),"M4 4h16v16H4zM12 7v9m-4-4 4 4 4-4"]
+    ["تحميل الأصوات",()=>showDownloads(false),"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"],
+    ["تحميل طبعات المصحف",()=>showDownloads(true),"M4 4h16v16H4zM12 7v9m-4-4 4 4 4-4"]
   ]){
     const item=button(label,open,services);
     const icon=document.createElementNS(svgNS,"svg");
@@ -1019,12 +910,10 @@ function showSettings() {
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
     sample.style.backgroundColor=({gold:"#fcf1d7",silver:"#eef0f2",ivory:"#fffdf4",sand:"#f4e2ca",sage:"#e7efd9",blue:"#cdebf9",mint:"#dcf7ec",rose:"#fce8eb",lilac:"#eeeaff",white:"#ffffff",peach:"#ffeddd",mist:"#e2e9df",coffee:"#f4e9dc",latte:"#ead8c5",linen:"#f9f5ed",oat:"#eee7d1",clay:"#f2dfd5",stone:"#e7e4df",pistachio:"#d5ebae",night:"#000000"})[theme];
   }
-  choice("طبعة المصحف", editions, state.edition, (value) => {
-    clearReplayView();
-    const key = state.selection || pageMap()[state.page][0];
-    if(!commit({edition:value,page:pageFor(key,value)}))return false;
-    render();
-  });
+  if(state.printSource){
+    const active=otherPrints.find(([id])=>id===state.printSource);
+    choice("طبعة المصحف",{[active[0]]:active[1],...editions},active[0],chooseEdition);
+  }else choice("طبعة المصحف", editions, state.edition, chooseEdition);
   body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
   button("مصاحف ورش وقالون",()=>showDownloads(true));
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
@@ -1320,28 +1209,73 @@ window.screenSleep=()=>{
   clearWordLight();
   syncLight();
 };
-// Stop probes exist only while waiting for Android. A late reply cannot
-// take control of the next recording, even after a fast stop/start sequence.
-let stopTicket=0,stopProbe=0,stopRetried=false;
+// Keep callbacks tied to the exact microphone request. No polling during
+// ordinary recitation; reconcile interrupted starts/stops and foreground only.
+let listenerOwner=0,stopTicket=0,stopProbe=0,stopRetried=false,examStop=null;
+const ownsListener=()=>!!activePassage||!!window.exam?.capturing();
 function endStopProbe(){
   clearTimeout(stopProbe);stopProbe=0;stopTicket++;stopRetried=false;
 }
+function beginListener(){
+  endStopProbe();examStop=null;
+  listenerOwner=listenerOwner%2147483646+1;
+  listenState("loading");
+  watchStop();
+  return listenerOwner;
+}
+function waitingForNative(){
+  return !!(stopIntent||examStop||listener==="stopping"||listener==="loading");
+}
 function watchStop(){
-  if(!host?.checkListening||stopProbe||document.hidden)return;
+  if(!host?.checkListening||stopProbe||document.hidden||!waitingForNative())return;
   const ticket=stopTicket;
   stopProbe=setTimeout(()=>{
     stopProbe=0;
-    if(ticket!==stopTicket||document.hidden||(!stopIntent&&listener!=="stopping"))return;
+    if(ticket!==stopTicket||document.hidden||!waitingForNative())return;
     watchStop();
-    host.checkListening(ticket);
+    host.checkListening(ticket,listenerOwner);
   },1200);
 }
-window.reconcileListening=(ticket,native)=>{
-  if(ticket!==stopTicket||(!stopIntent&&listener!=="stopping"))return;
-  if(native==="idle")listenState("idle");
-  else if(stopIntent&&!stopRetried&&(native==="active"||native==="loading")){
+window.syncListening=()=>{
+  if(!document.hidden&&ownsListener()){
+    host?.checkListening?.(stopTicket,listenerOwner);
+    watchStop();
+  }
+};
+window.nativeListening=(owner,status,background)=>{
+  if(owner!==listenerOwner||!ownsListener())return;
+  if(background)window.screenSleep();
+  listenState(status);
+};
+window.nativeWord=(owner,raw)=>{
+  if(owner===listenerOwner&&ownsListener())engineEvent(raw);
+};
+function requestExamStop(discard){
+  examStop=discard?"discard":"finish";
+  watchStop();
+  try{
+    if(discard&&host.cancelExam)host.cancelExam(listenerOwner);
+    else host.finishListening(listenerOwner,false);
+    return true;
+  }catch(_){
+    examStop=null;
+    window.syncListening();
+    return false;
+  }
+}
+window.reconcileListening=(ticket,native,owner=listenerOwner)=>{
+  if(ticket!==stopTicket||owner!==listenerOwner||!ownsListener())return;
+  if(native==="idle"){
+    if(!stopIntent&&!examStop&&listener==="active"&&!window.exam?.capturing())stopIntent="pause";
+    listenState("idle");
+  }else if(native==="stopping"){
+    if(listener!=="stopping")listenState("stopping");
+  }else if((stopIntent||examStop)&&!stopRetried){
     stopRetried=true;
-    host.finishListening();
+    if(examStop==="discard"&&host.cancelExam)host.cancelExam(owner);
+    else host.finishListening(owner,stopIntent==="pause");
+  }else if(!stopIntent&&!examStop&&native==="active"&&listener==="loading"){
+    listenState("active");
   }
 };
 window.stopRecitation=pause=>{
@@ -1359,7 +1293,7 @@ window.stopRecitation=pause=>{
   // the real listener state until its last recognition events are drained.
   window.sessionControls.update("stopping",false,false);
   watchStop();
-  try{host.finishListening();}
+  try{host.finishListening(listenerOwner,!!pause);}
   catch(_){
     if(activePassage && listener!=="stopping"){
       endStopProbe();stopIntent=null;
@@ -1392,21 +1326,23 @@ function start(key, free = false) {
   visited=new Set();
   beginWordTracking(free);
   sessionId=Date.now().toString(36);
-  listenState("loading");
+  const owner=beginListener();
   try{
     host.sessionCue?.(state.sessionCue);
     host.silenceTimeout?.(activePassage.timeout);
-    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free,false,false);
+    activePassage.owner=owner;
+    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free,false,false,owner,resume?.owner||0);
   }catch(_){
     if(listener==="loading")listenState("idle");
     readerError("تعذّر بدء التسميع. حاول مجددًا.");
   }
 }
 function listenState(value) {
-  if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent))return;
+  if(value!=="idle"&&!ownsListener())return;
+  if((value==="loading" || value==="active") && (listener==="stopping" || stopIntent || examStop))return;
   if(value==="loading" && listener==="active")return;
-  if(value==="stopping")watchStop();
-  if(value==="idle")endStopProbe();
+  if(value==="idle"||value==="active")endStopProbe();
+  if(value==="idle")examStop=null;
   const testing=!!window.exam?.capturing();
   try{
     applyListenerState(value,testing);
@@ -1420,6 +1356,8 @@ function listenState(value) {
     get("pronounce").disabled=value!=="idle";
     get("review").disabled=value!=="idle";
     window.sessionControls.update(value,!!pausedSession,testing && value!=="idle");
+    window.printFollow?.();
+    if(value==="stopping")watchStop();
     if(testing)window.exam.listen(value);
   }
 }
@@ -1477,7 +1415,7 @@ function applyListenerState(value,testing){
   if(!testing){
     if(value==="active" && current && followReadingPosition()){
       // jump() has already requested the correct page.
-    }else if(state.edition==="print" && (value==="loading" || value==="idle"))render();
+    }else if(!state.printSource && state.edition==="print" && (value==="loading" || value==="idle"))render();
     else {refreshLabels();paint();}
   }
 }
@@ -1528,6 +1466,7 @@ function layoutRows(svg) {
 }
 function fitPage(svg){
   if (!svg || !panel.hidden || !reader.clientWidth || !reader.clientHeight) return;
+  if(svg.dataset.source && window.fitPrint)return window.fitPrint();
   const print = reader.dataset.mode === "print";
   const signature=[reader.clientWidth,reader.clientHeight,state.zoomed,state.spacing,print].join("/");
   if (svg.dataset.fit === signature) return;
@@ -1548,7 +1487,21 @@ function fitPage(svg){
   // Hafs pages 1 and 2 use a displaced original frame for the opening spread.
   if(!svg.dataset.origin)svg.dataset.origin=svg.viewBox.baseVal.x+" "+svg.viewBox.baseVal.y;
   const [ox,oy]=print?svg.dataset.origin.split(" ").map(Number):[0,0];
-  svg.setAttribute("viewBox",[ox+inset,oy+inset-extra/2,width,height+extra].join(" "));
+  const box=[ox+inset,oy+inset-extra/2,width,height+extra];
+  // Center the opening spread after line spacing, including the heading
+  // and basmala. Keep the same scale while individual words are hidden.
+  if(svg.dataset.page==="1" || svg.dataset.page==="2"){
+    const ext=svg.getBBox();
+    if(ext.width && ext.height){
+      if(print && state.zoomed){
+        box[2]=Math.min(width,ext.width+10);
+        box[3]=Math.min(height,ext.height+12);
+      }
+      box[0]=ext.x+(ext.width-box[2])/2;
+      box[1]=ext.y+(ext.height-box[3])/2;
+    }
+  }
+  svg.setAttribute("viewBox",box.join(" "));
   svg.dataset.fit=signature;
   window.verseUI?.refreshSelection();
 }
@@ -1615,7 +1568,7 @@ get("hide").onclick = () => {
     state.hide=!state.hide;
     if(activePassage && !state.hide)activePassage.hidden=false;
     if(pausedSession && !state.hide)pausedSession.hidden=false;
-    if(state.edition==="print" && listener==="idle") {
+    if(state.printSource || (state.edition==="print" && listener==="idle")) {
       if(isHidden())reader.classList.add("awaiting-mask");
       render();
     } else { refreshLabels();paint(); }
@@ -1653,7 +1606,7 @@ document.addEventListener("visibilitychange",()=>{
     cancelPageGesture();clearTimeout(warmTimer);clearTimeout(previewTimer);
   }else {
     window.downloadChanged?.();refreshContent?.();
-    if(stopIntent||listener==="stopping")watchStop();
+    window.syncListening();
   }
 });
 syncReadingClock();

@@ -83,7 +83,7 @@ async function exercise({quick,seed,legacy}){
   }
   await document.fonts.ready;
   const services=["النسخ الاحتياطي والاستعادة",update,"مشاركة التطبيق","التفسير ومعاني الكلمات"];
-  if(typeof showDownloads==="function")services.push("تحميل القراءات","تحميل المصاحف");
+  if(typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
   const links=[test,"الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
   const rounds=quick?8:500;
   const updateActions=()=>{
@@ -195,9 +195,9 @@ async function exercise({quick,seed,legacy}){
     const origin="http://127.0.0.1";
     await page.route("**/*",route=>{
       const url=new URL(route.request().url()),name=url.pathname.slice(1);
-      if(url.origin!==origin || !/^(?:[\w-]+\.(?:html|js|css|woff2)|pages\/(?:hafs|tajweed)\/\d{3}\.svg)$/.test(name))return route.abort();
+      if(url.origin!==origin || !/^(?:[\w-]+\.(?:html|js|css|woff2)|previews\/[a-z-]+\.png|pages\/(?:hafs|tajweed|mono)\/\d{3}\.svg)$/.test(name))return route.abort();
       if(files.has(name))return route.fulfill({body:files.get(name),contentType:name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":"text/html; charset=utf-8"});
-      return route.fulfill({path:resolve(root,assets,name)});
+      return route.fulfill({path:resolve(root,assets,name.replace("pages/mono/","pages/tajweed/"))});
     });
     await page.addInitScript(()=>window.Host={
       initial:()=>"{}",save:()=>true,options:()=>'{"audioNotice":true}',recordings:()=>"[]",
