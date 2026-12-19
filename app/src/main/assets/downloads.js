@@ -91,9 +91,9 @@ const recitationSources=[
   ["m89","هاني الرفاعي · مرتل","",true,"MP3Quran"],
   ["ayasser","ياسر الدوسري","١٤٩٦ م.ب",false,"EveryAyah"],
   ["m92","ياسر الدوسري · مرتل","",true,"MP3Quran"],
-  ["m152","ياسر سلامة · مرتل","",false,"MP3Quran",true],
+  ["m152","ياسر سلامة · مرتل","",true,"MP3Quran"],
   ["m14","ياسين الجزائري · ورش","",true,"MP3Quran"],
-].filter(row=>!row[3]); // Shared by streaming, playlists, downloads and selection restore.
+];
 // [stable id, display name, approximate download size, whole chapter, provider]
 const voiceById=new Map(recitationSources.map(row=>[row[0],row]));
 function matchesVoice(name,query){
@@ -260,8 +260,8 @@ function showDownloads(books=false){
     };
     body.append(search,empty);
   }
-  for(const [source,label,size,chapter,,timed] of sources){
-    const bySurah=chapter||timed;
+  for(const [source,label,size,chapter] of sources){
+    const bySurah=chapter;
     const description=books?label:label+(chapter?" · سور كاملة":" · آيات");
     const optional=books&&classicEdition(source);
     const core=books&&owns(editions,source)&&!optional;
