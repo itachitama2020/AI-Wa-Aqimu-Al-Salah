@@ -296,7 +296,7 @@ window.openPlaylists=(()=>{
     function pickVoice(part){
       const target=part||draft;
       const root=screen(part?"قارئ "+caption(part):"قارئ القائمة",renderEditor);
-      const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ";root.append(search);
+      const search=element("input");search.type="search";search.className="reciter-search";search.placeholder="ابحث عن قارئ";root.append(search);
       function option(id,text){
         const b=button(text,()=>{
           if(id)target.reciter=id;else delete target.reciter;

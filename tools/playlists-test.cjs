@@ -109,7 +109,7 @@ module.exports=async reader=>{
   await tap(".pl-restart");
   const requests=await page.evaluate(()=>plays);
   assert.equal(requests.length,1);
-  assert.equal(requests[0].source,"afasy");
+  assert.equal(requests[0].source,"m123");
   assert.deepEqual(requests[0].keys,await page.evaluate(()=>[
    ...allKeys.slice(0,14),...allKeys.slice(ordinals.get("78:1"))
   ]));
@@ -118,41 +118,46 @@ module.exports=async reader=>{
   assert.deepEqual(requests[0].breaks,[0,7,14]);
   await page.reload();await tap("#playlists");
   await tap('[aria-label="خيارات مراجعة المساء"]');await tap(".pl-edit");
-  await tap(".pl-reader");await tap('[data-voice="salama"]');
+  await tap(".pl-reader");await tap('[data-voice="m152"]');
   await page.locator(".pl-item-reader").first().tap();
-  await tap('[data-voice="california"]');
+  await tap('[data-voice="m332"]');
   await page.locator(".pl-item-reader").nth(1).tap();
-  assert.equal(await page.locator('[data-voice="california"]').count(),0);
-  await tap('[data-voice="husary"]');
+  assert.equal(await page.locator('[data-voice="m332"]').count(),1);
+  await tap('[data-voice="m118"]');
   const saved={each:3,count:2,speed:1.4,delay:4};
   await page.evaluate(p=>window.playbackSettings(p),saved);
   await tap(".pl-save");await page.reload();await tap("#playlists");
   await tap(".pl-play");
+  const continued=await page.evaluate(()=>plays.at(-1));
+  assert.equal(continued.source,"m152");
+  assert.equal(continued.index,12);
+  assert.equal(continued.offset,0);
+  await page.reload();await tap("#playlists");await tap(".pl-restart");
   const multi=await page.evaluate(()=>plays.at(-1));
-  assert.equal(multi.source,"california");
+  assert.equal(multi.source,"m332");
   for(const [key,value] of Object.entries(saved))assert.equal(multi[key],value);
   assert.equal(await page.evaluate(()=>plays.length),1);
   assert.equal(await page.locator(".audio-scope,.voice-picker,.audio-message").count(),0);
-  assert.deepEqual(multi.voices,[[0,"california"],[1,"husary"],[6,"salama"]]);
-  assert.deepEqual(multi.keys.slice(0,3),["1:1","2:1","2:2"]);
-  assert.equal(await page.evaluate(()=>state.reciter),"afasy");
-  // A global chapter-only reader must also preserve the list identity,
+  assert.deepEqual(multi.voices,[[0,"m332"],[7,"m118"],[12,"m152"]]);
+  assert.deepEqual(multi.keys.slice(6,9),["1:7","2:1","2:2"]);
+  assert.equal(await page.evaluate(()=>state.reciter),"m123");
+  // A global timed reader must also preserve the list identity,
   // including across stop and restart, without displaying a scope chooser.
-  await page.evaluate(()=>commit({reciter:"california",playlists:[{name:"سور",items:[
+  await page.evaluate(()=>commit({reciter:"m332",playlists:[{name:"سور",items:[
     {kind:"verse",first:"113:1",last:"113:2"},{kind:"verse",first:"113:3",last:"113:5"},
     {kind:"chapter",first:"114:1",last:"114:6"}
   ]}]}));
   await page.reload();await tap("#playlists");await tap(".pl-play");
   const full=await page.evaluate(()=>plays[0]);
   assert.match(full.uid,/^[0-9a-f]{32}$/);
-  assert.deepEqual(full.keys,["113:1","114:1"]);
-  assert.deepEqual(full.voices,[[0,"california"]]);
+  assert.deepEqual(full.keys,await page.evaluate(()=>allKeys.slice(ordinals.get("113:1"))));
+  assert.equal(full.source,"m332");
   await page.evaluate(uid=>sessionStorage.setItem(uid,JSON.stringify({
-    key:"114:1",index:1,source:"california",offset:2000
+    key:"114:1",index:5,source:"m332",offset:2000
   })),full.uid);
   await page.reload();await tap("#playlists");await tap(".pl-play");
   const resumed=await page.evaluate(()=>plays[0]);
-  assert.equal(resumed.index,1);
+  assert.equal(resumed.index,5);
   assert.equal(resumed.offset,2000);
   assert.equal(resumed.uid,full.uid);
   assert.deepEqual(errors,[]);

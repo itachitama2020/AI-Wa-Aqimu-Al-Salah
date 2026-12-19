@@ -62,8 +62,8 @@ class ReaderJobs : JobService() {
     companion object {
         private const val BACKUP = 811
         private const val UPDATE = 812
-        private const val REPO = "itachitama2020/Warattil-Quran-AI"
-        private const val FILE = "Warattil-Quran-AI.apk"
+        private const val REPO = "itachitama2020/" + BuildConfig.DISTRIBUTION
+        private const val FILE = BuildConfig.DISTRIBUTION + ".apk"
         private const val MIME = "application/vnd.android.package-archive"
         private const val ROOT = "https://github.com/$REPO/releases"
         private fun prefs(c: Context) = c.getSharedPreferences("services",0)
@@ -181,7 +181,7 @@ class ReaderJobs : JobService() {
                         }
                         "link","apk" -> {
                             val share = Intent(Intent.ACTION_SEND)
-                            if (key=="link") share.setType("text/plain").putExtra(Intent.EXTRA_TEXT,"وَرَتِّلِ الْقُرْآنَ AI\n$ROOT/latest/download/$FILE")
+                            if (key=="link") share.setType("text/plain").putExtra(Intent.EXTRA_TEXT,"${a.applicationInfo.loadLabel(a.packageManager)}\n$ROOT/latest/download/$FILE")
                             else {
                                 say("جارٍ تجهيز ملف التطبيق…")
                                 val apk = withContext(Dispatchers.IO) {

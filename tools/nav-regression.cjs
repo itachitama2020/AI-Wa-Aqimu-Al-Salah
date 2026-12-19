@@ -7,6 +7,27 @@ module.exports=async function navigationRegression(page){
   const touch=await page.context().newCDPSession(page);
   const settings=".settings-services button";
   try{
+    const point=await page.locator("#pageButton").boundingBox();
+    await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[
+      {x:point.x+point.width/2,y:point.y+point.height/2}
+    ]});
+    const search=page.locator('#panelBody input[type="search"]');
+    try{
+      await search.waitFor({state:"visible",timeout:2500});
+    }finally{
+      await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    }
+    assert(await search.evaluate(field=>document.activeElement===field),"long press should focus search");
+    await search.fill("الحمد لله رب العالمين");
+    await page.locator('.verse-results [data-verse="1:2"]').waitFor({timeout:3000});
+    for(const [query,key] of [["الله لا إله إلا هو","2:255"],["ٱللَّـٰهُ نُورُ","24:35"],["إبراهيم ربه","2:124"],["بني إسرائيل","2:40"]]){
+      await search.fill(query);
+      assert(await page.locator('.verse-results [data-verse="'+key+'"]').count(),query);
+    }
+    await page.locator("#closePanel").tap();
+    await page.locator("#locationPicker").tap();
+    assert.equal(await page.locator(".locationTabs [aria-selected=true]").textContent(),"السور");
+    await page.locator("#closePanel").tap();
     for(const remove of [false,true]){
       const [x,y]=await page.evaluate(remove=>{
         showSettings();

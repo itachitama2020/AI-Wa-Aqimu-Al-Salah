@@ -46,7 +46,7 @@ class ContentJobs : JobService() {
                         in ScanFiles.wordBooks -> optional.withPermit {
                             if (enabled(this@ContentJobs,source)) ScanFiles.wordBooks.getValue(source).download(noBackupFilesDir,::progress)
                         }
-                        else -> downloadAudio(source, ::progress)
+                        else -> downloadAudio(source)
                     }
                     false
                 } catch (e: Exception) {
@@ -61,7 +61,10 @@ class ContentJobs : JobService() {
             }
             ensureActive()
             tasks.remove(id)
-            jobFinished(params, retry)
+            // A request can arrive between the final disk scan and this callback.
+            val added = source in RecitationCache.ids && enabled(this@ContentJobs, source) &&
+                prefs(this@ContentJobs).getInt("$source.count", 0) < 114
+            jobFinished(params, retry || added)
         }.also { task ->
             running[source] = task
             task.invokeOnCompletion { running.remove(source, task) }
@@ -116,19 +119,32 @@ class ContentJobs : JobService() {
         downloadMissing(source, missing, progress) { page -> cache.ensure(source, page) }
     }
 
-    private suspend fun downloadAudio(source: String, progress: (Int) -> Unit) = audioPermit.withPermit {
-        val counts = if (RecitationFiles.chapter(source)) List(114) { "1" } else assets.open("verse-counts.txt").bufferedReader().use { it.readText().trim().split(',') }
-        val missing = ArrayList<String>()
-        for ((chapter, count) in counts.withIndex()) {
+    private suspend fun downloadAudio(source: String) = audioPermit.withPermit {
+        val state = prefs(this@ContentJobs)
+        val stored = mutableSetOf<String>()
+        for (chapter in 1..114) {
             currentCoroutineContext().ensureActive()
-            for (verse in 1..count.toInt()) {
-                val key = "${chapter+1}:$verse"
-                if (!RecitationCache.stored(this, source, key)) missing.add(key)
+            if (RecitationCache.stored(this@ContentJobs, source, "$chapter:1")) stored.add(chapter.toString())
+        }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val next = synchronized(Companion) {
+                val all = state.getBoolean("$source.enabled", false)
+                val pending = state.getStringSet("$source.pending", emptySet()).orEmpty() - stored
+                state.edit().putInt("$source.count", stored.size)
+                    .putStringSet("$source.stored", stored.toSet())
+                    .putStringSet("$source.pending", pending).apply()
+                if (all) (1..114).firstOrNull { it.toString() !in stored } else pending.minOfOrNull { it.toInt() }
+            } ?: break
+            optional.withPermit {
+                currentCoroutineContext().ensureActive()
+                if (state.getBoolean("$source.enabled", false) ||
+                    state.getStringSet("$source.pending", emptySet()).orEmpty().contains(next.toString())) {
+                    RecitationCache.ensure(this@ContentJobs, source, "$next:1")
+                    stored.add(next.toString())
+                }
             }
         }
-        // Serialize whole audio jobs to prevent concurrent manifest scans
-        // evicting one another. Pages may still run between individual files.
-        downloadMissing(source, missing, progress) { key -> RecitationCache.ensure(this, source, key) }
     }
 
     private suspend fun <T> downloadMissing(source: String, missing: List<T>, progress: (Int) -> Unit,
@@ -195,7 +211,7 @@ class ContentJobs : JobService() {
 
         private fun prefs(c: Context) = c.getSharedPreferences("content-jobs", Context.MODE_PRIVATE)
         private fun total(source: String) = when(source) {
-            in RecitationCache.ids -> if (RecitationFiles.chapter(source)) 114 else 6236
+            in RecitationCache.ids -> 114
             in ScanFiles.wordBooks -> 100
             else -> 604
         }
@@ -228,7 +244,8 @@ class ContentJobs : JobService() {
             }
         }
         private fun enabled(c: Context, source: String) =
-            prefs(c).getBoolean("$source.enabled", source in builtIn)
+            prefs(c).getBoolean("$source.enabled", source in builtIn) ||
+                (source in RecitationCache.ids && !prefs(c).getStringSet("$source.pending", emptySet()).isNullOrEmpty())
 
         fun isSelected(c:Context, source:String) = source in EditionStore.ids && enabled(c, source)
 
@@ -239,11 +256,18 @@ class ContentJobs : JobService() {
                 val on = enabled(c, source)
                 val count = state.getInt("$source.count", 0)
                 json.put(source, JSONObject()
-                    .put("enabled", on)
+                    .put("enabled", state.getBoolean("$source.enabled", source in builtIn))
                     .put("active", on && count < total(source) && running[source]?.isActive == true)
                     .put("count", count)
                     .put("total", total(source))
                     .put("error", if (on) state.getString("$source.error", "") else ""))
+                if (source in RecitationCache.ids) {
+                    val audio = json.getJSONObject(source)
+                    for (key in listOf("pending", "stored")) {
+                        val values = state.getStringSet("$source.$key", emptySet()).orEmpty()
+                        if (values.isNotEmpty()) audio.put(key, org.json.JSONArray(values.toList()))
+                    }
+                }
             }
             return json.toString()
         }
@@ -287,11 +311,23 @@ class ContentJobs : JobService() {
             }
         }
 
-        @Synchronized fun select(c: Context, source: String, on: Boolean) {
+        @Synchronized fun select(c: Context, request: String, on: Boolean) {
+            val source = request.substringBefore(':')
             if (source !in sources) return
             val state = prefs(c)
             val failed = !state.getString("$source.error", "").isNullOrEmpty()
-            state.edit().putBoolean("$source.enabled", on).remove("$source.error").apply()
+            if (request != source) {
+                if (source !in RecitationCache.ids || state.getBoolean("$source.enabled", false)) return
+                val chapter = request.substringAfter(':').toIntOrNull() ?: return
+                if (chapter !in 1..114) return
+                val pending = state.getStringSet("$source.pending", emptySet()).orEmpty().toMutableSet()
+                if (on) pending.add(chapter.toString()) else pending.remove(chapter.toString())
+                state.edit().putStringSet("$source.pending", pending).remove("$source.error").apply()
+                if (pending.isEmpty()) c.getSystemService(JobScheduler::class.java).cancel(jobIds.getValue(source))
+                else enqueue(c, source, retry = failed)
+                return
+            }
+            state.edit().putBoolean("$source.enabled", on).remove("$source.error").remove("$source.pending").apply()
             if (!on) {
                 c.getSystemService(JobScheduler::class.java).cancel(jobIds.getValue(source))
             } else {

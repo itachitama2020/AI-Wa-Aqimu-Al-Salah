@@ -1,98 +1,21 @@
 "use strict";
 
 const recitationSources=[
-  ["afasy","مشاري العفاسي","٨٥٨ م.ب",false,"EveryAyah"],
-  ["salama","ياسر سلامة","١٥٥٣ م.ب",false,"EveryAyah"],
-  ["hadr","ياسر سلامة · الحدر الطبيعي","٩٩٥ م.ب",true,"Internet Archive"],
-  ["california","مشاري العفاسي · كاليفورنيا ١٤٣٠هـ","١٦٨٦ م.ب",true,"Internet Archive"],
-  ["husary","محمود خليل الحصري","١٢٣٠ م.ب",false,"EveryAyah"],
-  ["ashatri","أبو بكر الشاطري","٧٤٨ م.ب",false,"EveryAyah"],
-  ["m4","أبو بكر الشاطري · مرتل","",true,"MP3Quran"],
-  ["m259","أحمد النفيس · مرتل","",true,"MP3Quran"],
-  ["m5","أحمد بن علي العجمي · مرتل","",true,"MP3Quran"],
-  ["m199","أحمد خضر الطرابلسي · قالون","",true,"MP3Quran"],
-  ["m9","أحمد نعينع · مرتل","",true,"MP3Quran"],
-  ["m10","أكرم العلاقمي · مرتل","",true,"MP3Quran"],
-  ["awibrahim","إبراهيم الدوسري · ورش","٢١٧٧ م.ب",false,"EveryAyah"],
-  ["m178","إبراهيم الدوسري · ورش","",true,"MP3Quran"],
-  ["makkah1425","الحرم المكي · 1425 هـ","",true,"Internet Archive"],
-  ["makkah1440","الحرم المكي · 1440 هـ","",true,"Internet Archive"],
-  ["m13","الزين محمد أحمد · مرتل","",true,"MP3Quran"],
-  ["m217","بندر بليلة · مرتل","",true,"MP3Quran"],
-  ["saleh","حسن صالح · ورش","",true,"السبيل"],
-  ["m21","خالد القحطاني · مرتل","",true,"MP3Quran"],
-  ["m24","خليفة الطنيجي · مرتل","",true,"MP3Quran"],
-  ["m27","رشيد بلعالية · ورش","",true,"MP3Quran"],
-  ["balashia","رشيد بلعشية · ورش","",true,"Internet Archive"],
-  ["aghamdi","سعد الغامدي","٤٤٤ م.ب",false,"EveryAyah"],
-  ["m30","سعد الغامدي · مرتل","",true,"MP3Quran"],
-  ["ashuraim","سعود الشريم","٥٣٠ م.ب",false,"EveryAyah"],
-  ["m31","سعود الشريم · مرتل","",true,"MP3Quran"],
-  ["m32","سهل ياسين · مرتل","",true,"MP3Quran"],
-  ["m43","صلاح البدير · مرتل","",true,"MP3Quran"],
-  ["m46","صلاح عبد الرحمن بوخاطر · مرتل","",true,"MP3Quran"],
-  ["abasitm","عبد الباسط عبد الصمد · مجود","٣٣٧٧ م.ب",false,"EveryAyah"],
-  ["abasitr","عبد الباسط عبد الصمد · مرتل","٩٠٤ م.ب",false,"EveryAyah"],
-  ["asudais","عبد الرحمن السديس","٦٠٧ م.ب",false,"EveryAyah"],
-  ["alili","عبد العزيز عليلي","",true,"Way2Quran"],
-  ["tafsiraudio","عبد الله الأسمري · المختصر الصوتي","١٢٧٥ م.ب",true,"Internet Archive"],
-  ["ajuhany","عبد الله الجهني","١١٧٧ م.ب",false,"EveryAyah"],
-  ["abasfar","عبد الله بصفر · مجوّد","٨٦٠ م.ب",false,"EveryAyah"],
-  ["m51","عبدالباسط عبدالصمد · مجوّد","",true,"MP3Quran"],
-  ["m53","عبدالباسط عبدالصمد · مرتل","",true,"MP3Quran"],
-  ["m52","عبدالباسط عبدالصمد · ورش","",true,"MP3Quran"],
-  ["m54","عبدالرحمن السديس · مرتل","",true,"MP3Quran"],
-  ["m302","عبدالرحمن الشحات · مرتل","",true,"MP3Quran"],
-  ["m225","عبدالرحمن العوسي · مرتل","",true,"MP3Quran"],
-  ["m65","عبدالرشيد صوفي · السوسي","",true,"MP3Quran"],
-  ["m258","عبدالرشيد صوفي · مرتل","",true,"MP3Quran"],
-  ["m56","عبدالعزيز الزهراني · مرتل","",true,"MP3Quran"],
-  ["m59","عبدالله المطرود · مرتل","",true,"MP3Quran"],
-  ["m243","عبدالله الموسى · مرتل","",true,"MP3Quran"],
-  ["m60","عبدالله بصفر · مرتل","",true,"MP3Quran"],
-  ["m62","عبدالله عواد الجهني · مرتل","",true,"MP3Quran"],
-  ["m67","عبدالمحسن القاسم · مرتل","",true,"MP3Quran"],
-  ["ahudhaify","علي الحذيفي","٨٥٥ م.ب",false,"EveryAyah"],
-  ["m75","علي بن عبدالرحمن الحذيفي · قالون","",true,"MP3Quran"],
-  ["m74","علي بن عبدالرحمن الحذيفي · مرتل","",true,"MP3Quran"],
-  ["m76","علي جابر · مرتل","",true,"MP3Quran"],
-  ["asuesy","علي حجاج السويسي · مجود","١٧٧١ م.ب",false,"EveryAyah"],
-  ["m77","علي حجاج السويسي · مرتل","",true,"MP3Quran"],
-  ["shuba","فؤاد الخامري · شعبة","",true,"السبيل"],
-  ["m81","فارس عباد · مرتل","",true,"MP3Quran"],
-  ["amaher","ماهر المعيقلي","٦١٤ م.ب",false,"EveryAyah"],
-  ["maherharam","ماهر المعيقلي · الحرمين","١٨٠٢ م.ب",true,"Internet Archive"],
-  ["m102","ماهر المعيقلي · مرتل","",true,"MP3Quran"],
-  ["aayyoub","محمد أيوب","٩٢٦ م.ب",false,"EveryAyah"],
-  ["m109","محمد أيوب · مرتل","",true,"MP3Quran"],
-  ["m106","محمد الطبلاوي · مرتل","",true,"MP3Quran"],
-  ["ajibreel","محمد جبريل","٧٥٣ م.ب",false,"EveryAyah"],
-  ["m111","محمد جبريل · مرتل","",true,"MP3Quran"],
-  ["m198","محمد رشاد الشريف · مرتل","",true,"MP3Quran"],
-  ["aminr","محمد صديق المنشاوي · مرتل","١٦٥٧ م.ب",false,"EveryAyah"],
-  ["m112","محمد صديق المنشاوي · مرتل","",true,"MP3Quran"],
-  ["m114","محمد صديق المنشاوي · معلّم","",true,"MP3Quran"],
-  ["m210","محمد عبدالكريم · ورش · الأصبهاني","",true,"MP3Quran"],
-  ["radio","محمود خليل الحصري · تسجيل الإذاعة","٤٢٩ م.ب",true,"Internet Archive"],
-  ["m270","محمود خليل الحصري · قالون","",true,"MP3Quran"],
-  ["ahusm","محمود خليل الحصري · مجود","١٧٧٠ م.ب",false,"EveryAyah"],
-  ["m119","محمود خليل الحصري · مجوّد","",true,"MP3Quran"],
-  ["m118","محمود خليل الحصري · مرتل","",true,"MP3Quran"],
-  ["ahust","محمود خليل الحصري · معلم","٢٧٥٣ م.ب",false,"EveryAyah"],
-  ["m332","محمود خليل الحصري · معلّم","",true,"MP3Quran"],
-  ["m120","محمود خليل الحصري · ورش","",true,"MP3Quran"],
-  ["m121","محمود علي البنا · مرتل","",true,"MP3Quran"],
-  ["m123","مشاري العفاسي · مرتل","",true,"MP3Quran"],
-  ["m125","مصطفى إسماعيل · مرتل","",true,"MP3Quran"],
-  ["m129","مفتاح السلطني · الدوري عن أبي عمرو","",true,"MP3Quran"],
-  ["m245","منصور السالمي · مرتل","",true,"MP3Quran"],
-  ["aqatami","ناصر القطامي","١١٧٥ م.ب",false,"EveryAyah"],
-  ["m86","ناصر القطامي · مرتل","",true,"MP3Quran"],
-  ["m89","هاني الرفاعي · مرتل","",true,"MP3Quran"],
-  ["ayasser","ياسر الدوسري","١٤٩٦ م.ب",false,"EveryAyah"],
-  ["m92","ياسر الدوسري · مرتل","",true,"MP3Quran"],
-  ["m152","ياسر سلامة · مرتل","",true,"MP3Quran"],
-  ["m14","ياسين الجزائري · ورش","",true,"MP3Quran"],
+  ["m123","مشاري العفاسي · مرتل","",false,"MP3Quran"],
+  ["m152","ياسر سلامة · مرتل","استعاذة الفاتحة بصوت الحصري",false,"MP3Quran"],
+  ["m118","محمود خليل الحصري · مرتل","",false,"MP3Quran"],
+  ["m119","محمود خليل الحصري · مجوّد","",false,"MP3Quran"],
+  ["m332","محمود خليل الحصري · معلّم","",false,"MP3Quran"],
+  ["m5","أحمد بن علي العجمي · مرتل","",false,"MP3Quran"],
+  ["m24","خليفة الطنيجي · مرتل","",false,"MP3Quran"],
+  ["m30","سعد الغامدي · مرتل","",false,"MP3Quran"],
+  ["m51","عبدالباسط عبدالصمد · مجوّد","",false,"MP3Quran"],
+  ["m53","عبدالباسط عبدالصمد · مرتل","",false,"MP3Quran"],
+  ["m54","عبدالرحمن السديس · مرتل","",false,"MP3Quran"],
+  ["m76","علي جابر · مرتل","استعاذة الفاتحة بصوت الحصري",false,"MP3Quran"],
+  ["m81","فارس عباد · مرتل","استعاذة الفاتحة بصوت الحصري",false,"MP3Quran"],
+  ["m102","ماهر المعيقلي · مرتل","",false,"MP3Quran"],
+  ["m112","محمد صديق المنشاوي · مرتل","",false,"MP3Quran"],
 ];
 // [stable id, display name, approximate download size, whole chapter, provider]
 const voiceById=new Map(recitationSources.map(row=>[row[0],row]));
@@ -229,7 +152,59 @@ function renderPrint(source,page,request){
   }
 
 let contentTimer,refreshContent;
-function showDownloads(books=false){
+function audioChapters(source,label,back){
+  openPanel(label,back);
+  const search=element("input");
+  search.type="search";search.className="reciter-search";
+  search.placeholder="اسم السورة أو رقمها";search.setAttribute("aria-label",search.placeholder);
+  const status=element("small"),grid=element("div");
+  grid.className="audio-chapters";
+  body.append(search,status,grid);
+  const rows=[],requests=new Map();
+  for(let n=1;n<=114;n++){
+    const id=String(n),name=Quran.chapters[n];
+    const row=button("",()=>{
+      if(row.disabled)return;
+      const on=row.dataset.pending!=="true" || !!row.dataset.retry;
+      try{host.offlineDownload(source+":"+id,on);}
+      catch(_){notice("تعذّر تغيير التنزيل.");return;}
+      requests.set(id,{on,until:Date.now()+4000});
+      row.disabled=true;
+      clearTimeout(contentTimer);contentTimer=setTimeout(refreshContent,350);
+    },grid);
+    const icon=element("b");icon.setAttribute("aria-hidden","true");
+    row.append(element("span",arabic(n)+" · "+name),icon);
+    rows.push({id,name,row,icon});
+  }
+  search.oninput=()=>{
+    const q=search.value.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16));
+    for(const {id,name,row} of rows)row.hidden=!!q && !id.startsWith(q) && !matchesVoice(name,q);
+    panel.scrollTop=0;
+  };
+  refreshContent=()=>{
+    clearTimeout(contentTimer);
+    if(document.hidden)return;
+    let data;
+    try{data=JSON.parse(host?.offlineStatus?.()||"{}")[source];}catch(_){}
+    const pending=new Set(data?.pending||[]),stored=new Set(data?.stored||[]);
+    status.textContent=data?.error || (data?.enabled && stored.size<114?"جارٍ تحميل الكل":arabic(stored.size)+" من ١١٤ سورة");
+    for(const {id,name,row,icon} of rows){
+      const done=stored.has(id),waiting=!done && (data?.enabled || pending.has(id));
+      const request=requests.get(id);
+      if(request && (done || !!waiting===request.on || Date.now()>=request.until))requests.delete(id);
+      row.disabled=!!data?.enabled || !data || !host?.offlineDownload || done || requests.has(id);
+      row.classList.toggle("saved",done);
+      row.dataset.pending=String(!!waiting);
+      const retry=waiting && !!data?.error;
+      row.dataset.retry=retry?"true":"";
+      row.setAttribute("aria-label",(done?"تم تحميل ":retry?"إعادة تحميل ":waiting?"إيقاف تحميل ":"تحميل ")+name);
+      icon.textContent=done?"✓":retry?"↻":waiting?"■":"↓";
+    }
+    if(requests.size || pending.size || (data?.enabled && stored.size<114))contentTimer=setTimeout(refreshContent,2000);
+  };
+  refreshContent();
+}
+function showDownloads(books=false,query=""){
   openPanel(books?"طبعة المصحف":"تحميل الأصوات",showReadingSettings);
   body.append(element("p",books?
     "اضغط الصورة لتكبير الصفحة ٥٩٧ من سورة العلق.":
@@ -247,10 +222,12 @@ function showDownloads(books=false){
   const items=[];
   if(!books){
     const search=element("input");
-    search.type="search";search.placeholder="ابحث عن قارئ أو رواية";
+    search.type="search";search.className="reciter-search";search.placeholder="ابحث عن قارئ أو رواية";
+    search.value=query;
     search.setAttribute("aria-label",search.placeholder);
     const empty=element("p","لا توجد تلاوة بهذا الاسم.");empty.hidden=true;
     search.oninput=()=>{
+      panel.scrollTop=0;query=search.value;
       let visible=0;
       for(const card of body.querySelectorAll(".content-card")){
         card.hidden=!matchesVoice(voiceById.get(card.dataset.source)[1],search.value);
@@ -261,7 +238,7 @@ function showDownloads(books=false){
     body.append(search,empty);
   }
   for(const [source,label,size,chapter] of sources){
-    const bySurah=chapter;
+    const bySurah=!books;
     const description=books?label:label+(chapter?" · سور كاملة":" · آيات");
     const optional=books&&classicEdition(source);
     const core=books&&owns(editions,source)&&!optional;
@@ -308,6 +285,10 @@ function showDownloads(books=false){
       contentTimer=setTimeout(()=>refreshContent?.(),350);
     }
     const toggle=button("",()=>select(toggle.dataset.on!=="true"),actions);
+    if(!books)button("حسب السورة",()=>{
+      const offset=panel.scrollTop;
+      audioChapters(source,label,()=>{showDownloads(false,query);panel.scrollTop=offset;});
+    },actions).setAttribute("aria-label","تحميل حسب السورة · "+label);
     const retry=button("إعادة المحاولة",()=>select(true),actions);
     retry.setAttribute("aria-label","إعادة محاولة تنزيل "+description);
     const view=books?button("اختيار",()=>{
@@ -316,7 +297,7 @@ function showDownloads(books=false){
     if(view)view.setAttribute("aria-label","اختيار "+label);
     items.push(data=>{
       const d=data[source],n=d?.count||0,total=d?.total||(books?604:bySurah?114:6236);
-      const active=d?.enabled??core,done=n>=total;
+      const active=d?.enabled??core,done=n>=total,pending=!!d?.pending?.length;
       if(books){
         const selected=source===(state.printSource||state.edition);
         check.hidden=!selected;
@@ -324,7 +305,7 @@ function showDownloads(books=false){
         view.hidden=selected||!done;
       }else check.hidden=!done;
       if(requested!==null&&(active===requested||Date.now()>=deadline))requested=null;
-      const detail=done?"مكتمل":d?.error||(active?(d?.active?"جارٍ التحميل":"بانتظار التنزيل"):
+      const detail=done?"مكتمل":d?.error||((active||pending)?(d?.active?"جارٍ التحميل":"بانتظار التنزيل"):
         n?"متوقف":books?"اختياري":"عبر الإنترنت");
       const text=[books?"":chapter?"سور كاملة":"آيات",size,detail,n&&!(books&&done)?(optional?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":bySurah?" سورة":" آية")):""].filter(Boolean).join(" · ");
       if(info.textContent!==text)info.textContent=text;
@@ -332,12 +313,13 @@ function showDownloads(books=false){
       toggle.hidden=done;
       toggle.disabled=retry.disabled=requested!==null||!host?.offlineDownload||!d;
       toggle.dataset.on=String(active);
-      toggle.textContent=active?"إيقاف التحميل":n?"استكمال التحميل":"تحميل";
+      toggle.textContent=active?"إيقاف التحميل":!books?"تحميل الكل":n?"استكمال التحميل":"تحميل";
       toggle.setAttribute("aria-label",toggle.textContent+" "+description);
       retry.hidden=!active||done||!d?.error;
-      return requested!==null||!!d&&active&&!done;
+      return requested!==null||!!d&&(active||pending)&&!done;
     });
   }
+  if(!books && query)body.querySelector(".reciter-search").oninput();
   refreshContent=()=>{
     clearTimeout(contentTimer);
     if(document.hidden)return;

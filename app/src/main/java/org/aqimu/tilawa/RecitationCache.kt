@@ -47,6 +47,10 @@ internal class RecitationFiles(
         require(chapter in 1..114 && (!voice.chapter || key.substringAfter(':') == "1"))
         val number = chapter.toString().padStart(3,'0')
         if (voice.chapter && voice.folder.isNotEmpty()) {
+            if (chapter == 1 && source in setOf("m76", "m81", "m102", "m152")) {
+                val base = "https://raw.githubusercontent.com/itachitama2020/Mashayikh-Warattil-Quran-AI/13d95785e5e3a8fc1aff7fd1d693f0b6f896ad31"
+                return number to Entry(0, "stream", "$base/${voice.folder}/opening.mp3")
+            }
             return number to Entry(0, "stream", "https://cdn.mp3quran.net/audio/${voice.folder}/$number.mp3")
         }
         val name = if (voice.chapter) number else number + key.substringAfter(':').padStart(3,'0')
@@ -185,8 +189,11 @@ internal class RecitationFiles(
             var count = 0L
             conn.inputStream.buffered().use { input ->
                 if (md == null) {
-                    input.mark(4)
-                    val a = input.read()
+                    // Some original chapter MP3s contain a zero-padded first frame.
+                    input.mark(4100)
+                    var a = input.read()
+                    var padding = 0
+                    while (a == 0 && padding++ < 4096) a = input.read()
                     val b = input.read()
                     val c = input.read()
                     if (!(a == 73 && b == 68 && c == 51 || a == 255 && b and 224 == 224))

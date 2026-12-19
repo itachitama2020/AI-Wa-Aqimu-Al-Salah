@@ -14,6 +14,7 @@ const body = get("panelBody");
 const screenHeading = panel.querySelector(".sheet-heading");
 if (window.ResizeObserver) new ResizeObserver(() => {
   panel.style.scrollPaddingBlockStart = (screenHeading.offsetHeight+4)+"px";
+  panel.style.setProperty("--reader-heading",screenHeading.offsetHeight+"px");
 }).observe(screenHeading);
 const themes = {
   white:["أبيض","#ffffff"],
@@ -54,7 +55,7 @@ const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
   sessionCue:"vibrate", replayMask:false, hideVerseMarks:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
-  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"afasy",
+  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"m123",
   selection: null, marks: [], notes: {}, lists: {}, playlists: [], errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
@@ -855,10 +856,11 @@ function showIndex() {
 }
 // Normalize a copy for matching. Keep the Uthmani text intact for display.
 function verseSearchText(text) {
-  return text.normalize("NFKD").replace(/[\u0640\u064b-\u065f\u06d6-\u06ed\ufeff]/g,"")
+  return text.normalize("NFKD")
+    .replace(/ۦ(?=[ء-غف-ي])/g,"ي").replace(/[\u0640\u064b-\u065f\u06d6-\u06ed\ufeff]/g,"")
     .replace(/ٱ|ءا/g,"ا").replace(/ىٰ/g,"ى").replace(/وٰة/g,"اة")
-    .replace(/(رحم)ٰن/g,"$1ن").replace(/هٰذ/g,"هذ").replace(/ذٰلك/g,"ذلك").replace(/الٰه/g,"اله").replace(/ٰ/g,"ا")
-    .replace(/ى/g,"ي").replace(/\s+/g," ").trim();
+    .replace(/للٰه/g,"لله").replace(/رحمٰن/g,"رحمن").replace(/هٰذ/g,"هذ").replace(/ذٰلك/g,"ذلك").replace(/الٰه/g,"اله").replace(/ٰ/g,"ا")
+    .replace(/ى/g,"ي").replace(/اءي/g,"ايي").replace(/\s+/g," ").trim();
 }
 function showVerseSearch() {
   locationTabs(showVerseSearch);
@@ -1953,7 +1955,42 @@ reader.addEventListener("pointerup",event=>{
   settleSwipe(g,commitTurn?sign:0);
 });
 get("index").onclick = showMenu;
-get("locationPicker").onclick=showIndex;
+const locationPicker=get("locationPicker");
+locationPicker.setAttribute("aria-description","اضغط مطولًا للبحث عن كلمة في القرآن");
+locationPicker.onclick=showIndex;
+locationPicker.oncontextmenu=event=>event.preventDefault();
+let locationHold;
+function cancelLocationHold() {
+  if (!locationHold) return;
+  clearTimeout(locationHold.timer);
+  locationHold=null;
+}
+locationPicker.onpointerdown=event=>{
+  cancelLocationHold();
+  if (!event.isPrimary || event.button!==0) return;
+  const {pointerId,clientX,clientY}=event;
+  // Suppress the compatibility mousedown on the newly opened sheet.
+  // Otherwise lifting a finger blurs search and dismisses the keyboard.
+  if (event.pointerType==="touch") event.preventDefault();
+  locationPicker.setPointerCapture(pointerId);
+  const timer=setTimeout(()=>{
+    locationHold=null;
+    if (!panel.hidden || document.hidden || pressedView?.control!==locationPicker) return;
+    invalidatePress();
+    showVerseSearch();
+    body.querySelector('input[type="search"]').focus({preventScroll:true});
+  },480);
+  locationHold={timer,pointerId,clientX,clientY};
+};
+locationPicker.onpointermove=event=>{
+  const start=locationHold;
+  if (start && start.pointerId===event.pointerId &&
+      Math.hypot(event.clientX-start.clientX,event.clientY-start.clientY)>12) {
+    cancelLocationHold();
+    invalidatePress();
+  }
+};
+locationPicker.onpointerup=locationPicker.onpointercancel=locationPicker.onlostpointercapture=cancelLocationHold;
 get("savedVerses").onclick=()=>showBookmarks(null);
 get("settings").onclick=showSettings;
 get("pronounce").onclick=()=>{

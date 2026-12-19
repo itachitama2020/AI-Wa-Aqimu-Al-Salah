@@ -26,7 +26,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-private const val BACKUP_NAME = "ai-aqimu-al-salah-backup.json"
+private const val BACKUP_NAME = BuildConfig.DRIVE_BACKUP
 private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
 private const val DRIVE_BASE = "https://www.googleapis.com"
 private const val CONSENT = 22

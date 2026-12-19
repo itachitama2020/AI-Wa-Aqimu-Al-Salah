@@ -18,7 +18,6 @@ class RecitationService : Service() {
         var id = data.getInt("id")
         var source = data.getString("source")
         var label = data.optString("label",source).take(128)
-        val chapter get() = RecitationFiles.chapter(source)
         val segmented = data.has("breaks")
         val queue = RecitationQueue(data.optJSONArray("keys")?.let { keys ->
             require(keys.length() in 1..RecitationQueue.LIMIT)
@@ -42,11 +41,10 @@ class RecitationService : Service() {
             val id = voices.floorEntry(queue.index)?.value ?: return
             source = id
             label = labels.getValue(id)
-            queue.each = if (chapter) 1 else verseRepeats
+            queue.each = verseRepeats
         }
         var uid = data.optString("uid").takeIf { segmented && playlistId.matches(it) }
         var offset = 0L
-        val credited = mutableSetOf<String>()
         var speed = 1f
         var delay = 0
         var offlineOnly = false
@@ -55,7 +53,7 @@ class RecitationService : Service() {
         var previousIndex = -1
         fun configure(data: JSONObject) {
             val voice = data.optString("source",source)
-            require(voice in RecitationCache.ids && RecitationFiles.chapter(voice) == chapter)
+            require(voice in RecitationCache.ids)
             if (voice != source && voices.isNotEmpty()) {
                 voices[queue.index] = voice
                 labels[voice] = data.optString("label",voice).take(128)
@@ -65,8 +63,8 @@ class RecitationService : Service() {
             speed = (data.optDouble("speed",speed.toDouble()) * 10).roundToInt().coerceIn(3,20)/10f
             delay = data.optInt("delay",delay).coerceIn(0,10)
             offlineOnly = data.optBoolean("offlineOnly",offlineOnly)
-            if (!chapter || data.has("voices")) verseRepeats = data.optInt("each",verseRepeats).coerceIn(0,5)
-            queue.each = if (chapter) 1 else verseRepeats
+            verseRepeats = data.optInt("each",verseRepeats).coerceIn(0,5)
+            queue.each = verseRepeats
             queue.count = data.optInt("count",queue.count).coerceIn(0,5)
         }
         init {
@@ -83,9 +81,7 @@ class RecitationService : Service() {
                 }
                 require(voices.firstKey()==0)
             }
-            require(queue.keys.withIndex().all { (i,key) ->
-                pattern.matches(key) && (!RecitationFiles.chapter(voices.floorEntry(i)?.value ?: source) || key.endsWith(":1"))
-            })
+            require(queue.keys.all { pattern.matches(it) })
             configure(data)
             if (uid != null) {
                 require(queue.move(data.optInt("index",0)) && queue.key == data.getString("key"))
@@ -99,8 +95,7 @@ class RecitationService : Service() {
         fun snapshot(): JSONObject = settings().put("key",queue.key).put("keys",JSONArray(queue.keys))
             .put("label",label).put("source",source).put("id",id).put("kind",kind)
             .put("index",queue.index).also { if (segmented) it.put("breaks",JSONArray(queue.breaks)) }
-        fun title() = if (chapter) "سورة "+queue.key.substringBefore(':')
-            else "سورة "+queue.key.substringBefore(':')+" • آية "+queue.key.substringAfter(':')
+        fun title() = "سورة "+queue.key.substringBefore(':')+" • آية "+queue.key.substringAfter(':')
         fun reply(kind:String, value:String = "") = bridge?.get()?.playbackReply(id, kind, value)
     }
 
@@ -169,6 +164,8 @@ class RecitationService : Service() {
     private var current: Playlist? = null
     private var focus: AudioFocusRequest? = null
     private var resumeOnGain = false
+    private var clock: ChapterClock? = null
+    private var verseStart = 0L
     private var position = 0L
     private var positionAt = 0L
     private var duration = -1L
@@ -224,8 +221,9 @@ class RecitationService : Service() {
             if (!ready || spacing.pending || duration <= 0) return
             position = pos.coerceIn(0,duration)
             positionAt = SystemClock.elapsedRealtime()
-            val at = position
-            current?.let { remember(it, at) }
+            val at = verseStart + position
+            scheduleBoundary(position)
+            current?.let { remember(it, position) }
             withPlayer { it.seekTo(at, MediaPlayer.SEEK_CLOSEST) }
             publish()
         }
@@ -346,6 +344,7 @@ class RecitationService : Service() {
         resumeOnGain = transient
         position = estimatedPosition(p)
         p.paused = true
+        main.removeCallbacks(boundary)
         remember(p, position)
         if (spacing.pending) {
             main.removeCallbacks(gap)
@@ -353,7 +352,7 @@ class RecitationService : Service() {
         } else if (ready) withPlayer { m ->
             m.pause()
             val at = m.currentPosition.toLong()
-            onCurrent(m) { position = at; if (p.paused) { remember(p, at); publish() } }
+            onCurrent(m) { position = (at - verseStart).coerceAtLeast(0); if (p.paused) { remember(p, at); publish() } }
         }
         releaseWake()
         publish()
@@ -387,6 +386,8 @@ class RecitationService : Service() {
         positions(this).edit().putString(uid, saved.toString()).apply()
     }
     private fun clearMedia() {
+        main.removeCallbacks(boundary)
+        clock = null
         positionAt = 0L
         token = null
         ready = false
@@ -440,7 +441,12 @@ class RecitationService : Service() {
         audio.post {
             if (owner !== token) return@post
             try {
-                val path = RecitationCache.playback(applicationContext,source,key)
+                val chapter = key.substringBefore(':')
+                val verse = key.substringAfter(':').toInt()
+                val times = assets.open("reciters/$source.clock").use { ChapterClock.read(it, chapter.toInt()) }
+                require(verse in 1..times.count)
+                val start = times.startMs(verse).toLong()
+                val path = RecitationCache.playback(applicationContext,source,"$chapter:1")
                 if (offline && !path.startsWith("/")) {
                     main.post { if (token === owner) finish("failed","التلاوة غير محمّلة. فعّل التشغيل عبر الإنترنت أو نزّلها أولاً.") }
                     return@post
@@ -456,18 +462,21 @@ class RecitationService : Service() {
                     val length = runCatching { m.duration.toLong() }.getOrDefault(-1L)
                     fun prepared(atMs: Long) = onCurrent(m) {
                         main.removeCallbacks(timeout)
-                        duration = length
-                        position = atMs
+                        clock = times
+                        verseStart = start
+                        duration = if (verse == times.count && length > start) length - start else times.span(verse)
+                        position = atMs - start
                         p.offset = 0L
                         ready = true
                         if (!p.paused) startMedia() else publish()
                     }
-                    if (offset > 0 && (length <= 0 || offset < length)) {
+                    val seek = start + (if (offset < times.span(verse)) offset else 0L)
+                    if (seek > 0) {
                         m.setOnSeekCompleteListener {
                             it.setOnSeekCompleteListener(null)
-                            prepared(offset)
+                            prepared(seek)
                         }
-                        try { m.seekTo(offset, MediaPlayer.SEEK_CLOSEST) }
+                        try { m.seekTo(seek, MediaPlayer.SEEK_CLOSEST) }
                         catch (_: Exception) { onCurrent(m) { finish("failed") } }
                     } else prepared(0L)
                 }
@@ -495,16 +504,52 @@ class RecitationService : Service() {
             val at = m.currentPosition.toLong()
             onCurrent(m) {
                 releaseWake()
-                position = at
+                position = (at - verseStart).coerceAtLeast(0)
                 positionAt = SystemClock.elapsedRealtime()
-                if (!p.paused) publish()
+                if (!p.paused) { publish(); scheduleBoundary(position) }
             }
         }
     }
-    private fun complete() {
+
+    // Check the decoder position only near the next verse. Buffering never credits an unheard verse.
+    private fun scheduleBoundary(elapsed: Long) {
+        main.removeCallbacks(boundary)
         val p = current ?: return
-        if (!p.chapter || p.credited.add(p.queue.key)) p.reply("credited",p.queue.key)
+        val times = clock ?: return
+        if (p.paused || !ready || p.queue.key.substringAfter(':').toInt() == times.count) return
+        main.postDelayed(boundary, ((duration - elapsed) / p.speed).toLong().coerceAtLeast(16L))
+    }
+    private val boundary = Runnable {
+        withPlayer { m ->
+            val absolute = m.currentPosition.toLong()
+            onCurrent(m) {
+                if (current?.paused == false && ready) {
+                    val elapsed = absolute - verseStart
+                    if (elapsed >= duration) complete(absolute) else scheduleBoundary(elapsed)
+                }
+            }
+        }
+    }
+    private fun complete(absolute: Long? = null) {
+        val p = current ?: return
+        val key = p.queue.key
+        val oldVoice = p.source
+        p.reply("credited",key)
         if (!p.queue.advance(p.delay)) { finish("ended"); return }
+        p.selectVoice()
+        val times = clock
+        val verse = key.substringAfter(':').toInt() + 1
+        if (absolute != null && times != null && !p.paused && p.queue.gapMs == 0L &&
+            oldVoice == p.source && p.queue.key == key.substringBefore(':') + ":" + verse) {
+            verseStart = times.startMs(verse).toLong()
+            duration = times.span(verse)
+            position = (absolute - verseStart).coerceAtLeast(0)
+            positionAt = SystemClock.elapsedRealtime()
+            remember(p, position)
+            publish()
+            scheduleBoundary(position)
+            return
+        }
         // Prepare concurrently so the network wait isn't added to the interval.
         prepare(waitMs = p.queue.gapMs)
     }

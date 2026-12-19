@@ -5,59 +5,36 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 
 fun main() = runBlocking {
     val root = Files.createTempDirectory("recitations-test").toFile()
     try {
-        val manifests = File("app/src/main/assets/reciters")
-        val originals = RecitationFiles(root, { File(manifests, "$it.tsv").inputStream() }) { error("unexpected request") }
-        val sources = mapOf("afasy" to "Alafasy_64kbps", "husary" to "Husary_64kbps", "salama" to "Yaser_Salamah_128kbps")
-        check(RecitationFiles.ids.containsAll(sources.keys))
-        check(RecitationFiles.jobs.size == RecitationFiles.ids.size)
-        check(RecitationFiles.jobs[824] == "salama" && RecitationFiles.jobs[833] == "hadr")
-        check(originals.playback("hadr","97:1") == "https://archive.org/download/002_xxxx20220624/097.mp3")
-        check(originals.playback("california","33:1").endsWith("033%20AL%20A7ZAB.mp3"))
-        check(runCatching { originals.playback("hadr","97:2") }.isFailure)
-        check(File(manifests, "amaher.tsv").useLines { it.first() } == "001001\t90341\tb3b5c0d3875d9a24eb3c5441cb0727b5")
-        check(File(manifests, "ashuraim.tsv").useLines { it.first() } == "001001\t44870\t4c76edc2d85f4cedb5272abb1aebfca4")
-        check(voiceIndex.size == 92 && voiceIndex.values.count { !it.chapter } == 22)
+        val originals = RecitationFiles(root, { error("unexpected manifest") }) { error("unexpected request") }
+        val expected = setOf("m123","m152","m118","m119","m332","m5","m24","m30","m51","m53","m54","m76","m81","m102","m112")
+        check(RecitationFiles.ids == expected)
+        check(RecitationFiles.jobs.size == expected.size)
         val webCatalog = File("app/src/main/assets/downloads.js").readText().substringBefore("const voiceById")
-        val keys = File(manifests, "afasy.tsv").readLines().map { it.substringBefore('\t') }
+        val rows = webCatalog.lines().filter { it.trimStart().startsWith("[\"m") }
+        check(rows.size == expected.size)
         for ((id, voice) in voiceIndex) {
-            check(webCatalog.contains("[\"$id\""))
-            if (voice.chapter) {
-                val urls = (1..114).map { originals.playback(id,"$it:1") }
-                check(urls.distinct().size == 114 && urls.all { it.startsWith("https://") && it.endsWith(".mp3") })
-            } else {
-                check(File(manifests,"$id.tsv").readLines().map { it.substringBefore('\t') } == keys)
-                check(originals.playback(id,"114:6").endsWith("/114006.mp3"))
-            }
+            check(voice.chapter && RecitationFiles.jobs[1000 + id.drop(1).toInt()] == id)
+            check(rows.single { it.contains("[\"$id\"") }.contains(",false,"))
+            val urls = (1..114).map { originals.playback(id,"$it:1") }
+            check(urls.distinct().size == 114 && urls.all { it.startsWith("https://") && it.endsWith(".mp3") })
         }
-        val rows = sources.map { (id, folder) ->
-            val lines = File(manifests, "$id.tsv").readLines()
-            check(lines.size == 6236)
-            for (key in listOf("1:1", "2:255", "114:6")) {
-                val name = key.split(':').joinToString("") { it.padStart(3, '0') }
-                check(originals.playback(id, key) == "https://everyayah.com/data/$folder/$name.mp3")
-            }
-            lines.map { it.substringBefore('\t') }
-        }
-        check(rows.distinct().size == 1 && rows[0].distinct().size == 6236)
-        check(runCatching { originals.playback("afasy","2:287") }.isFailure)
-        check(runCatching { originals.playback("../salama","1:1") }.isFailure)
+        check(runCatching { originals.playback("m123","115:1") }.isFailure)
+        check(runCatching { originals.playback("../m123","1:1") }.isFailure)
         check(root.listFiles()!!.isEmpty())
 
         val bytes = ByteArray(67101) { (it * 17).toByte() }
-        val md5 = MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
-        val tsv = (1..8).joinToString("\n") { "00100$it\t${bytes.size}\t$md5" }
+        "ID3".toByteArray().copyInto(bytes)
         val calls = AtomicInteger()
         var cancel: () -> Unit = {}
-        fun store() = RecitationFiles(root, { tsv.byteInputStream() }) { url: URL ->
+        fun store() = RecitationFiles(root, { error("unexpected manifest") }) { url: URL ->
             val number = calls.incrementAndGet()
-            val key = url.path.substringAfterLast('/').removeSuffix(".mp3").toInt() % 1000
+            val key = url.path.substringAfterLast('/').removeSuffix(".mp3").replace("opening","001").toInt() % 1000
             object : HttpURLConnection(url) {
                 override fun connect() {}
                 override fun disconnect() {}
@@ -77,6 +54,8 @@ fun main() = runBlocking {
                     if (key == 6) cancel()
                     return ByteArrayInputStream(when (key) {
                         2 -> bytes.reversedArray()
+                        9 -> ByteArray(bytes.size).apply { this[208] = 0xff.toByte(); this[209] = 0xe3.toByte() }
+                        10 -> ByteArray(bytes.size)
                         8 -> bytes.copyOf(bytes.size - 1)
                         else -> bytes
                     })
@@ -86,34 +65,36 @@ fun main() = runBlocking {
         val cache = store()
         coroutineScope {
             repeat(10) {
-                launch(Dispatchers.IO) { check(cache.ensure("salama","1:1").readBytes().contentEquals(bytes)) }
+                launch(Dispatchers.IO) { check(cache.ensure("m152","1:1").readBytes().contentEquals(bytes)) }
             }
         }
-        val file = store().ensure("salama","1:1")
-        check(calls.get()==1 && store().playback("salama","1:1")==file.absolutePath)
-        check(!cache.stored("husary","1:1"))
-        file.writeBytes(bytes.reversedArray())
-        check(cache.playback("salama","1:1").startsWith("https://") && !cache.stored("salama","1:1"))
-        check(cache.ensure("salama","1:1").readBytes().contentEquals(bytes))
-        for (verse in listOf(2,3,4,7)) {
-            check(runCatching { cache.ensure("afasy","1:$verse") }.isFailure)
-            check(!cache.stored("afasy","1:$verse"))
+        val file = store().ensure("m152","1:1")
+        check(calls.get()==1 && store().playback("m152","1:1")==file.absolutePath)
+        check(!cache.stored("m118","1:1"))
+        file.writeBytes(bytes.copyOf(bytes.size - 1))
+        check(cache.playback("m152","1:1").startsWith("https://") && !cache.stored("m152","1:1"))
+        check(cache.ensure("m152","1:1").readBytes().contentEquals(bytes))
+        for (chapter in listOf(2,3,4,7)) {
+            check(runCatching { cache.ensure("m123","$chapter:1") }.isFailure)
+            check(!cache.stored("m123","$chapter:1"))
         }
         check(calls.get()==6)
-        check(cache.ensure("afasy","1:5").readBytes().contentEquals(bytes))
+        check(cache.ensure("m123","5:1").readBytes().contentEquals(bytes))
         check(calls.get()==8)
+        check(cache.ensure("m53","9:1").readBytes()[208] == 0xff.toByte())
+        check(runCatching { cache.ensure("m53","10:1") }.isFailure)
         val job = launch {
             cancel = {
-                check(cache.playback("husary", "1:6").startsWith("https://"))
+                check(cache.playback("m118", "6:1").startsWith("https://"))
                 coroutineContext.cancel()
             }
-            cache.ensure("husary","1:6")
+            cache.ensure("m118","6:1")
         }
         job.join()
-        check(job.isCancelled && !cache.stored("husary","1:6"))
-        check(runCatching { cache.ensure("afasy","1:8") }.isFailure)
-        check(!cache.stored("afasy","1:8"))
+        check(job.isCancelled && !cache.stored("m118","6:1"))
+        check(runCatching { cache.ensure("m123","8:1") }.isFailure)
+        check(!cache.stored("m123","8:1"))
         check(root.walk().none { it.name.endsWith(".part") })
-        println("PASS ${voiceIndex.size} recitations, streaming, digest, concurrent fetch, restart, cancellation, invalid content and retry")
+        println("PASS ${voiceIndex.size} recitations, streaming, MPEG header and size, concurrent fetch, restart, cancellation, invalid content and retry")
     } finally { root.deleteRecursively() }
 }
