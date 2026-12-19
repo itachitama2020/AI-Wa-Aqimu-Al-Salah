@@ -1,6 +1,10 @@
 package org.aqimu.tilawa
 
 import android.app.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import android.content.*
 import android.media.*
 import android.media.session.MediaSession
@@ -14,11 +18,12 @@ import kotlin.math.roundToInt
 /** Playback survives Activity destruction, not process death. The service owns both
  * the selection and repeats so a sleeping WebView never drives the playback clock. */
 class RecitationService : Service() {
+    private val reads = CoroutineScope(Dispatchers.IO)
     private class Playlist(data: JSONObject) {
         var id = data.getInt("id")
         var source = data.getString("source")
         var label = data.optString("label",source).take(128)
-        val chapter = RecitationFiles.chapter(source)
+        val chapter = wholeOnly(source)
         val segmented = data.has("breaks")
         val queue = RecitationQueue(data.optJSONArray("keys")?.let { keys ->
             require(keys.length() in 1..RecitationQueue.LIMIT)
@@ -42,7 +47,7 @@ class RecitationService : Service() {
         var previousIndex = -1
         fun configure(data: JSONObject) {
             val voice = data.optString("source",source)
-            require(voice in RecitationCache.ids && RecitationFiles.chapter(voice) == chapter)
+            require(voice in RecitationCache.ids && wholeOnly(voice) == chapter)
             source = voice
             label = data.optString("label",label).take(128)
             speed = (data.optDouble("speed",speed.toDouble()) * 10).roundToInt().coerceIn(3,20)/10f
@@ -356,15 +361,16 @@ class RecitationService : Service() {
         val key = p.queue.key
         val source = p.source
         val offline = p.offlineOnly
-        audio.post {
-            if (owner !== token) return@post
+        val timed = voiceIndex.getValue(source).timed
+        val at = p.queue.index
+        val keys = p.queue.keys
+        fun openMedia(path: String, clip: ByteArray?) {
+            if (owner !== token) return
             try {
-                val path = RecitationCache.playback(applicationContext,source,key)
                 if (offline && !path.startsWith("/")) {
                     main.post { if (token === owner) finish("failed","التلاوة غير محمّلة. فعّل التشغيل عبر الإنترنت أو نزّلها أولاً.") }
-                    return@post
+                    return
                 }
-                if (owner !== token) return@post
                 val media = MediaPlayer()
                 player = media
                 playerToken = owner
@@ -381,9 +387,30 @@ class RecitationService : Service() {
                 }
                 media.setOnCompletionListener { m -> onCurrent(m) { complete() } }
                 media.setOnErrorListener { m,_,_ -> onCurrent(m) { finish("failed") }; true }
-                media.setDataSource(path)
+                if (clip == null) media.setDataSource(path)
+                else media.setDataSource(RecordingSlice(clip))
                 if (token === owner) media.prepareAsync()
             } catch (_: Exception) { main.post { if (token === owner) finish("failed") } }
+        }
+        if (timed) {
+            // Never hold the MediaPlayer looper while a slow network range arrives.
+            reads.launch {
+                if (token !== owner) return@launch
+                try {
+                    val path = RecitationCache.playback(applicationContext, source, key.substringBefore(':') + ":1")
+                    val bytes = if (offline && !path.startsWith("/")) null else {
+                        val range = assets.open("reciters/$source.idx").use {
+                            RecitationClip.read(it, key, keys, at)
+                        }
+                        range.load(path) { token === owner }
+                    }
+                    audio.post { openMedia(path, bytes) }
+                } catch (_: Exception) { main.post { if (token === owner) finish("failed") } }
+            }
+        } else audio.post {
+            if (token !== owner) return@post
+            try { openMedia(RecitationCache.playback(applicationContext,source,key), null) }
+            catch (_: Exception) { main.post { if (token === owner) finish("failed") } }
         }
     }
 
@@ -498,7 +525,23 @@ class RecitationService : Service() {
         finish("stopped")
         unregisterReceiver(disconnect)
         session.release()
+        reads.cancel()
         worker.quitSafely()
         super.onDestroy()
+    }
+}
+
+private fun wholeOnly(source: String) = voiceIndex.getValue(source).run { chapter && !timed }
+
+private class RecordingSlice(private val data: ByteArray) : MediaDataSource() {
+    override fun getSize() = data.size.toLong()
+    override fun close() = Unit
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size == 0) return 0
+        if (position < 0 || position >= data.size) return -1
+        val start = position.toInt()
+        val length = minOf(size, data.size - start)
+        data.copyInto(buffer, offset, start, start + length)
+        return length
     }
 }

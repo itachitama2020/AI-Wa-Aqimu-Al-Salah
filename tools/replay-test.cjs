@@ -13,7 +13,7 @@ const allKeys = Object.keys(Quran.verses), ordinals = new Map(allKeys.map((k,i)=
 const keyFrom = w=>w ? w.surah+":"+w.ayah : null;
 const validKey = k=>Object.hasOwn(Quran.verses,k);
 const liveErrors=new Map(), wordGroups=new Map(), visited=new Set(), parse=JSON.parse;
-let current,listener="active",state={page:1,selection:"2:282",marks:[]};
+let current,listener="active",state={edition:"color",page:1,selection:"2:282",marks:[]};
 let pageMap=()=>({1:["2:282"],2:["2:283"],4:["2:285"]}),pageFor=k=>k==="2:282"?1:k==="2:285"?4:2;
 const jump=(p,k)=>{state.page=p;state.selection=k};
 const actualPaint=paint;

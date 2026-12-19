@@ -42,15 +42,7 @@ const editions = {
   mono: "المدينة ١٤٤١ هـ • حبر موحّد"
 };
 function classicEdition(id){return id==="classic"||id==="classic-color";}
-function availableEditions(){
-  const result={print:editions.print,color:editions.color,mono:editions.mono};
-  const data=parse(host?.offlineStatus?.());
-  for(const id of ["classic","classic-color"]){
-    const book=data[id];
-    if(id===state.edition || (book?.count>0&&book.count===book.total))result[id]=editions[id];
-  }
-  return result;
-}
+
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
@@ -532,7 +524,7 @@ function loadSource(file){
 }
 function pageDirectory(){
   if(classicEdition(state.edition))return state.edition;
-  if(state.edition==="print" && !isHidden() && listener==="idle")return "hafs";
+  if(state.edition==="print")return "hafs";
   return state.edition==="color"?"tajweed":"mono";
 }
 function warmPages(directory,page){
@@ -569,7 +561,11 @@ function preparePage(svg,file,page,directory){
   content.dataset.page=String(page);
   if(directory!=="hafs"&&!classicEdition(directory))fixHeadings(content,page);
   const entry=mapWords(content,directory);
-  if(directory==="hafs")printStars(content,entry.svgGroups);
+  if(directory==="hafs"){
+    // Quarter signs use original contour offsets before the words are split.
+    printStars(content,entry.svgGroups);
+    mapHafsWords(entry);
+  }
   pendingPages.delete(file);
   readyPages.set(file,entry);
   if(readyPages.size>3){
@@ -589,7 +585,7 @@ async function render(keepRange=false) {
   window.leavePrint?.();
   if(state.printSource && !isHidden())return renderPrint(state.printSource,page,request);
   const directory=pageDirectory();
-  const mode=classicEdition(directory)?(directory==="classic"?"mono":"color"):directory==="mono" && state.edition==="print"?"mono":state.edition;
+  const mode=classicEdition(directory)?(directory==="classic"?"mono":"color"):state.edition;
   const file=pagePath(directory,page);
   try{
     let entry=readyPages.get(file);
@@ -631,7 +627,7 @@ async function render(keepRange=false) {
     const message=element("div");
     message.className="load";
     message.append(element("p","تعذّر عرض الصفحة. تحقّق من الاتصال والمساحة ثم أعد المحاولة."));
-    if(classicEdition(directory))button("تحميل طبعات المصحف",()=>showDownloads(true),message);
+    if(classicEdition(directory))button("طبعة المصحف",()=>showDownloads(true),message);
     button("إعادة المحاولة",render,message);
     reader.replaceChildren(message);
   }finally{
@@ -922,22 +918,23 @@ function chooseEdition(value) {
 }
 function showSettings() {
   openPanel("الإعدادات",null,true);
-  const services=element("nav");
-  services.className="settings-services";
-  services.setAttribute("aria-label","أقسام الإعدادات");
-  body.append(services);
-  const svgNS="http://www.w3.org/2000/svg";
-  for(const [label,open,d] of [
+  settingsLinks("أقسام الإعدادات",[
     ["لون الورق",showAppearanceSettings,"M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2c0-1-1-2-1-3a2 2 0 0 1 2-2h2a3 3 0 0 0 3-3c0-5-4-8-9-8ZM7 12h.1M9 8h.1M14 7h.1M17 10h.1"],
-    ["القراءة والمصحف",showReadingSettings,"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4M5 13h4M15 9h4M15 13h4"],
+    ["القراءات والمصاحف",showReadingSettings,"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4M5 13h4M15 9h4M15 13h4"],
     ["التسميع",showRecitationSettings,"M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8"],
     ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
     ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
     ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
     ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
-    ["تحميل الأصوات",()=>showDownloads(false),"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"],
-    ["تحميل طبعات المصحف",()=>showDownloads(true),"M4 4h16v16H4zM12 7v9m-4-4 4 4 4-4"]
-  ]){
+  ]);
+}
+function settingsLinks(title,links){
+  const services=element("nav");
+  services.className="settings-services";
+  services.setAttribute("aria-label",title);
+  body.append(services);
+  const svgNS="http://www.w3.org/2000/svg";
+  for(const [label,open,d] of links){
     const item=button(label,open,services);
     const icon=document.createElementNS(svgNS,"svg");
     icon.setAttribute("viewBox","0 0 24 24");
@@ -995,10 +992,11 @@ function showAppearanceSettings(){
   choice("مظهر التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
 }
 function showReadingSettings(){
-  openPanel("القراءة والمصحف",showSettings);
-  const active=otherPrints.find(([id])=>id===state.printSource);
-  choice("طبعة المصحف",active?{[active[0]]:active[1],...availableEditions()}:availableEditions(),active?.[0]||state.edition,chooseEdition);
-  body.append(element("p","عند إخفاء الكلمات أو التسميع في طبعة حفص تُعرض الآيات نفسها بتخطيط المدينة ذي الحبر الموحّد لتحديد كل كلمة."));
+  openPanel("القراءات والمصاحف",showSettings);
+  settingsLinks("القراءات والمصاحف",[
+    ["طبعة المصحف",()=>showDownloads(true),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
+    ["تحميل الأصوات",()=>showDownloads(false),"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"]
+  ]);
   choice("سماكة خط المصحف",{original:"الأصلية",medium:"متوسطة",bold:"سميكة",heavy:"أكثر سماكة"},state.weight,weight=>{
     if(!commit({weight}))return false;
     refreshLabels();
@@ -1443,7 +1441,7 @@ function start(key, free = false) {
     return;
   }
   // Queue microphone acquisition before any SVG layout or page loads.
-  if(listener==="loading" || (listener==="active" && reader.dataset.mode==="print"))refreshListenerSurface("loading");
+  if(listener==="loading")refreshListenerSurface("loading");
 }
 function listenState(value) {
   if(value!=="idle"&&!ownsListener())return;
@@ -1537,8 +1535,7 @@ function applyListenerState(value,testing){
 function refreshListenerSurface(value){
     if(value==="active" && current && followReadingPosition()){
       // jump() has already requested the correct page.
-    }else if(!state.printSource && state.edition==="print" && (value==="loading" || value==="idle"))render();
-    else {refreshLabels();paint();}
+    }else {refreshLabels();paint();}
 }
 let tapTimer, tapPoint;
 // The source enlarges the last short rows of many surahs. Use one em
@@ -1854,7 +1851,7 @@ get("hide").onclick = () => {
     state.hide=!state.hide;
     if(activePassage && !state.hide)activePassage.hidden=false;
     if(pausedSession && !state.hide)pausedSession.hidden=false;
-    if(state.printSource || (state.edition==="print" && listener==="idle")) {
+    if(state.printSource) {
       if(isHidden())reader.classList.add("awaiting-mask");
       render();
     } else { refreshLabels();paint(); }

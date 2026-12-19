@@ -313,7 +313,7 @@ body[data-ui=calm] .verse-card.commentary-card{--card:#f6f9f5}
 #sessionButtons{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}
 #sessionButtons button[hidden]{display:none}
 #sessionButtons button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-footer nav.two-actions{grid-template-columns:minmax(102px,1fr) repeat(3,minmax(48px,1fr)) minmax(clamp(48px,100% - 246px,102px),1fr)}
+footer nav.two-actions{grid-template-columns:repeat(2,minmax(48px,1fr)) minmax(102px,1fr) repeat(2,minmax(48px,1fr))}
 .two-actions #sessionButtons button{width:48px}
 #sessionButtons :is(#pauseRecitation,#endRecitation) svg{fill:currentColor;stroke:none}
 #pauseRecitation{background:#ffdb8c;color:#163831;box-shadow:inset 0 0 0 1px #fff2bf}
@@ -392,7 +392,13 @@ main#reader svg[data-classic] .repeating{filter:drop-shadow(0 0 42px #00cfff)}
   :is(#sessionButtons button,#stopVerse,#panel .exam-mic)[aria-busy=true]::before{animation:none}
 }
 #panelBody .edition-card{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:10px}
-.edition-card h3{grid-column:1/-1;text-align:start;margin:0}
+.edition-card h3{grid-column:1/-1;text-align:start;margin:0;font-size:1.05rem;line-height:1.65}
+#panelBody .edition-card.is-selected{border-color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 1px var(--accent),var(--bloom)}
+#panelBody .edition-card .edition-choose{border:0;background:#11604e;color:white;font-weight:700;border-radius:24px}
+.edition-card .edition-thumb{box-shadow:0 3px 10px #112f2420}
+.edition-card .content-info small{font-size:.88rem}
+.edition-card .content-info .row:not(:has(button:not([hidden]))){display:none}
+@media(min-width:600px){#panelBody .edition-card{max-width:520px;margin-inline:auto}}
 #panelBody .edition-thumb{display:block;width:100%;padding:0;background:#fff;overflow:hidden;border:1px solid var(--edge);border-radius:8px;aspect-ratio:700/1116}
 .edition-thumb img,.edition-full{display:block;width:100%;height:100%;object-fit:contain}
 .edition-full{height:auto}

@@ -91,7 +91,7 @@ const recitationSources=[
   ["m89","هاني الرفاعي · مرتل","",true,"MP3Quran"],
   ["ayasser","ياسر الدوسري","١٤٩٦ م.ب",false,"EveryAyah"],
   ["m92","ياسر الدوسري · مرتل","",true,"MP3Quran"],
-  ["m152","ياسر سلامة · مرتل","",true,"MP3Quran"],
+  ["m152","ياسر سلامة · مرتل","",false,"MP3Quran",true],
   ["m14","ياسين الجزائري · ورش","",true,"MP3Quran"],
 ];
 // [stable id, display name, approximate download size, whole chapter, provider]
@@ -112,8 +112,8 @@ function openPrint(source){
   const saved=listener==="idle"&&!pausedSession?host?.printPosition?.(source):0;
   const page=saved>=1&&saved<=604?saved:state.page;
   if(!commit({printSource:source,hide:false,page,selection:page===state.page?state.selection:null}))return;
-  closeScreen();
   render();
+  return true;
 }
 function renderPrint(source,page,request){
   const area=reader,n=page;
@@ -135,7 +135,7 @@ function renderPrint(source,page,request){
     const box=element("div");box.className="load";
     box.append(element("p","تعذّر فتح الصفحة. راجع تنزيل الطبعة."));
     button("إعادة المحاولة",()=>render(),box);
-    button("تحميل طبعات المصحف",()=>showDownloads(true),box);
+    button("طبعة المصحف",()=>showDownloads(true),box);
     area.replaceChildren(box);
   }
   function fit(){
@@ -230,9 +230,9 @@ function renderPrint(source,page,request){
 
 let contentTimer,refreshContent;
 function showDownloads(books=false){
-  openPanel(books?"تحميل طبعات المصحف":"تحميل الأصوات",showSettings);
+  openPanel(books?"طبعة المصحف":"تحميل الأصوات",showReadingSettings);
   body.append(element("p",books?
-    "لمعاينة أول سورة العلق، اضغط صورة الصفحة ٥٩٧. يمكنك إيقاف كل طبعة أو استكمالها بشكل مستقل.":
+    "اضغط الصورة لتكبير الصفحة ٥٩٧ من سورة العلق.":
     "تعمل التلاوات عبر الإنترنت تلقائيًا. نزّل تلاوة القارئ الذي تختاره للاستماع دون اتصال."));
   body.append(element("small","يستمر التنزيل في الخلفية على شبكة غير محدودة مثل واي فاي. تظل الملفات المحفوظة متاحة بعد الإيقاف."));
 
@@ -260,7 +260,8 @@ function showDownloads(books=false){
     };
     body.append(search,empty);
   }
-  for(const [source,label,size,chapter] of sources){
+  for(const [source,label,size,chapter,,timed] of sources){
+    const bySurah=chapter||timed;
     const description=books?label:label+(chapter?" · سور كاملة":" · آيات");
     const optional=books&&classicEdition(source);
     const core=books&&owns(editions,source)&&!optional;
@@ -293,7 +294,7 @@ function showDownloads(books=false){
     }
     const check=element("span");
     check.className="content-done";check.hidden=true;
-    check.setAttribute("role","img");check.setAttribute("aria-label","اكتمل تحميل "+description);
+    check.setAttribute("role","img");check.setAttribute("aria-label",(books?"الطبعة المختارة • ":"اكتمل تحميل ")+description);
     details.append(info,bar,check,actions);
     card.append(details);body.append(card);
     let requested=null,deadline=0;
@@ -309,19 +310,23 @@ function showDownloads(books=false){
     const toggle=button("",()=>select(toggle.dataset.on!=="true"),actions);
     const retry=button("إعادة المحاولة",()=>select(true),actions);
     retry.setAttribute("aria-label","إعادة محاولة تنزيل "+description);
-    const view=books?button("فتح المصحف",()=>{
-      if(!owns(editions,source))openPrint(source);
-      else if(chooseEdition(source))closeScreen();
-    },actions):null;
-    if(view)view.setAttribute("aria-label","فتح "+label);
+    const view=books?button("اختيار",()=>{
+      if(owns(editions,source)?chooseEdition(source):openPrint(source))refreshContent?.();
+    },actions,"edition-choose"):null;
+    if(view)view.setAttribute("aria-label","اختيار "+label);
     items.push(data=>{
-      const d=data[source],n=d?.count||0,total=d?.total||(books?604:chapter?114:6236);
+      const d=data[source],n=d?.count||0,total=d?.total||(books?604:bySurah?114:6236);
       const active=d?.enabled??core,done=n>=total;
-      check.hidden=!done;
+      if(books){
+        const selected=source===(state.printSource||state.edition);
+        check.hidden=!selected;
+        card.classList.toggle("is-selected",selected);
+        view.hidden=selected||!done;
+      }else check.hidden=!done;
       if(requested!==null&&(active===requested||Date.now()>=deadline))requested=null;
       const detail=done?"مكتمل":d?.error||(active?(d?.active?"جارٍ التحميل":"بانتظار التنزيل"):
         n?"متوقف":books?"اختياري":"عبر الإنترنت");
-      const text=[books?"":chapter?"سور كاملة":"آيات",size,detail,n?(optional?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":chapter?" سورة":" آية")):""].filter(Boolean).join(" · ");
+      const text=[books?"":chapter?"سور كاملة":"آيات",size,detail,n&&!(books&&done)?(optional?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":bySurah?" سورة":" آية")):""].filter(Boolean).join(" · ");
       if(info.textContent!==text)info.textContent=text;
       bar.max=total;bar.value=n;bar.hidden=done||(!n&&!active);
       toggle.hidden=done;
@@ -330,7 +335,6 @@ function showDownloads(books=false){
       toggle.textContent=active?"إيقاف التحميل":n?"استكمال التحميل":"تحميل";
       toggle.setAttribute("aria-label",toggle.textContent+" "+description);
       retry.hidden=!active||done||!d?.error;
-      if(view)view.hidden=optional?!done:!core&&!n&&!active;
       return requested!==null||!!d&&active&&!done;
     });
   }

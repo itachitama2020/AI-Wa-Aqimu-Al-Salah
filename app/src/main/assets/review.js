@@ -129,8 +129,14 @@
     const dock=element("div");dock.className="exam-group-dock";shell.append(dock);
     const current=button("",()=>{if(groups.includes(chosen))editGroup(chosen,chosen===memory);else addReviewGroup();},dock,"review-current");
     current.append(element("span","✎ النطاق الحالي"),element("strong",chosen.name));
+    const begin=button("",()=>start(chosen),dock,"review-start");
+    begin.setAttribute("aria-label","بدء الاختبار");
+    const play=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    play.setAttribute("viewBox","0 0 24 24");play.setAttribute("aria-hidden","true");
+    const triangle=document.createElementNS(play.namespaceURI,"path");
+    triangle.setAttribute("d","M6 4.6Q6 2.4 8 3.5L21 11Q22.6 12 21 13L8 20.5Q6 21.6 6 19.4Z");
+    play.append(triangle);begin.append(play);
     button("＋",addReviewGroup,dock,"exam-add").setAttribute("aria-label","إنشاء نطاق مخصّص");
-    button("▶",()=>start(chosen),dock,"review-start").setAttribute("aria-label","بدء الاختبار");
   }
   function remove(group){
     if(!confirm("حذف «"+group.name+"»؟"))return;

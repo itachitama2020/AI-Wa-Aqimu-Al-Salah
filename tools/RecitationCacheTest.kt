@@ -33,6 +33,20 @@ fun main() = runBlocking {
                 check(originals.playback(id,"114:6").endsWith("/114006.mp3"))
             }
         }
+        val timing = File(manifests, "m152.idx").readBytes()
+        check(voiceIndex.getValue("m152").timed && !voiceIndex.getValue("hadr").timed)
+        val order = keys.map { it.take(3).toInt().toString()+":"+it.takeLast(3).toInt() }
+        var previous=0
+        for ((index,key) in order.withIndex()) {
+            val clip = RecitationClip.read(timing.inputStream(),key,order,index)
+            if (key.endsWith(":1")) {
+                val single = RecitationClip.read(timing.inputStream(),key,listOf(key),0)
+                check(clip.offset<=single.offset && clip.end==single.end)
+                if (key=="97:1") check(clip.offset<single.offset)
+            } else check(clip.offset>=previous)
+            previous=clip.end
+        }
+        check(runCatching { RecitationClip.read(timing.inputStream(),"1:8",order,0) }.isFailure)
         val rows = sources.map { (id, folder) ->
             val lines = File(manifests, "$id.tsv").readLines()
             check(lines.size == 6236)

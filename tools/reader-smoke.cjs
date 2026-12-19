@@ -33,6 +33,8 @@ const server=createServer(async (req,res)=>{
    assert.deepEqual(errors,[]);
    return;
  }
+ await require('./hafs-font-test.cjs')(page,process.argv.includes("--all-pages"));
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./playlists-test.cjs')(page);
  await require('./playlist-drag-test.cjs')(page);
  await require('./player-bubble-test.cjs')(page);
@@ -109,13 +111,14 @@ const server=createServer(async (req,res)=>{
  const finger=async(type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
  assert(await page.evaluate(()=>{
    const buttons=[...document.querySelectorAll("footer button")].filter(b=>b.offsetWidth);
-   const rect=document.querySelector("#review").getBoundingClientRect();
+   const rect=document.querySelector("#mic").getBoundingClientRect();
+   if(document.querySelector("#review").getBoundingClientRect().left<=rect.right)return false;
    return Math.abs(rect.x+rect.width/2-innerWidth/2)<1 && buttons.every(b=>{
      const r=b.getBoundingClientRect();
      return r.left>=0 && r.right<=innerWidth && r.width>=48 && getComputedStyle(b).userSelect==="none" &&
        b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
    });
- }),"centered test and independent footer controls");
+ }),"centered microphone and independent footer controls");
  await page.locator("#mic").tap();
  await page.locator("#pauseRecitation").tap();
  await page.locator("#review").tap();
@@ -130,6 +133,8 @@ const server=createServer(async (req,res)=>{
  assert.equal(await page.locator("#panelBody input").evaluate(el=>getComputedStyle(el).userSelect),"text");
  await page.locator("#panelBody input").press("Enter");
  assert.equal(await page.isVisible(".review-start"),true,"saved range ready");
+ const begin=await page.locator(".review-start").boundingBox();
+ assert(Math.abs(begin.x+begin.width/2-page.viewportSize().width/2)<1,"centered start test");
  await page.locator(".review-start").tap();
  await page.waitForSelector(".exam-mic");
  await page.locator("#closePanel").tap();
@@ -554,13 +559,15 @@ const server=createServer(async (req,res)=>{
  showMenu();check(document.querySelector(".today-card")&&panel.classList.contains("full"),"goals");
  showSettings();
  const services=body.querySelectorAll(".settings-services button");
- check(services.length===9,"separate settings actions");
+ check(services.length===7,"separate settings actions");
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
- services[7].click();
+ services[1].click();
+ body.querySelectorAll(".settings-services button")[1].click();
  check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size>=90 && body.textContent.includes("الحدر الطبيعي"),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
- showDownloads(true);
+ closeOpenPanel();
+ body.querySelector(".settings-services button").click();
  check(body.textContent.includes("تخطيط المدينة القديم")&&!body.textContent.includes("دار المعرفة"),"word editions");
  const cards=[...body.querySelectorAll(".edition-card")];
  check(cards.length===7 && new Set(cards.map(c=>c.dataset.source)).size===7,"seven independent editions");
@@ -573,11 +580,33 @@ const server=createServer(async (req,res)=>{
    const image=card.querySelector("img");
    image.loading="eager";await image.decode();
    check(image.naturalHeight>300&&image.alt.includes("٥٩٧"),"printed preview "+card.dataset.source);
+   check(card.querySelector(".edition-choose").hidden,"undownloaded edition available");
    card.querySelector("[data-on]").click();
    catalog[card.dataset.source].count=604;refreshContent();
-   check(card.querySelector("[data-on]").hidden&&!card.querySelector(".content-done").hidden,"done "+card.dataset.source);
+   const selected=card.dataset.source===(state.printSource||state.edition);
+   check(card.querySelector("[data-on]").hidden&&card.querySelector(".content-done").hidden!==selected&&card.querySelector(".edition-choose").hidden===selected,"done "+card.dataset.source);
  }
  check(changes.join()===cards.map(c=>c.dataset.source).join(),"separate download actions");
+ const prior=state.edition;
+ const pick=cards.find(c=>c.dataset.source===(prior==="color"?"mono":"color"));
+ pick.querySelector(".edition-choose").click();
+ check(body.querySelectorAll(".edition-card .content-done:not([hidden])").length===1 && !pick.querySelector(".content-done").hidden && pick.querySelector(".edition-choose").hidden,"selected edition only");
+ cards.find(c=>c.dataset.source===prior).querySelector(".edition-choose").click();
+ for(const id of ["warsh-kfqc","qalon-kfqc"]){
+   const option=cards.find(c=>c.dataset.source===id);
+   option.querySelector(".edition-choose").click();
+   check(state.printSource===id && !option.querySelector(".content-done").hidden &&
+     body.querySelectorAll(".edition-card .content-done:not([hidden])").length===1,"optional edition selected "+id);
+ }
+ cards.find(c=>c.dataset.source===prior).querySelector(".edition-choose").click();
+ check(!state.printSource && state.edition===prior,"return to word edition");
+ panel.scrollTop=panel.scrollHeight;
+ const prevOffset=panel.scrollTop;
+ cards.at(-1).querySelector(".edition-thumb").click();
+ check(body.querySelector(".edition-full")?.alt.includes("٥٩٧"),"open edition preview");
+ closeOpenPanel();
+ check(body.querySelectorAll(".edition-card").length===7 && Math.abs(panel.scrollTop-prevOffset)<2,"restore edition gallery");
+
  delete Host.offlineStatus;delete Host.offlineDownload;
  const oldZoom=state.zoomed,originalEdition=state.edition;
  check(normalize({page:597,printSource:"hafs-old"}).edition==="mono" && !normalize({printSource:"tajweed-old"}).printSource,"retire paper reader");

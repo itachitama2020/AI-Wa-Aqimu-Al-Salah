@@ -3,7 +3,7 @@
 // Tilawa ref-v3 is one-based. V4 has one final numbered medallion per verse.
 // The last two reference tokens of 37:130 share one printed group.
 const ERROR_LIMIT=10;
-function joinedWord(){return state.edition!=="classic"&&state.edition!=="classic-color";}
+function joinedWord(){return state.edition==="mono"||state.edition==="color";}
 const errorKinds=new Set(["wrong_word","omitted_word","skipped_passage","added_word","omission","insertion","substitution"]);
 function errorSummary(e){
   const item={key:e.key,date:e.date,kind:errorKinds.has(e.kind)?e.kind:"other"};
@@ -196,6 +196,50 @@ function alignWaqf(svg) {
   }
 }
 
+// The original Hafs file contains compound paths. Split only at verified
+// contour boundaries. A new run needs an absolute move because its preceding
+// contour is no longer in the same path. Never round or redraw the glyphs.
+function mapHafsWords(page){
+  const {content,wordGroups,paintRows}=page;
+  const data=atob(hafsContourIndex[content.dataset.page]);
+  const byte=i=>data.charCodeAt(i);
+  const u24=i=>byte(i)|(byte(i+1)<<8)|(byte(i+2)<<16);
+  const point=i=>((u24(i)<<8)>>8)/1000;
+  const keys=Quran.madinah[content.dataset.page],tokens=[null];
+  if(keys.length!==byte(0))throw Error("Hafs verse index mismatch");
+  for(const [i,key] of keys.entries()){
+    const row=[],words=[];
+    wordGroups.set(key,words);paintRows.push({key,row});
+    for(let j=1;j<=byte(i+1);j++){
+      const token=key+":"+j;
+      tokens.push({key,token,row,words,index:j-1,end:orderOf(token)});
+    }
+  }
+  const paths=content.querySelectorAll("#content path:not([data-rub])");
+  let path,d;
+  for(let i=1+keys.length;i<data.length;i+=11){
+    const next=paths[byte(i)];
+    if(path!==next){
+      path=next;d=path.getAttribute("d");
+    }
+    const start=u24(i+2),last=i+11===data.length||byte(i+11)!==byte(i);
+    const end=last?d.length:u24(i+13);
+    if(d[start]!=="m")throw Error("Hafs path index mismatch");
+    const piece=path.cloneNode(false);
+    const run=d.slice(start,end).replace(/^m-?[\d.]+(?:e-?\d+)? ?-?[\d.]+(?:e-?\d+)?/,"").trimStart();
+    piece.setAttribute("d","m"+point(i+5)+" "+point(i+8)+(/^[a-z]/i.test(run)?"":" ")+run);
+    const item=tokens[byte(i+1)];
+    if(item){
+      const node=document.createElementNS(content.namespaceURI,"g");
+      node.dataset.token=item.token;
+      node.append(piece);
+      path.before(node);
+      item.words[item.index]??=node;
+      item.row.push({node,token:item.token,end:item.end,score:0});
+    }else path.before(piece);
+    if(last)path.remove();
+  }
+}
 function mapWords(content, directory) {
   const svgGroups=new Map(),wordGroups=new Map(),paintRows=[];
   const page={content,svgGroups,wordGroups,paintRows};

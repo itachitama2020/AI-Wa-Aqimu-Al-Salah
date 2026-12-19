@@ -2,7 +2,7 @@ package org.aqimu.tilawa
 
 // Published job numbers and cache identifiers must remain stable across upgrades.
 // For chapter sources, an empty folder selects a signed manifest of full HTTPS URLs.
-internal data class Voice(val job: Int, val chapter: Boolean, val folder: String)
+internal data class Voice(val job: Int, val chapter: Boolean, val folder: String, val timed: Boolean = false)
 internal val voiceIndex = mapOf(
     "afasy" to Voice(822, false, "Alafasy_64kbps"),
     "salama" to Voice(824, false, "Yaser_Salamah_128kbps"),
@@ -71,7 +71,7 @@ internal val voiceIndex = mapOf(
     "m86" to Voice(1086, true, "nasser-qatami/r1"),
     "m89" to Voice(1089, true, "hani-rifai/r1"),
     "m92" to Voice(1092, true, "yasser-dosari/r1"),
-    "m152" to Voice(1152, true, "yasser-salama/r1"),
+    "m152" to Voice(1152, true, "yasser-salama/r1", timed = true),
     "m199" to Voice(1199, true, "ahmad-tarabulsi/r1"),
     "m27" to Voice(1027, true, "rachid-belalia/r1"),
     "m210" to Voice(1210, true, "muhammad-abdulkareem/r2"),

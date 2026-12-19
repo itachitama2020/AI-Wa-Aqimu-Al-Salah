@@ -39,3 +39,6 @@ main[data-mode] [data-token].repeating path{
 main[data-theme=night] [data-token].repeating path{fill:#86eaff!important}
 main:not([data-mode=print]) .ayahPolygon{pointer-events:none}
 main [data-token]{pointer-events:bounding-box}
+main[data-mode=print] [data-token].reciting{filter:drop-shadow(0 0 1px #ffbf00)}
+main[data-mode=print] [data-token].repeating{filter:drop-shadow(0 0 1px #00cfff)}
+main[data-mode=print] [data-token].verse-mark path{stroke-width:.3px}

@@ -84,8 +84,9 @@ async function exercise({quick,seed,legacy}){
   }
   await document.fonts.ready;
   const services=["النسخ الاحتياطي والاستعادة",update,"مشاركة التطبيق","التفسير ومعاني الكلمات"];
-  if(sections)services.unshift("لون الورق","القراءة والمصحف","التسميع");
-  if(typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
+  const nested=typeof settingsLinks==="function";
+  if(sections)services.unshift("لون الورق",nested?"القراءات والمصاحف":"القراءة والمصحف","التسميع");
+  if(!nested && typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
   const links=[test,"الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
   const rounds=quick?Math.max(8,services.length):500;
   const updateActions=()=>{
@@ -108,6 +109,12 @@ async function exercise({quick,seed,legacy}){
         press("settings",settings,"settings");
         const j=i<services.length?i:i%2?services.indexOf(update):next(services.length);
         press(body.querySelectorAll(".settings-services button")[j],services[j],"service-"+j);
+        if(nested && j===1){
+          for(const [index,title] of ["طبعة المصحف","تحميل الأصوات"].entries()){
+            press(body.querySelectorAll(".settings-services button")[index],title,"content-"+index);
+            back(services[j]);
+          }
+        }
         const previous=window.downloadChanged;
         if(services[j]===update)updateActions();
         if(i%5===0)background(services[j]);
