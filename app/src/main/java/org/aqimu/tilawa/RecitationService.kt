@@ -352,7 +352,7 @@ class RecitationService : Service() {
         } else if (ready) withPlayer { m ->
             m.pause()
             val at = m.currentPosition.toLong()
-            onCurrent(m) { position = (at - verseStart).coerceAtLeast(0); if (p.paused) { remember(p, at); publish() } }
+            onCurrent(m) { position = (at - verseStart).coerceAtLeast(0); if (p.paused) { remember(p, position); publish() } }
         }
         releaseWake()
         publish()
@@ -630,6 +630,7 @@ class RecitationService : Service() {
                 remember(p, estimatedPosition(p))
                 if (kind == "stopped" && ready && !p.paused && !spacing.pending) {
                     val saved = playlistPosition(this, uid)
+                    val startMs = verseStart
                     val owner = token
                     audio.post {
                         val m = player
@@ -637,7 +638,7 @@ class RecitationService : Service() {
                             val actual = runCatching { m.currentPosition.toLong() }.getOrNull()
                             if (actual != null && actual >= 0L) main.post {
                                 if (pending?.uid != uid && service?.current?.uid != uid &&
-                                    playlistPosition(this, uid) == saved) remember(p, actual)
+                                    playlistPosition(this, uid) == saved) remember(p, actual - startMs)
                             }
                         }
                     }

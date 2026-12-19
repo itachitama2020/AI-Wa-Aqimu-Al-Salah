@@ -60,8 +60,8 @@ android {
         // One update URL is shared by all installations and by APK sharing.
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         targetSdk 35
-        versionCode(betaBuild ? 49 : 48)
-        versionName(betaBuild ? '0.0.4' : '0.0.3')
+        versionCode 50
+        versionName '0.0.5'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

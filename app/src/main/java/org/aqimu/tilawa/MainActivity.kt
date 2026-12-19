@@ -395,6 +395,7 @@ class MainActivity : Activity() {
             if (!enabled) runOnUiThread { backups.dismissStaleDialog() }
         }
         @JavascriptInterface fun watchUpdates(enabled: Boolean, revision: Int) = updates.watch(enabled, revision)
+        @JavascriptInterface fun officialLink(): String = ReaderJobs.officialLink()
         @JavascriptInterface fun watchSharing(enabled: Boolean, revision: Int) {
             sharing.watch(enabled, revision)
             if (!enabled) runOnUiThread { shareAction?.cancel() }
@@ -412,7 +413,7 @@ class MainActivity : Activity() {
                 return
             }
             val current = when (action) {
-                "apk", "link" -> sharing.capture()
+                "apk", "link", "officialDownload" -> sharing.capture()
                 "check", "install", "update", "notifications" -> updates.capture()
                 else -> null
             }

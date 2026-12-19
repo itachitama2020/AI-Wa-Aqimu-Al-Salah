@@ -249,7 +249,14 @@ window.openPlaylists=(()=>{
           window.verseUI.startRange(keys,false,breaks,{uid,index,offset,...(voices?{source:sourceAt(index),voices,voiceLabels}:{})},lists[i].playback);
         };
         const point=restart?null:readPoint(uid);
-        if(!point || keys[point.index]!==point.key)return go();
+        if(!point)return go();
+        if(keys[point.index]!==point.key){
+          // Older queues counted a complete chapter as one entry. Restore only
+          // a unique opening verse, never a chapter-relative playback offset.
+          if(!point.key.endsWith(":1"))return go();
+          const start=keys.indexOf(point.key);
+          return start>point.index && start===keys.lastIndexOf(point.key)?go(start):go();
+        }
         // A different reciter can have entirely different timings.
         const ms=point.source===sourceAt(point.index) && Number.isSafeInteger(point.offset) && point.offset>0?point.offset:0;
         go(point.index,ms);
@@ -298,18 +305,20 @@ window.openPlaylists=(()=>{
       const root=screen(part?"قارئ "+caption(part):"قارئ القائمة",renderEditor);
       const search=element("input");search.type="search";search.className="reciter-search";search.placeholder="ابحث عن قارئ";root.append(search);
       function option(id,text){
+        const row=id?box(root,"reciter-line"):root;
         const b=button(text,()=>{
           if(id)target.reciter=id;else delete target.reciter;
           renderEditor();
-        },root,"pl-option");
+        },row,"pl-option");
+        if(id)reciterStar(row,id);
         b.dataset.voice=id;b.setAttribute("aria-pressed",String((target.reciter||"")===id));
       }
       option("",part?"اتباع قارئ القائمة":"اتباع قارئ التطبيق");
       const partial=part?!fullChapters(part):draft.items.some(p=>!p.reciter&&!fullChapters(p));
-      for(const [id,name,,whole] of recitationSources)if(!whole||!partial)
+      for(const [id,name,,whole] of orderedReciters())if(!whole||!partial)
         option(id,name+(whole?" · سور كاملة":" · آيات"));
-      search.oninput=()=>{for(const b of root.querySelectorAll("[data-voice]"))
-        b.hidden=!!b.dataset.voice && !matchesVoice(b.textContent,search.value);};
+      search.oninput=()=>{for(const row of root.querySelectorAll("[data-reciter-row]"))
+        row.hidden=!matchesVoice(voiceById.get(row.dataset.reciterRow)[1],search.value);};
     }
     function renderEditor(){
       const root=screen(base?"تعديل قائمة التشغيل":"قائمة تشغيل جديدة",home);

@@ -55,7 +55,7 @@ const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
   sessionCue:"vibrate", replayMask:false, hideVerseMarks:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
-  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"m123",
+  colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"m123",favoriteReciters:[],
   selection: null, marks: [], notes: {}, lists: {}, playlists: [], errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
 });
@@ -68,9 +68,27 @@ const ordinals = new Map();
 for(let i=0;i<allKeys.length;i++)ordinals.set(allKeys[i],i);
 const pageNumber = (value) => Math.max(1, Math.min(604, Math.trunc(Number(value) || 1)));
 
+// Stable installations may still use EveryAyah IDs. Migrate only matching
+// reader/style pairs, leaving unnamed tracks to inherit their list's reader.
+const legacyVoices=new Map([
+  ["afasy","m123"],["salama","m152"],["husary","m118"],["ahusm","m119"],["ahust","m332"],
+  ["aghamdi","m30"],["abasitm","m51"],["abasitr","m53"],["asudais","m54"],["amaher","m102"],["aminr","m112"]
+]);
+function restoreVoice(id){
+  const voice=legacyVoices.get(id)??id;
+  return voiceById.has(voice)?voice:undefined;
+}
+function restoreTrack(track){
+  if(!owns(track,"reciter"))return track;
+  const id=restoreVoice(track.reciter);
+  if(id)return id===track.reciter?track:{...track,reciter:id};
+  const {reciter,...rest}=track;
+  return rest;
+}
 function normalize(input) {
   const result = defaults();
-  if(Array.isArray(input.playlists))result.playlists=input.playlists.filter(validPlaylist);
+  if(Array.isArray(input.playlists))result.playlists=input.playlists.filter(validPlaylist)
+    .map(list=>({...restoreTrack(list),items:list.items.map(restoreTrack)}));
   if (["light","dark","calm"].includes(input.ui)) result.ui = input.ui;
   if(isRecord(input.examSettings))result.examSettings=input.examSettings;
   if(isRecord(input.review) && Array.isArray(input.review.groups))result.review=input.review;
@@ -103,7 +121,9 @@ function normalize(input) {
   result.pronunciation = input.speechDefaults === true && input.pronunciation === true;
   result.colorReading = input.colorReading === true;
   result.colorOmissions = input.colorOmissions === true;
-  if(recitationSources.some(([id])=>id===input.reciter))result.reciter=input.reciter;
+  result.reciter=restoreVoice(input.reciter)??result.reciter;
+  if(Array.isArray(input.favoriteReciters))
+    result.favoriteReciters=[...new Set(input.favoriteReciters.map(restoreVoice).filter(Boolean))].slice(0,10);
   if (["easy","short","words"].includes(input.commentary)) result.commentary=input.commentary;
   result.selection = validKey(input.selection) ? input.selection : null;
   if (Array.isArray(input.marks)) result.marks = [...new Set(input.marks.filter(validKey))];
@@ -1223,8 +1243,37 @@ function lastBackup(time){
 }
 function showSharing(){
   openPanel("مشاركة التطبيق",showSettings,true);
-  button("مشاركة رابط التنزيل",()=>host?.service("link",""),row());
-  button("إرسال ملف التطبيق APK",()=>host?.service("apk",""),row());
+  const officialLink=host?.officialLink?.();
+  let channel="";
+  if(officialLink){
+    const group=element("div");
+    group.className="mode-switch";
+    group.setAttribute("role","group");
+    group.setAttribute("aria-label","النسخة المراد مشاركتها");
+    function select(value){
+      if(value!==channel){
+        // Invalidate a pending file chooser when switching channels.
+        host?.watchSharing?.(false,panelVisit);
+        host?.watchSharing?.(true,panelVisit);
+      }
+      channel=value;
+      beta.setAttribute("aria-pressed",String(!channel));
+      official.setAttribute("aria-pressed",String(!!channel));
+    }
+    const beta=button("النسخة التجريبية (بيتا)",()=>select(""),group);
+    const official=button("الإصدار الرسمي",()=>select("official"),group);
+    select("");
+    body.append(group);
+  }
+  button("مشاركة رابط التنزيل",()=>host?.service("link",channel),row());
+  button("إرسال ملف التطبيق APK",()=>host?.service("apk",channel),row());
+  if(officialLink){
+    const url=element("p",officialLink);
+    url.dir="ltr";
+    url.style.overflowWrap="anywhere";
+    body.append(element("h3","رابط أحدث إصدار رسمي"),url);
+    button("تحميل النسخة الرسمية",()=>host.service("officialDownload",""),row(),"primary");
+  }
   panel.dataset.sharing="true";
   host?.watchSharing?.(true,panelVisit);
 }

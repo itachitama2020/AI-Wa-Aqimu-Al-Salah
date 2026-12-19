@@ -228,3 +228,15 @@ body[data-ui=dark] #panelBody .pl-screen .pl-remove{color:#ffcebf;background:#50
 #panelBody .audio-chapters b{color:var(--accent);font-size:1.2rem}
 #panelBody .audio-chapters button.saved{opacity:1;background:var(--pale)}
 @media(max-height:410px){#panelBody .reciter-search{top:0}}
+
+.reciter-line{display:grid;grid-template-columns:minmax(0,1fr) 46px;align-items:center;gap:6px}
+.reciter-line[hidden]{display:none}
+.reciter-line h3{margin:0;overflow-wrap:anywhere}
+.reciter-line>button:first-child{min-width:0;overflow-wrap:anywhere}
+#panelBody .reciter-line .reciter-star,#verseLayer .voice-list .reciter-star:not([hidden]){
+  display:grid;place-items:center;width:46px;height:46px;min-width:0;padding:0;
+  color:var(--accent);background:transparent;border:0;border-radius:50%;box-shadow:none
+}
+.reciter-star svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.reciter-star[aria-pressed=true] svg{color:#955800;fill:#ffc548;filter:drop-shadow(0 1px 4px #f6b32177)}
+.reciter-star:disabled svg{opacity:.5}

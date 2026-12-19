@@ -28,6 +28,19 @@ module.exports=async reader=>{
   };
   await page.goto(reader.url());
   await page.waitForSelector("[data-token]",{state:"attached"});
+  await page.evaluate(()=>showDownloads());
+  const starIds=await page.evaluate(()=>recitationSources.slice(1,11).map(([id])=>id));
+  for(const id of starIds)await page.locator('[data-reciter-row="'+id+'"] .reciter-star').evaluate(b=>b.click());
+  assert.deepEqual(await page.evaluate(()=>state.favoriteReciters),starIds.slice().reverse());
+  assert.equal(await page.locator('.reciter-star[aria-pressed=true]').count(),10);
+  assert(await page.locator(".reciter-star[aria-pressed=false]").first().isDisabled());
+  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+  await tap("#reader");await tap(".audio-quick .voice-choice");
+  assert.equal(await page.locator(".voice-list [data-reciter-row]").first().getAttribute("data-reciter-row"),starIds.at(-1));
+  await page.locator(".voice-list .reciter-star").first().tap();
+  assert.equal(await page.evaluate(()=>state.favoriteReciters.length),9);
+  assert.deepEqual(await page.evaluate(()=>plays),[]);
+  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
   await tap("#reader");
   await page.waitForSelector("#verseLayer .audio-quick");
   await tap("#reader");
@@ -118,7 +131,9 @@ module.exports=async reader=>{
   assert.deepEqual(requests[0].breaks,[0,7,14]);
   await page.reload();await tap("#playlists");
   await tap('[aria-label="خيارات مراجعة المساء"]');await tap(".pl-edit");
-  await tap(".pl-reader");await tap('[data-voice="m152"]');
+  await tap(".pl-reader");
+  assert.equal(await page.locator(".pl-screen [data-reciter-row]").first().getAttribute("data-reciter-row"),starIds.at(-2));
+  await tap('[data-voice="m152"]');
   await page.locator(".pl-item-reader").first().tap();
   await tap('[data-voice="m332"]');
   await page.locator(".pl-item-reader").nth(1).tap();
@@ -160,6 +175,20 @@ module.exports=async reader=>{
   assert.equal(resumed.index,5);
   assert.equal(resumed.offset,2000);
   assert.equal(resumed.uid,full.uid);
+  // Stable chapter-only queues used index 1 for the second surah.
+  await page.evaluate(uid=>sessionStorage.setItem(uid,JSON.stringify({
+    key:"114:1",index:1,source:"m332",offset:4500
+  })),full.uid);
+  await page.reload();await tap("#playlists");await tap(".pl-play");
+  const migrated=await page.evaluate(()=>plays[0]);
+  assert.equal(migrated.index,5);
+  assert.equal(migrated.offset,0);
+  await page.evaluate(()=>{
+    const [list]=state.playlists;
+    commit({playlists:[{...list,items:[...list.items,list.items.at(-1)]}]});
+  });
+  await page.reload();await tap("#playlists");await tap(".pl-play");
+  assert.equal(await page.evaluate(()=>plays[0].index||0),0);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 };

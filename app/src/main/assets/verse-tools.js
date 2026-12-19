@@ -431,8 +431,9 @@
     const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ أو رواية";
     search.setAttribute("aria-label",search.placeholder);box.append(search);
     const list=div(box,"voice-list");
-    for(const [id,label,,chapter] of recitationSources){
+    for(const [id,label,,chapter] of orderedReciters()){
       if((verseOnly && chapter) || (play?.scheduled && back!==playSheet && !verseOnly && chapter!==play.chapter))continue;
+      const row=div(list,"reciter-line");
       const item=button(label,()=>{
         if(state.reciter!==id && !commit({reciter:id}))return;
         if(!verseOnly && back!==playSheet && play && play.source!==id){
@@ -451,16 +452,18 @@
           native("configure",{source:id,label,...preferences(chapter)});
         }
         back();
-      },list);
+      },row);
+      reciterStar(row,id);
       item.append(element("small",chapter?"سور كاملة":"آية بآية"));
       item.dataset.source=id;item.setAttribute("aria-pressed",id===(back===playSheet||verseOnly?state.reciter:play?.source||state.reciter));
     }
     const empty=element("p","لا توجد نتائج");empty.hidden=true;box.append(empty);
     search.oninput=()=>{
       let count=0;
-      for(const btn of list.children){
-        btn.hidden=!matchesVoice(voiceById.get(btn.dataset.source)[1],search.value);
-        if(!btn.hidden)count++;
+      for(const row of list.children){
+        row.hidden=!matchesVoice(voiceById.get(row.dataset.reciterRow)[1],search.value);
+        row.firstElementChild.hidden=row.hidden;
+        if(!row.hidden)count++;
       }
       empty.hidden=!!count;
     };

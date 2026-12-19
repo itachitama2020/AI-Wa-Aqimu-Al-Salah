@@ -2,6 +2,14 @@
 const assert=require("node:assert/strict");
 
 module.exports=async function navigationRegression(page){
+  const migrated=await page.evaluate(()=>{
+    const part={kind:"chapter",first:"1:1",last:"1:7"};
+    const list={name:"legacy",reciter:"husary",items:[{...part,reciter:"abasitm"},part]};
+    const saved=normalize({reciter:"salama",playlists:[list],favoriteReciters:["salama","m152","unknown"]});
+    const restored=saved.playlists[0];
+    return [saved.reciter,saved.favoriteReciters,restored.reciter,playlistTracks(restored.items,restored.reciter).voices];
+  });
+  assert.deepEqual(migrated,["m152",["m152"],"m118",[[0,"m51"],[7,"m118"]]]);
   // Chromium can re-hit-test a trusted touch on release after layout shifts.
   // Simulate the banner appearing or timing out between down and up.
   const touch=await page.context().newCDPSession(page);
@@ -72,8 +80,35 @@ module.exports=async function navigationRegression(page){
     assert.equal(await page.textContent("#panelTitle"),"تحديثات التطبيق");
     await page.locator("#backPanel").tap();
     await page.locator(settings).nth(5).press("Enter");
+    assert.equal(await page.locator("#panelBody .mode-switch").count(),0,"stable sharing stays unchanged");
     await page.locator("#closePanel").tap();
     assert.deepEqual(await page.evaluate(()=>regWatches),["update:true","update:false","share:true","share:false"]);
+    const official="https://github.com/itachitama2020/Warattil-Quran-AI/releases/latest/download/Warattil-Quran-AI.apk";
+    await page.evaluate(url=>{
+      Host.officialLink=()=>url;
+      window.shareCalls=[];
+      window.priorService=Host.service;
+      Host.service=(...args)=>shareCalls.push(args);
+      showSharing();
+    },official);
+    const shareButton=name=>page.getByRole("button",{name,exact:true}).tap();
+    assert((await page.textContent("#panelBody")).includes(official));
+    await shareButton("مشاركة رابط التنزيل");
+    await shareButton("الإصدار الرسمي");
+    await shareButton("مشاركة رابط التنزيل");
+    await shareButton("إرسال ملف التطبيق APK");
+    await shareButton("النسخة التجريبية (بيتا)");
+    await shareButton("إرسال ملف التطبيق APK");
+    await shareButton("تحميل النسخة الرسمية");
+    assert.deepEqual(await page.evaluate(()=>shareCalls),[
+      ["link",""],["link","official"],["apk","official"],["apk",""],["officialDownload",""]
+    ]);
+    await page.evaluate(()=>{
+      closeScreen();delete Host.officialLink;Host.service=priorService;
+    });
+    assert.deepEqual(await page.evaluate(()=>regWatches.slice(4)),[
+      "share:true","share:false","share:true","share:false","share:true","share:false"
+    ]);
     await page.evaluate(()=>{
       const check=(condition,label)=>{if(!condition)throw Error(label);};
       showSettings();

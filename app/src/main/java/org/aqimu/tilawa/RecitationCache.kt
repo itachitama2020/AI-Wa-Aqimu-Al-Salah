@@ -25,6 +25,8 @@ internal class RecitationFiles(
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
     companion object {
+        // Sizes of the four pinned replacement tracks, also cached by beta 0.0.4.
+        val openingSizes = mapOf("m76" to 1518062L, "m81" to 1208355L, "m102" to 1047184L, "m152" to 1225282L)
         val ids = voiceIndex.keys
         val jobs = voiceIndex.entries.associate { (id,v) -> v.job to id }
         fun chapter(source: String) = voiceIndex.getValue(source).chapter
@@ -47,9 +49,9 @@ internal class RecitationFiles(
         require(chapter in 1..114 && (!voice.chapter || key.substringAfter(':') == "1"))
         val number = chapter.toString().padStart(3,'0')
         if (voice.chapter && voice.folder.isNotEmpty()) {
-            if (chapter == 1 && source in setOf("m76", "m81", "m102", "m152")) {
+            if (chapter == 1 && source in openingSizes) {
                 val base = "https://raw.githubusercontent.com/itachitama2020/Mashayikh-Warattil-Quran-AI/13d95785e5e3a8fc1aff7fd1d693f0b6f896ad31"
-                return number to Entry(0, "stream", "$base/${voice.folder}/opening.mp3")
+                return number to Entry(0, "opening-v1", "$base/${voice.folder}/opening.mp3")
             }
             return number to Entry(0, "stream", "https://cdn.mp3quran.net/audio/${voice.folder}/$number.mp3")
         }
@@ -80,8 +82,14 @@ internal class RecitationFiles(
 
     private fun url(source: String, name: String, entry: Entry) =
         URI(entry.url ?: "https://everyayah.com/data/${voiceIndex.getValue(source).folder}/$name.mp3").toURL()
-    private fun target(source: String, name: String, entry: Entry) =
-        File(root, "$source/${name.take(3)}/$name-${entry.digest}.mp3")
+    private fun target(source: String, name: String, entry: Entry): File {
+        val file = File(root, "$source/${name.take(3)}/$name-${entry.digest}.mp3")
+        if (entry.digest == "opening-v1" && !file.exists()) {
+            val previous = File(file.parentFile, "001-stream.mp3")
+            if (previous.length() == openingSizes[source] && complete(previous, entry)) return previous
+        }
+        return file
+    }
     private fun lock(file: File) = locks[file.hashCode() and (locks.size - 1)]
     private fun complete(file: File, entry: Entry): Boolean =
         if (entry.bytes != 0L) file.length() == entry.bytes

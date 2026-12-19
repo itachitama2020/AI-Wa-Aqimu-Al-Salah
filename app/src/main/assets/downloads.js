@@ -19,6 +19,44 @@ const recitationSources=[
 ];
 // [stable id, display name, approximate download size, whole chapter, provider]
 const voiceById=new Map(recitationSources.map(row=>[row[0],row]));
+// Keep the same DOM nodes, active queries and download handlers when ordering
+// the list. The star never selects or starts a recording.
+function orderedReciters(){
+  const favorites=state.favoriteReciters;
+  if(!favorites.length)return recitationSources;
+  return [...favorites.map(id=>voiceById.get(id)),...recitationSources.filter(([id])=>!favorites.includes(id))];
+}
+function reciterStar(row,id,parent=row){
+  row.dataset.reciterRow=id;
+  const star=button("",()=>{
+    const favorites=state.favoriteReciters;
+    const removing=favorites.includes(id);
+    if(!removing && favorites.length>=10)return;
+    const next=removing?favorites.filter(value=>value!==id):[id,...favorites];
+    if(!commit({favoriteReciters:next}))return;
+    const container=row.parentNode;
+    const rows=new Map([...container.children].filter(node=>node.dataset.reciterRow)
+      .map(node=>[node.dataset.reciterRow,node]));
+    for(const [key] of orderedReciters()){
+      const entry=rows.get(key);
+      if(entry){
+        container.append(entry);
+        refreshStar(entry.querySelector(".reciter-star"),key);
+      }
+    }
+    star.focus({preventScroll:true});
+  },parent,"reciter-star");
+  star.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 15 9l7 .8-5.2 4.8 1.4 7-6.2-3.5-6.2 3.5 1.4-7L2 9.8 9 9Z"/></svg>';
+  refreshStar(star,id);
+}
+function refreshStar(star,id){
+  const active=state.favoriteReciters.includes(id);
+  star.disabled=!active && state.favoriteReciters.length>=10;
+  star.setAttribute("aria-pressed",String(active));
+  const label=voiceById.get(id)[1];
+  star.setAttribute("aria-label",(active?"إزالة من المفضلة · ":star.disabled?"المفضلة مكتملة · ":"إضافة إلى المفضلة · ")+label);
+  star.title=star.disabled?"الحد ١٠ قراء. أزل قارئًا أولًا.":star.getAttribute("aria-label");
+}
 function matchesVoice(name,query){
   const normalize=text=>text.normalize("NFD").replace(/[\u064b-\u065f\sـ]/gu,"").replace(/ى/g,"ي");
   return normalize(name).includes(normalize(query));
@@ -218,7 +256,7 @@ function showDownloads(books=false,query=""){
     ["classic",editions.classic,"٤٧٫٦ م.ب"],
     ["classic-color",editions["classic-color"],"٤٨ م.ب"],
     ...otherPrints
-  ]:recitationSources;
+  ]:orderedReciters();
   const items=[];
   if(!books){
     const search=element("input");
@@ -252,7 +290,12 @@ function showDownloads(books=false,query=""){
     actions.className="row";
     bar.setAttribute("aria-label","تقدم تحميل "+description);
     const details=element("div");details.className="content-info";
-    card.append(heading);
+    if(books)card.append(heading);
+    else{
+      const title=element("div");title.className="reciter-line";
+      title.append(heading);card.append(title);
+      reciterStar(card,source,title);
+    }
     if(books){
       card.classList.add("edition-card");
       const thumb=button("",()=>{

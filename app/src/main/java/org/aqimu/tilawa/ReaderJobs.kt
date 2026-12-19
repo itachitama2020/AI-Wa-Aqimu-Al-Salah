@@ -6,6 +6,8 @@ import android.content.*
 import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
@@ -62,6 +64,12 @@ class ReaderJobs : JobService() {
     companion object {
         private const val BACKUP = 811
         private const val UPDATE = 812
+        private const val STABLE = "Warattil-Quran-AI"
+        private const val STABLE_REPO = "itachitama2020/$STABLE"
+        private const val STABLE_ROOT = "https://github.com/$STABLE_REPO/releases"
+        private const val STABLE_LINK = "$STABLE_ROOT/latest/download/$STABLE.apk"
+        private val stableLock = Mutex()
+        fun officialLink() = if (BuildConfig.DISTRIBUTION == "$STABLE-Beta") STABLE_LINK else ""
         private const val REPO = "itachitama2020/" + BuildConfig.DISTRIBUTION
         private const val FILE = BuildConfig.DISTRIBUTION + ".apk"
         private const val MIME = "application/vnd.android.package-archive"
@@ -179,17 +187,25 @@ class ReaderJobs : JobService() {
                             if (value!="manual") a.requestDownloadNotifications()
                             say("تم حفظ الخيار.")
                         }
+                        "officialDownload" -> if (officialLink().isNotEmpty() && visible() && a.hasWindowFocus()) {
+                            a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(STABLE_LINK)))
+                        }
                         "link","apk" -> {
+                            val official = value == "official" && officialLink().isNotEmpty()
+                            require(value.isEmpty() || official)
                             val share = Intent(Intent.ACTION_SEND)
-                            if (key=="link") share.setType("text/plain").putExtra(Intent.EXTRA_TEXT,"${a.applicationInfo.loadLabel(a.packageManager)}\n$ROOT/latest/download/$FILE")
-                            else {
-                                say("جارٍ تجهيز ملف التطبيق…")
+                            val file = if (official) "$STABLE.apk" else FILE
+                            if (key=="link") {
+                                val label = if (official) "وَرَتِّلِ الْقُرْآنَ AI" else a.applicationInfo.loadLabel(a.packageManager)
+                                val url = if (official) STABLE_LINK else "$ROOT/latest/download/$FILE"
+                                share.setType("text/plain").putExtra(Intent.EXTRA_TEXT,"$label\n$url")
+                            } else {
+                                say(if (official) "جارٍ تجهيز أحدث نسخة رسمية والتحقق منها…" else "جارٍ تجهيز ملف التطبيق…")
                                 val apk = withContext(Dispatchers.IO) {
-                                    val target = File(folder(a), "installed-" + installed(a).versionCode + ".apk")
-                                    val source = File(a.applicationInfo.sourceDir)
-                                    ApkShare.prepare(source, target)
+                                    if (official) stableApk(a)
+                                    else ApkShare.prepare(File(a.applicationInfo.sourceDir), File(folder(a), "installed-" + installed(a).versionCode + ".apk"))
                                 }
-                                share.setType(MIME).putExtra(Intent.EXTRA_STREAM,FileProvider.getUriForFile(a,a.packageName+".backup",apk,FILE)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                share.setType(MIME).putExtra(Intent.EXTRA_STREAM,FileProvider.getUriForFile(a,a.packageName+".backup",apk,file)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             if (visible() && a.hasWindowFocus())
                                 a.startActivity(Intent.createChooser(share,"مشاركة التطبيق"))
@@ -234,10 +250,11 @@ class ReaderJobs : JobService() {
             require(cleanup || json.optString("asset", FILE) == FILE)
             return release(json.getString("tag"), json.getLong("size"), json.getString("digest")).copy(pages=json.optString("pages"))
         }
-        private fun release(tag: String, size: Long, digest: String): Release {
+        private fun release(tag: String, size: Long, digest: String, official: Boolean = false): Release {
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
             require(size in 1..800000000L && digest.matches(Regex("sha256:[0-9a-f]{64}")))
-            return Release(tag,"$ROOT/download/$tag/$FILE",size,digest)
+            val url = if (official) "$STABLE_ROOT/download/$tag/$STABLE.apk" else "$ROOT/download/$tag/$FILE"
+            return Release(tag,url,size,digest)
         }
         // Retire only a completed or superseded installation, not an interrupted one.
         fun cleanupInstalled(c: Context) {
@@ -276,23 +293,44 @@ class ReaderJobs : JobService() {
             connectTimeout=15000; readTimeout=45000
             setRequestProperty("User-Agent","Aqimu-Android")
         }
-        private fun latest(c: Context): Release? {
-            val conn = connection("https://api.github.com/repos/$REPO/releases/latest")
+        private fun latest(c: Context, official: Boolean = false): Release? {
+            val repo = if (official) STABLE_REPO else REPO
+            val asset = if (official) "$STABLE.apk" else FILE
+            val conn = connection("https://api.github.com/repos/$repo/releases/latest")
             val json = try {
                 if (conn.responseCode != 200) throw httpFailure(conn.responseCode)
                 JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             } finally { conn.disconnect() }
             val tag = json.getString("tag_name")
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
-            if (!newer(c, tag)) return null
+            if (!official && !newer(c, tag)) return null
             val assets = json.getJSONArray("assets")
-            val file = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name")==FILE }
+            val file = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name")==asset }
             val size = file.getLong("size")
-            return release(tag,size,file.getString("digest")).copy(
+            return release(tag,size,file.getString("digest"),official).copy(
                 pages = pageHint(json.optString("body"), size)?.marker.orEmpty()
             )
         }
-        private fun valid(c: Context, apk: File, r: Release): Boolean {
+        // Never enter the beta installer or update preferences when sharing a stable release.
+        private suspend fun stableApk(c: Context): File = stableLock.withLock {
+            val r = checkNotNull(latest(c, official = true))
+            val dir = File(folder(c), "official").apply { mkdirs() }
+            val file = File(dir, r.digest.removePrefix("sha256:") + ".apk")
+            if (!valid(c, file, r, official = true)) {
+                val part = File(dir, file.nameWithoutExtension + ".part.apk")
+                dir.listFiles()?.filter { it != part && it.name.endsWith(".part.apk") }?.forEach { it.delete() }
+                receiveUpdate(part, r.size, { connection(r.url) }, {}, { _,_ -> })
+                currentCoroutineContext().ensureActive()
+                if (!valid(c, part, r, official = true)) {
+                    part.delete()
+                    error("Official package verification failed")
+                }
+                check(part.renameTo(file))
+                dir.listFiles()?.filter { it != file && it.name.endsWith(".apk") }?.forEach { it.delete() }
+            }
+            file
+        }
+        private fun valid(c: Context, apk: File, r: Release, official: Boolean = false): Boolean {
             if (apk.length()!=r.size) return false
             val md = MessageDigest.getInstance("SHA-256")
             apk.inputStream().buffered().use { input ->
@@ -306,7 +344,9 @@ class ReaderJobs : JobService() {
             if ("sha256:" + md.digest().joinToString("") { "%02x".format(it) } != r.digest) return false
             val info = c.packageManager.getPackageArchiveInfo(apk.path,PackageManager.GET_SIGNATURES) ?: return false
             val app = installed(c)
-            return info.packageName==c.packageName && info.versionCode>app.versionCode &&
+            val correctPackage = if (official) info.packageName == "org.aqimu.tilawa"
+                else info.packageName == c.packageName && info.versionCode > app.versionCode
+            return correctPackage &&
                 "v"+info.versionName==r.tag && !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(app.signatures)
         }
         internal suspend fun download(c: Context, r: Release, retry: (Int,String) -> Unit, progress: (Long) -> Unit) {

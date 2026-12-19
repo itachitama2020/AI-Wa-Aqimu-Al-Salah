@@ -63,6 +63,11 @@ fun main() = runBlocking {
             }
         }
         val cache = store()
+        val old = File(root, "m152/001/001-stream.mp3")
+        old.parentFile.mkdirs()
+        old.writeBytes(bytes)
+        File(old.path + ".size").writeText(bytes.size.toString())
+        check(!cache.stored("m152","1:1") && cache.playback("m152","1:1").endsWith("/opening.mp3"))
         coroutineScope {
             repeat(10) {
                 launch(Dispatchers.IO) { check(cache.ensure("m152","1:1").readBytes().contentEquals(bytes)) }

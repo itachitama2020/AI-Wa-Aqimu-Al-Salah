@@ -274,6 +274,16 @@ class ContentJobs : JobService() {
 
         @Synchronized fun schedule(c: Context, updated: Boolean = false) {
             val state = prefs(c)
+            // Pre-beta downloads counted chapters without listing individual files.
+            if (!state.getBoolean("chapterInventoryV1", false)) {
+                val inventory = state.edit()
+                for (id in RecitationCache.ids) {
+                    if (state.getInt("$id.count", 0) == 0) continue
+                    val have = (1..114).filter { RecitationCache.stored(c,id,"$it:1") }.map { it.toString() }.toSet()
+                    inventory.putStringSet("$id.stored",have).putInt("$id.count",have.size)
+                }
+                inventory.putBoolean("chapterInventoryV1", true).apply()
+            }
             // One-time split from 0.8.8. Import verified local data, never
             // download it again just to give the two modes independent files.
             if (state.contains("pages.count")) {

@@ -105,7 +105,15 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                 "edition" -> choice(value, editions)
                 "page" -> integer(value, 1L..604L)
                 "hide", "pronunciation", "zoomed", "colorReading", "colorOmissions", "speechDefaults" -> value as? Boolean
-                "reciter" -> choice(value, RecitationFiles.ids) ?: continue
+                "reciter" -> reciter(value) ?: continue
+                "favoriteReciters" -> (value as? JSONArray)?.let { ids ->
+                    val favorites = linkedSetOf<String>()
+                    for (i in 0 until ids.length()) {
+                        reciter(ids.opt(i) ?: continue)?.let(favorites::add)
+                        if (favorites.size == 10) break
+                    }
+                    JSONArray(favorites.toList())
+                }
                 "commentary" -> choice(value, setOf("easy", "short", "words"))
                 "lastWord", "shownThrough", "hintFrom" -> (value as? String)?.takeIf {
                     isVerse(it.substringBeforeLast(':')) && it.substringAfterLast(':').toIntOrNull() in 1..500
@@ -158,11 +166,11 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             remaining -= end - start + 1
             if (remaining < 0) return null
             items.put(JSONObject().put("kind", kind).put("first", first).put("last", last).also { part ->
-                choice(item.optString("reciter"), RecitationFiles.ids)?.let { part.put("reciter", it) }
+                reciter(item.optString("reciter"))?.let { part.put("reciter", it) }
             })
         }
         return JSONObject().put("name", name).put("items", items).also { result ->
-            choice(source.optString("reciter"), RecitationFiles.ids)?.let { result.put("reciter", it) }
+            reciter(source.optString("reciter"))?.let { result.put("reciter", it) }
             source.optJSONObject("playback")?.let { playback ->
                 val each = (playback.opt("each") as? Number)?.toString()?.toIntOrNull()
                 val count = (playback.opt("count") as? Number)?.toString()?.toIntOrNull()
@@ -365,6 +373,22 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             }
         }
     }
+
+    // Restore pre-timing backups before filtering against the current catalog.
+    private fun reciter(value: Any): String? = choice(when (value) {
+        "afasy" -> "m123"
+        "salama" -> "m152"
+        "husary" -> "m118"
+        "ahusm" -> "m119"
+        "ahust" -> "m332"
+        "aghamdi" -> "m30"
+        "abasitm" -> "m51"
+        "abasitr" -> "m53"
+        "asudais" -> "m54"
+        "amaher" -> "m102"
+        "aminr" -> "m112"
+        else -> value
+    }, RecitationFiles.ids)
 
     private fun choice(value: Any, options: Set<String>): String? =
         (value as? String)?.takeIf { it in options }
