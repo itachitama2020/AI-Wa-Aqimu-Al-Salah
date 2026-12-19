@@ -26,23 +26,24 @@ internal fun httpFailure(status: Int) = UpdateProblem(when (status) {
 })
 
 // The release note is an optional optimization hint, never a trust anchor.
-// Hash the contiguous, compressed page records from the installed APK before
+// Hash the contiguous, compressed page or library records from the installed APK before
 // copying any of them. ZIP offsets can change on each build.
-internal data class PageHint(val start: Long, val length: Long, val hash: String) {
-    val marker get() = "<!-- wartil-pages-v1 $start $length $hash -->"
+internal data class PageHint(val start: Long, val length: Long, val hash: String, val libraries: Boolean = false) {
+    private val kind get() = if (libraries) "libs" else "pages"
+    val marker get() = "<!-- wartil-$kind-v1 $start $length $hash -->"
     val end get() = start + length
 }
 
 internal fun pageHint(notes: String, size: Long): PageHint? {
-    val match = Regex("<!-- wartil-pages-v1 ([0-9]{1,9}) ([0-9]{1,9}) ([a-f0-9]{64}) -->").find(notes) ?: return null
-    val (start, length, hash) = match.destructured
-    val hint = PageHint(start.toLong(), length.toLong(), hash)
+    val match = Regex("<!-- wartil-(pages|libs)-v1 ([0-9]{1,9}) ([0-9]{1,9}) ([a-f0-9]{64}) -->").find(notes) ?: return null
+    val (kind, start, length, hash) = match.destructured
+    val hint = PageHint(start.toLong(), length.toLong(), hash, kind == "libs")
     return hint.takeIf { it.start > 0 && it.length > 0 && it.end < size }
 }
 
 private suspend fun findPages(file: File, hint: PageHint, buffer: ByteArray): Long? {
     val job = currentCoroutineContext()
-    val name = "assets/pages/hafs/001.svg".toByteArray()
+    val name = (if (hint.libraries) "lib/arm64-v8a/libonnxruntime.so" else "assets/pages/hafs/001.svg").toByteArray()
     return try {
         RandomAccessFile(file, "r").use { input ->
             // The publisher starts the reusable span at the first ZIP filename.

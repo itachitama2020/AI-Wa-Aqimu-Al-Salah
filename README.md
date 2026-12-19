@@ -1,6 +1,6 @@
 # وَرَتِّلِ الْقُرْآنَ AI
 
-قارئ مصحف وتطبيق تسميع عربي لأندرويد يعمل بمحرك Tilawa. [تنزيل أحدث تحديث لأندرويد](https://github.com/itachitama2020/AI-Wa-Aqimu-Al-Salah/releases/latest/download/AI-Wa-Aqimu-Al-Salah.apk). ثبّت التحديث فوق النسخة الحالية للاحتفاظ بالبيانات.
+قارئ مصحف وتطبيق تسميع عربي لأندرويد يعمل بمحرك Tilawa. [تنزيل وَرَتِّلِ الْقُرْآنَ AI لأندرويد](https://github.com/itachitama2020/Warattil-Al-Quran-AI/releases/latest/download/Warattil-Al-Quran-AI.apk). ثبّت التحديث فوق النسخة الحالية للاحتفاظ بالبيانات.
 
 ## جديد 0.8.19
 
@@ -134,7 +134,7 @@
 
 ## التثبيت
 
-خذ الحزمة الشاملة لمعالجات ARM وx86 بنسختي 32 و64 بت من صفحة [الإصدارات](https://github.com/itachitama2020/AI-Wa-Aqimu-Al-Salah/releases). الحد الأدنى Android 8.0. في أول جلسة تسميع ينزّل محرك Tilawa نموذج التعرف ومرجع الآيات إلى الجهاز. تُحمّل صفحات المصحف بشكل مستقل وتبقى على الجهاز. لا تضم الحزمة تسجيلات تلاوة.
+خذ الحزمة الشاملة لمعالجات ARM وx86 بنسختي 32 و64 بت من صفحة [الإصدارات](https://github.com/itachitama2020/Warattil-Al-Quran-AI/releases). الحد الأدنى Android 8.0. في أول جلسة تسميع ينزّل محرك Tilawa نموذج التعرف ومرجع الآيات إلى الجهاز. تُحمّل صفحات المصحف بشكل مستقل وتبقى على الجهاز. لا تضم الحزمة تسجيلات تلاوة.
 
 ## صفحات المصحف
 
@@ -155,7 +155,7 @@
 يتطلب JDK 21 وAndroid SDK 36. أضف ANDROID_HOME إلى بيئتك. يكفي فهرس الصفحات والفاتحة المرفقان لبناء التطبيق. لاختبارات المتصفح فقط، استخرج الأصول من APK الإصدار 0.8.7 باستخدام الأمر الأول.
 
 ```powershell
-python tools/unpack-pages.py .\AI-Wa-Aqimu-Al-Salah.apk
+python tools/unpack-pages.py .\Warattil-Al-Quran-AI.apk
 .\gradlew.bat :app:assembleDebug
 ```
 
