@@ -85,7 +85,7 @@ async function exercise({quick,seed,legacy}){
   await document.fonts.ready;
   const services=["النسخ الاحتياطي والاستعادة",update,"مشاركة التطبيق","التفسير ومعاني الكلمات"];
   const nested=typeof settingsLinks==="function";
-  if(sections)services.unshift("لون الورق",nested?"القراءات والمصاحف":"القراءة والمصحف","التسميع");
+  if(sections)services.unshift("المظهر",nested?"القراءات والمصاحف":"القراءة والمصحف","التسميع");
   if(!nested && typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
   const links=["الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
   const rounds=quick?Math.max(8,services.length):500;

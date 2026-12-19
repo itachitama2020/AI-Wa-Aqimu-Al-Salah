@@ -19,26 +19,32 @@ if (window.ResizeObserver) new ResizeObserver(() => {
 const themes = {
   white:["أبيض","#ffffff"],
   ivory:["عاجي","#fffdf4"],
+  gold:["ذهبي دافئ","#fcf1d7"],
   coffee:["قهوة فاتحة جدًا","#f4e9dc"],
+  wheat:["قمحي فاتح","#f3dfb2"],
   latte:["قهوة بالحليب","#ead8c5"],
   cream:["شامواه","#fff4b6"],
-  gold:["ذهبي دافئ","#fcf1d7"],
   honey:["عسلي","#ffde9b"],
   parchment:["رَقّ عتيق","#ecd199"],
+  straw:["ورق مخطوط","#e0bf84"],
   apricot:["مشمشي","#ffd4b2"],
-  blush:["وردي خوخي","#f7c7c2"],
+  claypaper:["طيني وردي","#e8bca7"],
   rose:["وردي","#fce8eb"],
+  blush:["وردي خوخي","#f7c7c2"],
   petal:["زهري","#fad2e8"],
   lilac:["بنفسجي فاتح","#eeeaff"],
   lavender:["خزامى","#d9cbf0"],
   periwinkle:["نيلي فاتح","#c6d3fa"],
+  sky:["سماوي شفيف","#e6f6ff"],
   blue:["أزرق المصحف","#cdebf9"],
   aqua:["فيروزي فاتح","#bdece8"],
   mint:["نعناعي","#dcf7ec"],
   eucalyptus:["أخضر كافوري","#bcdcc6"],
   pistachio:["أخضر فستقي","#d5ebae"],
+  spring:["أخضر ربيعي","#ecf5cb"],
   olivepaper:["زيتوني فاتح","#d9d9ad"],
   mist:["صاجي فاتح","#e2e9df"],
+  fog:["ضبابي","#e9edf1"],
   pearlgray:["رمادي لؤلؤي","#cdd5dd"],
   night:["أسود","#000000"]
 };
@@ -241,6 +247,7 @@ function syncLight(){
 }
 document.addEventListener("visibilitychange",syncLight);
 function closeOpenPanel() {
+  if(closePaperPicker())return true;
   if (window.verseUI?.dismiss()) return true;
   if (panel.hidden) return false;
   if (panelBack) panelBack();
@@ -424,6 +431,7 @@ function closeScreen() {
   }
 }
 function openPanel(title, back = null) {
+  closePaperPicker();
   window.cancelReadingTurn?.();
   window.exam?.leave();
   leavePanel();
@@ -559,7 +567,12 @@ function refreshLabels() {
   get("hide").setAttribute("aria-pressed", isHidden());
   const pausedAway=listener==="idle" && pausedSession && current && !keys.includes(keyFrom(current)) &&
     nextPageAtEnd(keyFrom(current),tokenOf(current))?.page!==displayPage();
-  get("hint").disabled = !isHidden() || !!pausedAway;
+  const hintButton=get("hint");
+  const masked=isHidden();
+  hintButton.disabled = masked && !!pausedAway;
+  hintButton.classList.toggle("paper-mode",!masked);
+  hintButton.setAttribute("aria-label",masked?"تلميح كلمة واحدة":"لون الورق");
+  if(masked)closePaperPicker();
   get("hide").setAttribute("aria-label",isHidden()?"إظهار الكلمات":"إخفاء الكلمات");
 }
 // Reuse the displayed SVG and its word lookup maps when reversing a swipe
@@ -1057,13 +1070,13 @@ function chooseEdition(value) {
 function showSettings() {
   openPanel("الإعدادات",null,true);
   settingsLinks("أقسام الإعدادات",[
-    ["لون الورق",showAppearanceSettings,"M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2c0-1-1-2-1-3a2 2 0 0 1 2-2h2a3 3 0 0 0 3-3c0-5-4-8-9-8ZM7 12h.1M9 8h.1M14 7h.1M17 10h.1"],
     ["القراءات والمصاحف",showReadingSettings,"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4M5 13h4M15 9h4M15 13h4"],
+    ["المظهر",showAppearanceSettings,"M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2c0-1-1-2-1-3a2 2 0 0 1 2-2h2a3 3 0 0 0 3-3c0-5-4-8-9-8ZM7 12h.1M9 8h.1M14 7h.1M17 10h.1"],
     ["التسميع",showRecitationSettings,"M9 5a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 10v1a7 7 0 1 0 14 0v-1M12 18v4m-4 0h8"],
-    ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
-    ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
-    ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
     ["التفسير ومعاني الكلمات",()=>window.verseUI.library(),"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"],
+    ["التحديثات",showUpdates,"M21 10a9 9 0 0 0-15-4L3 9m0-6v6h6M3 14a9 9 0 0 0 15 4l3-3m0 6v-6h-6"],
+    ["النسخ الاحتياطي والاستعادة",showBackups,"M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1 0 9M12 21V10m-4 4 4-4 4 4"],
+    ["مشاركة التطبيق",showSharing,"M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
   ]);
 }
 function settingsLinks(title,links){
@@ -1116,18 +1129,49 @@ function showRecitationSettings(){
   body.append(element("p","فحص النطق متاح من أقصى يسار شريط التسميع قبل بدء الجلسة."));
   body.append(element("p","التسميع عبر Tilawa. نتائج النطق للمراجعة مع معلّم. يجري التعرف محليًا بعد تنزيل النموذج أول مرة."));
 }
-function showAppearanceSettings(){
-  openPanel("لون الورق",showSettings);
-  const swatches=element("div"); swatches.className="swatches"; body.append(swatches);
+function addPaperColors(parent,quick=false){
+  const swatches=element("div"); swatches.className="swatches"; parent.append(swatches);
   for(const [theme,[label,color]] of Object.entries(themes)){
     const sample=button("",()=>{if(commit({theme})) {
       refreshLabels();
+      if(quick)return closePaperPicker();
       for(const item of swatches.children)item.setAttribute("aria-pressed",item===sample);
     }},swatches);
     sample.setAttribute("aria-label",label);sample.setAttribute("aria-pressed",state.theme===theme);
     sample.style.backgroundColor=color;
   }
+}
+function closePaperPicker(){
+  const popup=get("paperPicker");
+  if(!popup)return false;
+  popup.remove();
+  get("readingView").inert=false;
+  get("hint").focus({preventScroll:true});
+  return true;
+}
+function openPaperPicker(){
+  if(!panel.hidden || get("paperPicker"))return;
+  window.verseUI?.dismiss();
+  const popup=element("div"),card=element("section");
+  popup.id="paperPicker";
+  card.setAttribute("role","dialog");
+  card.setAttribute("aria-modal","true");
+  card.setAttribute("aria-label","لون الورق");
+  popup.onclick=e=>{if(e.target===popup)closePaperPicker();};
+  const title=element("h2","لون الورق");
+  card.append(title);
+  button("×",closePaperPicker,title).setAttribute("aria-label","إغلاق");
+  addPaperColors(card,true);
+  popup.append(card);
+  document.body.append(popup);
+  get("readingView").inert=true;
+  card.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+}
+function showAppearanceSettings(){
+  openPanel("المظهر",showSettings);
   choice("مظهر التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
+  body.append(element("h3","لون الورق"));
+  addPaperColors(body);
 }
 function showReadingSettings(){
   openPanel("القراءات والمصاحف",showSettings);
@@ -2048,7 +2092,7 @@ get("pronounce").onclick=()=>{
 
   }
 };
-get("hint").onclick = hint;
+get("hint").onclick = () => isHidden() ? hint() : openPaperPicker();
 get("backPanel").onclick = closeOpenPanel;
 get("closePanel").onclick = closeScreen;
 document.addEventListener("keydown", event => {

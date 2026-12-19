@@ -39,8 +39,8 @@ module.exports=async function navigationRegression(page){
     for(const remove of [false,true]){
       const [x,y]=await page.evaluate(remove=>{
         showSettings();
-        const [backup,update,sharing]=[...body.querySelectorAll(".settings-services button")].slice(3);
-        const other=remove?sharing:backup;
+        const [tafsir,update,backup]=[...body.querySelectorAll(".settings-services button")].slice(3);
+        const other=remove?backup:tafsir;
         const center=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2;};
         const banner=get("panelStatus");
         banner.style.height=Math.abs(center(other)-center(update))+"px";
@@ -55,7 +55,7 @@ module.exports=async function navigationRegression(page){
       },{x,y,remove});
       await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-      assert.equal(shifted,remove?"مشاركة التطبيق":"النسخ الاحتياطي والاستعادة");
+      assert.equal(shifted,remove?"النسخ الاحتياطي والاستعادة":"التفسير ومعاني الكلمات");
       assert.deepEqual(await page.evaluate(()=>{
         const banner=get("panelStatus");
         banner.hidden=false;banner.style.removeProperty("height");
@@ -79,7 +79,7 @@ module.exports=async function navigationRegression(page){
     await page.locator(settings).nth(4).locator("svg").tap();
     assert.equal(await page.textContent("#panelTitle"),"تحديثات التطبيق");
     await page.locator("#backPanel").tap();
-    await page.locator(settings).nth(5).press("Enter");
+    await page.locator(settings).nth(6).press("Enter");
     assert.equal(await page.locator("#panelBody .mode-switch").count(),0,"stable sharing stays unchanged");
     await page.locator("#closePanel").tap();
     assert.deepEqual(await page.evaluate(()=>regWatches),["update:true","update:false","share:true","share:false"]);
@@ -163,7 +163,7 @@ module.exports=async function navigationRegression(page){
       Host.downloadState=()=>"{}";
       showSettings();
     });
-    for(const row of [3,4]){
+    for(const row of [5,4]){
       const open=()=>page.locator(settings).nth(row).tap();
       const back=()=>page.locator("#backPanel").tap();
       await open();

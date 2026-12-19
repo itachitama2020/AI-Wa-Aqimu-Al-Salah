@@ -37,7 +37,7 @@ module.exports=async function readerRegression(page){
    check(normalize({silenceSeconds:301}).silenceSeconds===30 && normalize({silenceSeconds:9}).silenceSeconds===30,"timer bounds");
    showSettings();
    check(!body.querySelector("input,select,.speech-experiments,.swatches"),"options leaked onto settings index");
-   clickText("لون الورق");
+   clickText("المظهر");
    check(body.querySelector(".swatches") && body.querySelector('[aria-label="مظهر التطبيق"]') && !get("awake"),"appearance options");
    closeOpenPanel();clickText("القراءات والمصاحف");
    check(get("awake") && body.querySelector(".settings-services button").textContent==="طبعة المصحف" && !get("sessionCue"),"reading options");

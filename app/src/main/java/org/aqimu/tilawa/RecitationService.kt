@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
+import kotlinx.coroutines.*
 
 /** Playback survives Activity destruction, not process death. The service owns both
  * the selection and repeats so a sleeping WebView never drives the playback clock. */
@@ -37,6 +38,7 @@ class RecitationService : Service() {
         private val voices = java.util.TreeMap<Int, String>()
         private val labels = mutableMapOf<String,String>()
         private var verseRepeats = 1
+        fun voiceAt(index: Int) = voices.floorEntry(index)?.value ?: source
         fun selectVoice() {
             val id = voices.floorEntry(queue.index)?.value ?: return
             source = id
@@ -177,6 +179,8 @@ class RecitationService : Service() {
     private var appliedSpeed = 1f // worker looper, reset for every new source
     private var playerToken: Any? = null
     private var player: MediaPlayer? = null // worker looper only
+    private val downloads = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var saving: Job? = null
     private val prepareTimeoutMs = 35_000L
     private val timeout = Runnable { if (!ready) finish("failed") }
     private val spacing = RecitationGap()
@@ -385,8 +389,44 @@ class RecitationService : Service() {
             .put("source", p.source).put("offset", ms.coerceAtLeast(0L))
         positions(this).edit().putString(uid, saved.toString()).apply()
     }
-    private fun clearMedia() {
+    // Prepare only the immediately adjacent chapter, during the final verse.
+    // The worker owns both players. A prefetched decoder never starts on its own.
+    private class Warm(val path: String, val media: MediaPlayer, var ready: Boolean = false)
+    private var warm: Warm? = null
+    private fun discardWarm() {
+        val old = warm
+        warm = null
+        runCatching { old?.media?.release() }
+    }
+    private fun primeNext(p: Playlist) {
+        val i = p.queue.index + 1
+        if (p.queue.each != 1 || i in p.queue.breaks || p.delay != 0) return
+        val key = p.queue.keys.getOrNull(i) ?: return
+        if (key != (p.queue.key.substringBefore(':').toInt()+1).toString()+":1") return
+        val source = p.voiceAt(i)
+        val owner = token ?: return
+        val offline = p.offlineOnly
+        audio.post {
+            if (owner !== token || warm != null) return@post
+            try {
+                val path = RecitationCache.playback(applicationContext,source,key)
+                if (owner !== token || offline && !path.startsWith("/")) return@post
+                val m = MediaPlayer()
+                val next = Warm(path,m)
+                warm = next
+                m.setAudioAttributes(attributes)
+                m.setOnPreparedListener { next.ready = true }
+                m.setOnErrorListener { _,_,_ -> if (warm === next) discardWarm(); true }
+                m.setDataSource(path)
+                m.prepareAsync()
+            } catch (_: Exception) { discardWarm() }
+        }
+    }
+
+    private fun clearMedia(keepWarm: Boolean = false) {
         main.removeCallbacks(boundary)
+        saving?.cancel()
+        saving = null
         clock = null
         positionAt = 0L
         token = null
@@ -397,7 +437,12 @@ class RecitationService : Service() {
         main.removeCallbacks(gap)
         spacing.clear()
         releaseWake()
-        audio.post { val old = player; player = null; runCatching { old?.release() } }
+        audio.post {
+            val old = player
+            player = null
+            runCatching { old?.release() }
+            if (!keepWarm) discardWarm()
+        }
     }
 
     // Never perform MediaPlayer I/O or release on the UI thread. A callback from a
@@ -422,10 +467,33 @@ class RecitationService : Service() {
         else main.postAtTime(gap, now + waitMs)
     }
 
-    private fun prepare(announce:Boolean = true, waitMs: Long = 0L) {
+    private fun downloadThenPlay(owner: Any, source: String, chapter: String) {
+        if (token !== owner) return
+        // Transfer duration is independent of the decoder preparation deadline.
+        main.removeCallbacks(timeout)
+        guardTransition(15 * 60_000L)
+        saving = downloads.launch {
+            try {
+                withTimeout(15 * 60_000L) {
+                    RecitationCache.ensure(applicationContext,source,"$chapter:1")
+                }
+                ContentJobs.playbackStored(applicationContext,source,chapter)
+                if (token !== owner) return@launch
+                saving = null
+                prepare(waitMs = spacing.remaining(SystemClock.uptimeMillis()))
+            } catch (e: Exception) {
+                if (token !== owner || !isActive) return@launch
+                finish("failed", if (e.message.orEmpty().contains("ENOSPC")) "مساحة الجهاز غير كافية لتنزيل السورة."
+                    else "تعذّر تنزيل السورة. تحقّق من الاتصال ثم أعد التشغيل.")
+            }
+        }
+        publish()
+    }
+
+    private fun prepare(announce:Boolean = true, waitMs: Long = 0L, adjacent: Boolean = false) {
         val p = current ?: return
         p.selectVoice()
-        clearMedia()
+        clearMedia(keepWarm = adjacent && !p.paused)
         remember(p, p.offset)
         scheduleGap(waitMs)
         if (announce) publish()
@@ -448,17 +516,20 @@ class RecitationService : Service() {
                 val start = times.startMs(verse).toLong()
                 val path = RecitationCache.playback(applicationContext,source,"$chapter:1")
                 if (offline && !path.startsWith("/")) {
-                    main.post { if (token === owner) finish("failed","التلاوة غير محمّلة. فعّل التشغيل عبر الإنترنت أو نزّلها أولاً.") }
+                    main.post { downloadThenPlay(owner,source,chapter) }
                     return@post
                 }
                 if (owner !== token) return@post
-                val media = MediaPlayer()
+                if (warm?.path != path) discardWarm()
+                val next = warm
+                warm = null
+                val media = next?.media ?: MediaPlayer()
                 player = media
                 appliedSpeed = 1f
                 playerToken = owner
-                media.setAudioAttributes(attributes)
+                if (next == null) media.setAudioAttributes(attributes)
                 media.setWakeMode(applicationContext,PowerManager.PARTIAL_WAKE_LOCK)
-                media.setOnPreparedListener { m ->
+                val preparedListener = MediaPlayer.OnPreparedListener { m ->
                     val length = runCatching { m.duration.toLong() }.getOrDefault(-1L)
                     fun prepared(atMs: Long) = onCurrent(m) {
                         main.removeCallbacks(timeout)
@@ -470,7 +541,17 @@ class RecitationService : Service() {
                         ready = true
                         if (!p.paused) startMedia() else publish()
                     }
-                    val seek = start + (if (offset < times.span(verse)) offset else 0L)
+                    // Verified leading silence only, with 150 ms retained before speech.
+                    // Keep the clock absolute: never subtract the intro from later timestamps.
+                    val lead = if (key != "1:1") 0L else when (source) {
+                        "m112" -> 1960L
+                        "m119" -> 1220L
+                        "m332", "m102" -> 1050L
+                        "m118", "m76", "m81", "m152" -> 570L
+                        "m51" -> 360L
+                        else -> 0L
+                    }
+                    val seek = start + (if (offset < times.span(verse)) offset else 0L).coerceAtLeast(lead)
                     if (seek > 0) {
                         m.setOnSeekCompleteListener {
                             it.setOnSeekCompleteListener(null)
@@ -482,8 +563,11 @@ class RecitationService : Service() {
                 }
                 media.setOnCompletionListener { m -> onCurrent(m) { complete() } }
                 media.setOnErrorListener { m,_,_ -> onCurrent(m) { finish("failed") }; true }
-                media.setDataSource(path)
-                if (token === owner) media.prepareAsync()
+                media.setOnPreparedListener(preparedListener)
+                if (next == null) {
+                    media.setDataSource(path)
+                    if (token === owner) media.prepareAsync()
+                } else if (next.ready && token === owner) preparedListener.onPrepared(media)
             } catch (_: Exception) { main.post { if (token === owner) finish("failed") } }
         }
     }
@@ -516,7 +600,11 @@ class RecitationService : Service() {
         main.removeCallbacks(boundary)
         val p = current ?: return
         val times = clock ?: return
-        if (p.paused || !ready || p.queue.key.substringAfter(':').toInt() == times.count) return
+        if (p.paused || !ready) return
+        if (p.queue.key.substringAfter(':').toInt() == times.count) {
+            primeNext(p)
+            return
+        }
         main.postDelayed(boundary, ((duration - elapsed) / p.speed).toLong().coerceAtLeast(16L))
     }
     private val boundary = Runnable {
@@ -551,7 +639,7 @@ class RecitationService : Service() {
             return
         }
         // Prepare concurrently so the network wait isn't added to the interval.
-        prepare(waitMs = p.queue.gapMs)
+        prepare(waitMs = p.queue.gapMs, adjacent = absolute == null && p.queue.gapMs == 0L)
     }
 
     private fun options(): PendingIntent = PendingIntent.getActivity(this,0,
@@ -582,7 +670,7 @@ class RecitationService : Service() {
             else -> PlaybackState.STATE_BUFFERING
         }
         val navigation = PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        val title = p.title()
+        val title = if (saving != null) "جارٍ تنزيل سورة " + p.queue.key.substringBefore(':') else p.title()
         val byline = p.label
         val built = PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
@@ -659,6 +747,7 @@ class RecitationService : Service() {
 
     override fun onDestroy() {
         finish("stopped")
+        downloads.cancel()
         unregisterReceiver(disconnect)
         session.release()
         worker.quitSafely()

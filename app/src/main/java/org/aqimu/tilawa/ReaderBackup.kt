@@ -307,6 +307,7 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                         requireGoalDay(day)
                         put(key, day)
                     }
+                    if (item.has("policy")) put("policy", requireNotNull(choice(item.get("policy"), setOf("hold","calendar","spread","collect"))))
                     if (item.has("rounding")) put("rounding", requireNotNull(choice(item.get("rounding"), setOf("up","down","nearest"))))
                     if (item.has("ranges")) {
                         val ranges = requireNotNull(boundedText(item.get("ranges"), 512))
@@ -457,7 +458,7 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             }
         }
         val goalRange = Regex("[psjh][0-9]{1,3}-[0-9]{1,3}")
-        val themes = setOf("gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night",
+        val themes = setOf("wheat", "straw", "claypaper", "sky", "spring", "fog", "gold", "silver", "ivory", "sand", "sage", "blue", "mint", "rose", "lilac", "white", "peach", "mist", "coffee", "latte", "linen", "oat", "clay", "stone", "pistachio", "night",
             "cream", "parchment", "honey", "apricot", "blush", "petal", "lavender", "periwinkle", "aqua", "eucalyptus", "olivepaper", "pearlgray")
         val editions = setOf("print", "color", "mono", "classic", "classic-color")
         val playlistKinds = setOf("chapter", "juz", "page", "verse")

@@ -566,7 +566,7 @@ const server=createServer(async (req,res)=>{
  } finally {readPage=originalRead;}
  showAppearanceSettings();
  const palette=[...body.querySelectorAll(".swatches button")];
- check(palette.length===24 && new Set(palette.map(b=>b.style.backgroundColor)).size===24,"paper selection");
+ check(palette.length===30 && new Set(palette.map(b=>b.style.backgroundColor)).size===30,"paper selection");
  const oldTheme=state.theme;
  for (const sample of palette){
    sample.click();
@@ -623,7 +623,7 @@ const server=createServer(async (req,res)=>{
  const services=body.querySelectorAll(".settings-services button");
  check(services.length===7,"separate settings actions");
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
- services[1].click();
+ services[0].click();
  body.querySelectorAll(".settings-services button")[1].click();
  check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size===15 && voiceById.has("m152") && recitationSources.every(row=>!row[3]),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");

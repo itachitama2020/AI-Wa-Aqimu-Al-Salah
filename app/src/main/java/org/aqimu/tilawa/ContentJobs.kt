@@ -129,6 +129,9 @@ class ContentJobs : JobService() {
         while (true) {
             currentCoroutineContext().ensureActive()
             val next = synchronized(Companion) {
+                // Playback can finish a concurrent on-demand download.
+                stored.addAll(state.getStringSet("$source.stored",emptySet()).orEmpty()
+                    .filter { it !in stored && RecitationCache.stored(this@ContentJobs,source,"$it:1") })
                 val all = state.getBoolean("$source.enabled", false)
                 val pending = state.getStringSet("$source.pending", emptySet()).orEmpty() - stored
                 state.edit().putInt("$source.count", stored.size)
@@ -248,6 +251,14 @@ class ContentJobs : JobService() {
                 (source in RecitationCache.ids && !prefs(c).getStringSet("$source.pending", emptySet()).isNullOrEmpty())
 
         fun isSelected(c:Context, source:String) = source in EditionStore.ids && enabled(c, source)
+
+        @Synchronized fun playbackStored(c: Context, source: String, chapter: String) {
+            val state = prefs(c)
+            val have = state.getStringSet("$source.stored",emptySet()).orEmpty() + chapter
+            val pending = state.getStringSet("$source.pending",emptySet()).orEmpty() - chapter
+            state.edit().putStringSet("$source.stored",have).putInt("$source.count",have.size)
+                .putStringSet("$source.pending",pending).apply()
+        }
 
         fun status(c: Context): String {
             val state = prefs(c)

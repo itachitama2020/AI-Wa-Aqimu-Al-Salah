@@ -128,15 +128,15 @@ internal object UpdateTransfer {
                 ReaderJobs.download(c, r, { attempt, reason ->
                     retrying = "$reason إعادة المحاولة $attempt من 3…"
                     changed()
-                }) { bytes ->
+                }) { bytes, total ->
                     if (bytes > 0) retrying = ""
-                    val value = (bytes * 100 / r.size).toInt()
+                    val value = (bytes * 100 / total).toInt()
                     val now = SystemClock.elapsedRealtime()
-                    if (value < 100 && now - last < 1000) return@download
+                    if (bytes > 0 && value < 100 && now - last < 1000) return@download
                     last = now
                     val locale = java.util.Locale.forLanguageTag("ar")
-                    amount = if (bytes < 1000000) String.format(locale, "%d ك.ب. من %.1f م.ب.", bytes / 1000, r.size / 1e6)
-                        else String.format(locale, "%.1f من %.1f م.ب.", bytes / 1e6, r.size / 1e6)
+                    amount = if (bytes < 1000000) String.format(locale, "%d ك.ب. من %.1f م.ب.", bytes / 1000, total / 1e6)
+                        else String.format(locale, "%.1f من %.1f م.ب.", bytes / 1e6, total / 1e6)
                     percent = value
                     changed()
                     val title = if (value == 100) "اكتمل التنزيل، جارٍ التحقق…"

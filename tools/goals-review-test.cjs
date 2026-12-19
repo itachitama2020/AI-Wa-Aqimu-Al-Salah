@@ -2,6 +2,33 @@
 module.exports=async function reviewGoals(page){
  const viewport=page.viewportSize();
  try{
+  await page.evaluate(()=>{
+    const date=offset=>{
+      const d=new Date();d.setDate(d.getDate()+offset);
+      return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+    };
+    const show=(policy,until=1)=>{
+      const p={name:"الورد",id:"test",kind:"قراءة",from:1,to:8,ranges:"p1-8",days:127,daily:2,
+        startDay:date(-2),until:date(until),done:[1],policy};
+      state.activity={plans:[p],active:p.id,history:[],totals:{}};
+      showMenu();
+      const card=body.querySelector(".goal-open");
+      return [card.querySelector(".goal-icon").textContent,card.querySelector("progress").max];
+    };
+    for(const [policy,next,target] of [[undefined,"٢",2],["hold","٢",2],["calendar","٥",2],["collect","٢",6],["spread","٢",4]]){
+      const [n,t]=show(policy);
+      if(n!==next || t!==target)throw Error("policy "+policy+" expected "+next+"/"+target+" got "+n+"/"+t);
+    }
+    if(show("spread",-1)[1]!==7)throw Error("overdue redistribution");
+    body.querySelector(".goal-edit").click();
+    const select=[...body.querySelectorAll("select")].find(el=>el.value==="spread");
+    if(!select||select.options.length!==4)throw Error("missing policy picker");
+    select.value="collect";select.onchange();
+    const until=body.querySelector('input[type=date]');until.value=date(2);until.onchange();
+    [...body.querySelectorAll("button")].find(x=>x.textContent==="حفظ").click();
+    const saved=state.activity.plans[0];
+    if(saved.policy!=="collect" || saved.done.join()!=="1")throw Error("edit lost policy or progress");
+  });
   for(const width of [320,412,720]){
     await page.setViewportSize({width,height:740});
     await page.evaluate(()=>{

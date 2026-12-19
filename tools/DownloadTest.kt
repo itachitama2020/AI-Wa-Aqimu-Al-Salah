@@ -83,10 +83,11 @@ fun main() = runBlocking {
         check(pageHint("notes\n" + plan.marker, data.size.toLong()) == plan)
         check(pageHint(plan.marker, 350000L) == null)
         check(pageHint("no hint", data.size.toLong()) == null)
+        val network = mutableListOf<Pair<Long,Long>>()
         suspend fun upgrade(hint: PageHint, progress: (Long) -> Unit = {}) {
             receiveUpdate(part, data.size.toLong(), {
                 URI("http://127.0.0.1:${server.address.port}/upgrade").toURL().openConnection() as HttpURLConnection
-            }, progress, {_,_->}, installed=old, hint=hint)
+            }, progress, {_,_->}, installed=old, hint=hint, network={done,total -> network.add(done to total)})
             check(part.readBytes().contentEquals(data))
         }
         part.delete()
@@ -103,7 +104,8 @@ fun main() = runBlocking {
         requests.clear()
         part.delete()
         upgrade(plan.copy(hash="0".repeat(64)))
-        check(requests == listOf("bytes=0-40499","bytes=40500-384122"))
+        check(requests == listOf("bytes=0-384122"))
+        check(network.last() == (384123L to 384123L))
         "lib/arm64-v8a/libonnxruntime.so".toByteArray().copyInto(data,40500)
         val libs = data.copyOfRange(40500,350000)
         old.writeBytes(ByteArray(65499) + libs + ByteArray(50))
@@ -112,8 +114,14 @@ fun main() = runBlocking {
         check(pageHint(native.marker, data.size.toLong()) == native)
         part.delete()
         requests.clear()
+        network.clear()
         upgrade(native)
-        check(requests == listOf("bytes=0-40499","bytes=350000-384122"))
+        check(network.first()==(0L to 74623L) && network.last()==(74623L to 74623L))
+        part.writeBytes(data.copyOf(60000))
+        network.clear()
+        upgrade(native)
+        check(network.first()==(0L to 34123L) && network.last()==(34123L to 34123L))
+        check(requests == listOf("bytes=0-40499","bytes=350000-384122","bytes=350000-384122"))
         println("PASS: native library reuse")
         println("PASS: relocated APK pages, interruption, resume, bad hash and full fallback")
         val count=requests.size

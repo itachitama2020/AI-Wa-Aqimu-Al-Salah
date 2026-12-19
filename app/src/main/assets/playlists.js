@@ -50,8 +50,7 @@ function playlistTracks(items,preferred){
     if(scheduled && voices.at(-1)?.[1]!==id){
       voices.push([keys.length,id]);voiceLabels[id]=label;
     }
-    if(previous && (ordinals.get(first)!==ordinals.get(previous)+1 ||
-        first.split(":")[0]!==previous.split(":")[0]))breaks.push(keys.length);
+    if(previous && ordinals.get(first)!==ordinals.get(previous)+1)breaks.push(keys.length);
     if(whole){
       const end=Number(last.split(":")[0]);
       for(let surah=Number(first.split(":")[0]);surah<=end;surah++)keys.push(surah+":1");

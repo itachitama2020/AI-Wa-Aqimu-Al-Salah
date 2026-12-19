@@ -604,7 +604,7 @@
     range("quran","القرآن كاملًا من هنا",()=>allKeys.slice(ordinals.get(key)));
     button("مخصّص",()=>customRange(key),grid).dataset.range="custom";
     voiceButton(box,playSheet);
-    const streaming=element("label","البث من الإنترنت عند غياب التنزيل");
+    const streaming=element("label","البث عند غياب الملف · أوقفه لتنزيل السورة عند تشغيلها");
     streaming.className="audio-streaming";
     const check=element("input");check.type="checkbox";check.checked=!settings.offlineOnly;
     check.onchange=()=>{settings.offlineOnly=!check.checked;};

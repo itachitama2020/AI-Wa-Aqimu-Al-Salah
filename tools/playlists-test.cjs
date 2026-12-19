@@ -127,8 +127,8 @@ module.exports=async reader=>{
    ...allKeys.slice(0,14),...allKeys.slice(ordinals.get("78:1"))
   ]));
   // RecitationQueueTest verifies each break produces a 5000 ms gap.
-  // No break between page 2 and 2:6. Index 0 only applies on a repeat.
-  assert.deepEqual(requests[0].breaks,[0,7,14]);
+  // No break between Fatiha and Baqara, nor page 2 and 2:6. Index 0 only applies on a repeat.
+  assert.deepEqual(requests[0].breaks,[0,14]);
   await page.reload();await tap("#playlists");
   await tap('[aria-label="خيارات مراجعة المساء"]');await tap(".pl-edit");
   await tap(".pl-reader");

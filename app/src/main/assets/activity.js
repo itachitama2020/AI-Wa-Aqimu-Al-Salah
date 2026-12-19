@@ -553,12 +553,48 @@
     for(const [n,date] of unitDates(p))if(date===stamp && unitGroups(p).has(n))count++;
     return count;
   }
+  const policies={
+    hold:["إكمال الورد الحالي","يبقى الورد حتى تكمله ثم تنتقل إلى التالي."],
+    calendar:["الالتزام بالجدول","يبدأ ورد اليوم في موعده ويظل الفائت متاحًا للتعويض."],
+    spread:["إعادة توزيع المتبقي","يُقسّم المتبقي على أيام القراءة الباقية حتى الموعد."],
+    collect:["تجميع الفائت","يُضاف الفائت إلى ورد اليوم دون تغيير بقية الجدول."]
+  };
+  // Boundaries use the original ordered scope, never the number of history rows.
+  function assignment(p,order,done,date,todayCount){
+    const policy=p.policy || "hold",due=onDay(p,date);
+    const rest=order.filter(n=>!done.has(n));
+    const start=p.startDay || day(date),first=new Date(start+"T12:00:00");
+    const slots=p.until?Math.max(1,dueDays(p,first)):Math.ceil(order.length/(p.daily||1));
+    const elapsed=Math.max(0,dueDays({...p,until:day(date)},first)-(due?1:0));
+    const expired=p.until?day(date)>p.until:elapsed>=slots;
+    if(policy==="spread"){
+      const available=rest.length+todayCount;
+      const days=p.until?dueDays(p,date):slots-elapsed;
+      const target=Math.min(available,Math.ceil(available/Math.max(1,days)));
+      return {count:todayCount,target,pending:due?rest.slice(0,Math.max(0,target-todayCount)):[],expired};
+    }
+    const missing=order.findIndex(n=>!done.has(n));
+    let lo=0,hi=0;
+    // The same rounding as the session preview. At most one pass per scope.
+    for(let i=0;hi<order.length;i++){
+      lo=hi;
+      const share=(order.length-lo)/Math.max(1,slots-i);
+      const round=p.rounding==="nearest"?Math.round:p.rounding==="down"?Math.floor:Math.ceil;
+      hi=Math.min(order.length,lo+(p.until?Math.max(1,round(share)):p.daily||1));
+      if(policy==="hold"?missing<hi:i>=elapsed)break;
+    }
+    const late=policy==="hold"?[]:order.slice(0,lo).filter(n=>!done.has(n));
+    if(policy==="collect")lo=0;
+    const selected=order.slice(lo,hi),pending=selected.filter(n=>!done.has(n));
+    return {target:selected.length,count:selected.length-pending.length,pending:due?pending:[],late,expired};
+  }
   function unitPortion(p,date){
     const groups=unitGroups(p),dates=unitDates(p),seen=sharedProgress(p),done=new Set(p.done);
-    const count=unitCount(p,null,day(date)),due=onDay(p,date);
-    const rest=[...groups.keys()].filter(n=>!dates.has(n));
-    const target=Math.min(p.daily,rest.length+count),left=due?Math.max(0,target-count):0;
-    const pending=new Set(),numbers=rest.slice(0,left);
+    const due=onDay(p,date),order=[...groups.keys()];
+    const task=assignment(p,order,dates,date,unitCount(p,null,day(date)));
+    const numbers=task.pending,left=numbers.length;
+    const rest=left?numbers:order.filter(n=>!dates.has(n));
+    const pending=new Set();
     let next=null;
     for(const number of rest){
       const parts=groups.get(number);
@@ -570,7 +606,7 @@
       if(!left && next!==null || numbers[numbers.length-1]===number)break;
     }
     const size=bounds(p).order.length;
-    return {count,target,next,remaining:size-done.size,due,size,pending:[...pending],numbers};
+    return {...task,next,remaining:size-done.size,due,size,pending:[...pending],numbers};
   }
   const onDay=(p,d)=>(!p.manzil || p.startDay<=day(d)) && (!p.days || !!(p.days&(1<<d.getDay())));
   const schedule=p=>p.days===0?"دون جدول":p.days===undefined || p.days===127?"كل يوم":
@@ -605,6 +641,10 @@
       const pending=due && count<target && next!==null?[next]:[];
       return {count,target,next,remaining,due,size:order.length,pending};
     }
+    if(!p.repeat && !p.anyAmount && !p.manzil){
+      const task=assignment(p,order,done,date,count);
+      return {...task,next:task.pending[0]??next,remaining,due:onDay(p,date),size:order.length};
+    }
     const available=remaining+count;
     const request=p.repeat?order.length:p.anyAmount?1:p.until?flexibleSize(p,available,date):p.daily||1;
     const target=Math.min(request,available);
@@ -616,12 +656,16 @@
     }
     return {count,target,next,remaining,due,size:order.length,pending};
   }
+  function taskKey(p,task){
+    const page=task.next;
+    return task.numbers?.length?selectedKeys(p,page).find(k=>unitNumber(p.unit,k)===task.numbers[0] && !sharedProgress(p)?.has(k)) || nextKey(p,page):nextKey(p,page);
+  }
   function dailyText(p,task){
     const {next,due,pending}=task;
     if(next===null)return p.repeat?"اكتمل وِرد اليوم":"أتممت هذا الهدف";
     if(!due)return "راحة اليوم · "+schedule(p);
     if(!pending.length)return "تم وِرد اليوم · متابعة اختيارية من ص "+arabic(next);
-    const start=verseLabel(nextKey(p,next));
+    const start=verseLabel(taskKey(p,task));
     if(p.dailyMinutes)return start+" · المتبقي اليوم "+arabic(task.target-task.count)+" دقيقة";
     if(hasUnit(p)){
       const ids=task.numbers;
@@ -640,8 +684,9 @@
     const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
     if(!p)return showMenu();
     if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع الحالية قبل الانتقال إلى هدف آخر.");
-    const page=portion(p,p.repeat?completedToday(a).get(p.id):null).next ?? bounds(p).order[0];
-    const first=nextKey(p,page);
+    const task=portion(p,completedToday(a).get(p.id));
+    const page=task.next ?? bounds(p).order[0];
+    const first=taskKey(p,task);
     // Never start the microphone without an explicit tap on the reader.
     if(commit({activity:{...a,active:id},...(p.memory?{hide:true}:{})})){
       jump(page,first);
@@ -681,6 +726,16 @@
     hero.className="goal-overview";
     hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
     hero.append(element("p",dailyText(p,task)));
+    if(task.next!==null && task.late?.length){
+      const missed=task.late.map(n=>hasUnit(p)?spanLabel(p.unit,n):"ص "+arabic(n));
+      const past=element("details");
+      past.append(element("summary","الفائت · "+arabic(missed.length)),element("p",missed.join("، ")));
+      hero.append(past);
+    }
+    if(task.next!==null && task.expired && p.policy==="spread"){
+      hero.append(element("p","انتهت المهلة · المتبقي "+arabic(task.remaining)+" صفحة. تابع القراءة أو مدّد الخطة."));
+      button("تمديد الخطة",()=>editPlan(p,again),hero);
+    }
     const meter=rangeMeter(p,today);
     hero.append(meter,element("small",meter.getAttribute("aria-valuetext")));
     if(task.next===null && !p.repeat){
@@ -710,7 +765,7 @@
       const keys=task.pending.flatMap(page=>selectedKeys(p,page)).filter(k=>!task.numbers || task.numbers.includes(unitNumber(p.unit,k)));
       if(keys.length){
         const box=element("div");box.className="goal-preview";
-        const first=nextKey(p,task.next);
+        const first=taskKey(p,task);
         for(const key of new Set([keys.includes(first)?first:keys[0],keys.at(-1)])){
           box.append(element("strong",verseLabel(key)));
           if(!p.memory && !isHidden())box.append(element("p",Quran.verses[key].split(/\s+/).slice(0,8).join(" ")+(wordCount(key)>8?"…":"")));
@@ -871,7 +926,7 @@
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
-    const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(nextKey(p,next))+" · "+label)+partial;
+    const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(taskKey(p,task))+" · "+label)+partial;
     const symbol=p.manzil?"۞":total?"✓":arabic(next);
     let meter=open.querySelector("progress");
     if(!meter){
@@ -1643,6 +1698,10 @@
     };
     const memory=checkbox("احتساب القراءة من الذاكرة فقط",!!source.memory);
     pair(timing.parentElement,memory.parentElement);
+    const policy=field("عند تأخر الورد",source.policy||"hold","select",
+      Object.entries(policies).map(([key,[label]])=>[key,label]));
+    const hint=element("small");
+    policy.parentElement.append(hint);
     const advanced=element("details");advanced.className="goal-options";
     advanced.append(element("summary","الإعدادات المتقدمة"));body.append(advanced);
     const option=(label,value)=>{
@@ -1671,7 +1730,10 @@
       until.parentElement.hidden=amount.value!=="flex";
       days.hidden=timing.value!=="days";
       browse.parentElement.hidden=listen.parentElement.hidden=memory.checked;
-      strict.parentElement.hidden=amount.value==="repeat";
+      policy.parentElement.hidden=["repeat","minutes","any"].includes(amount.value);
+      hint.textContent=policies[policy.value][1];
+      strict.parentElement.hidden=amount.value==="repeat" || (!policy.parentElement.hidden && policy.value==="calendar");
+      if(!policy.parentElement.hidden && policy.value==="spread")rounding.parentElement.hidden=true;
       autoCycle.parentElement.hidden=amount.value==="repeat";
       preview();
     }
@@ -1723,6 +1785,7 @@
       if(!voice.checked)p.noVoice=true;
       if(!manualCredit.checked)p.noManual=true;
       if(!memory.checked && listen.checked)p.listen=true;
+      if(!policy.parentElement.hidden)p.policy=policy.value;
       if(!strict.parentElement.hidden && strict.checked)p.strict=true;
       if(!autoCycle.parentElement.hidden && autoCycle.checked)p.autoCycle=true;
       if(source.cycles)p.cycles=source.cycles;
@@ -1751,7 +1814,7 @@
           if(!until.value || until.value<day(new Date()))return {error:"حدد تاريخًا من اليوم فصاعدًا."};
           p.until=until.value;
         }
-        if(!p.duration && rounding.value!=="up")p.rounding=rounding.value;
+        if(!p.duration && p.policy!=="spread" && rounding.value!=="up")p.rounding=rounding.value;
         if(!dueDays(p,new Date()))return {error:"حدد يومًا للقراءة قبل انتهاء المهلة."};
       }else if(amount.value==="minutes"){
         p.dailyMinutes=numeric(minutes);
@@ -1782,7 +1845,7 @@
     }
     daily.oninput=()=>{daily.value=daily.value.replace(/[^0-9٠-٩۰-۹]/g,"").slice(0,3);preview();};
     length.addEventListener("input",preview);
-    duration.onchange=until.onchange=timing.onchange=amount.onchange=memory.onchange=controls;
+    policy.onchange=duration.onchange=until.onchange=timing.onchange=amount.onchange=memory.onchange=controls;
     custom.oninput=preview;
     advanced.addEventListener("change",preview);
     kind.onchange=()=>{memory.checked=["حفظ جديد","مراجعة الحفظ القديم"].includes(kind.value);controls();};

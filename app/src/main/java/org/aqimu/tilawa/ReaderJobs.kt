@@ -349,7 +349,7 @@ class ReaderJobs : JobService() {
             return correctPackage &&
                 "v"+info.versionName==r.tag && !info.signatures.isNullOrEmpty() && info.signatures.contentEquals(app.signatures)
         }
-        internal suspend fun download(c: Context, r: Release, retry: (Int,String) -> Unit, progress: (Long) -> Unit) {
+        internal suspend fun download(c: Context, r: Release, retry: (Int,String) -> Unit, progress: (Long, Long) -> Unit) {
             val target = target(c, r)
             if (!valid(c, target, r)) {
                 val temp = File(c.noBackupFilesDir, target.nameWithoutExtension + ".part.apk")
@@ -358,10 +358,9 @@ class ReaderJobs : JobService() {
                 val plan = pageHint(r.pages, r.size)
                 var reuse = plan
                 while (true) {
-                    receiveUpdate(temp, r.size, { connection(r.url) }, progress, retry,
+                    receiveUpdate(temp, r.size, { connection(r.url) }, {}, retry, network = progress,
                         installed = reuse?.let { File(c.applicationInfo.sourceDir) }, hint = reuse)
                     currentCoroutineContext().ensureActive()
-                    progress(r.size)
                     if (valid(c, temp, r)) break
                     if (!temp.delete()) throw UpdateProblem("تعذر تنظيف ملف التحديث.")
                     if (reuse == null) throw UpdateProblem("لم يطابق الملف بصمة الإصدار أو توقيع التطبيق. أعد التنزيل.")
