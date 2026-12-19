@@ -707,17 +707,6 @@
     icon.setAttribute("aria-hidden","true");chevron.setAttribute("aria-hidden","true");
     open.append(icon,name,detail,chevron);
   }
-  function dailyAyah(card){
-    // Rotate once at local midnight, independent of reading history.
-    const key=allKeys[dayNumber(day(new Date()))%allKeys.length];
-    const line=element("div");line.className="goal-ayah";card.append(line);
-    const open=button("",()=>{
-      if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع قبل الانتقال لآية اليوم.");
-      selectVerse(key);
-    },line,"goal-open");
-    open.dataset.verse=key;
-    goalContents(open,"✧","آية اليوم",verseLabel(key));
-  }
   function goalLine(card,p,allToday) {
     const wrap=element("div"), line=element("div"), actions=element("div");
     line.className="goal-line"; actions.className="goal-actions";
@@ -859,7 +848,7 @@
     const tabs=element("nav");tabs.className="dashboard-tabs";
     tabs.setAttribute("aria-label","أقسام لوحة المتابعة");
     for(const [label,open] of [["الرئيسية",showMenu],["الأهداف",showPlans],
-      ["الحفظ",()=>showReviewGroups(showMenu)],["النشاط",activityBoard]]){
+      ["الحفظ",()=>showProgress("memory")],["النشاط",activityBoard]]){
       const tab=button(label,()=>{if(current!==open)open();},tabs);
       if(open===current)tab.setAttribute("aria-current","page");
     }
@@ -1107,7 +1096,6 @@
       const today=completedToday(a);
       planBatches(card,plans,p=>goalLine(card,p,today));
     }
-    dailyAyah(card);
     button("＋ إضافة خطة",()=>createGoal(showMenu),card,"goal-add");
     const stats=activitySummary(a.history);
     const summary=element("section");summary.className="dashboard-summary";

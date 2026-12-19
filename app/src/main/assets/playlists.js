@@ -181,9 +181,32 @@ window.openPlaylists=(()=>{
       card.dataset.order=i;
       const play=button("",()=>{
         if(listener!=="idle"){notice("أوقف التسميع قبل الاستماع.");return;}
+        let uid=lists[i].uid;
+        // Assign a stable identity on first playback, including pre-upgrade lists.
+        if(!/^[0-9a-f]{32}$/.test(uid)||lists.some((other,j)=>j!==i && other.uid===uid)){
+          uid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+          const playlists=lists.slice();
+          playlists[i]={name,items,uid};
+          if(!commit({playlists}))return;
+        }
         const {keys,breaks}=playlistTracks(items);
-        closeScreen();
-        window.verseUI.startRange(keys,false,breaks);
+        const go=(index=0,offset=0)=>{
+          if(listener!=="idle")return;
+          closeScreen();
+          window.verseUI.startRange(keys,false,breaks,{uid,index,offset});
+        };
+        const saved=host?.playlistPosition?.(uid);
+        if(!saved)return go();
+        let point;
+        try{point=JSON.parse(saved);}catch(_){return go();}
+        if(!Number.isInteger(point?.index)||!validKey(point.key)||keys[point.index]!==point.key)return go();
+        // A different reciter can have entirely different timings.
+        const ms=point.source===state.reciter && Number.isSafeInteger(point.offset) && point.offset>0?point.offset:0;
+        const choice=screen(name,home);
+        const [surah,verse]=point.key.split(":");
+        choice.append(element("h3",Quran.chapters[surah]+" · الآية "+arabic(Number(verse))));
+        button("إكمال",()=>go(point.index,ms),choice,"primary pl-resume");
+        button("من البداية",()=>go(),choice,"pl-restart");
       },card,"pl-play");
       const summary=box(play,"pl-summary");
       summary.append(element("strong",name),element("small",caption(items[0])+(items.length>1?"  ·  +"+arabic(items.length-1):"")));
@@ -207,7 +230,10 @@ window.openPlaylists=(()=>{
     }
     button("حذف القائمة",()=>{
       if(confirm("حذف قائمة «"+selected.name+"»؟") &&
-         commit({playlists:lists.filter((_,n)=>n!==i)}))home();
+         commit({playlists:lists.filter((_,n)=>n!==i)})){
+        if(selected.uid)host?.forgetPlaylist?.(selected.uid);
+        home();
+      }
     },root,"pl-remove");
   }
   function editor(i){
@@ -240,7 +266,11 @@ window.openPlaylists=(()=>{
         if(!validPlaylist(list)){notice("أضف مقطعًا واحدًا على الأقل.");return;}
         const playlists=state.playlists.slice();
         playlists[base?i:playlists.length]=list;
-        if(commit({playlists}))home();
+        if(base?.uid && JSON.stringify(base.items)===JSON.stringify(list.items))list.uid=base.uid;
+        if(commit({playlists})){
+          if(base?.uid && !list.uid)host?.forgetPlaylist?.(base.uid);
+          home();
+        }
       },root,"primary pl-save");
       save.disabled=!draft.items.length;
       root.append(element("small","فاصل ٥ ثوانٍ بين المواضع المنفصلة."));

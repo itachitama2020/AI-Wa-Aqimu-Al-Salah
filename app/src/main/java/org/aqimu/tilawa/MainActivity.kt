@@ -56,7 +56,7 @@ class MainActivity : Activity() {
     private fun signalListener(value: String, owner: Int = listenerId, background: Boolean = false) {
         if (closing) return
         val script = "window.nativeListening?.($owner,'$value',$background)"
-        if (value != "active" && value != "idle" && value != "capturing") return evaluate(script)
+        if (value == "loading") return evaluate(script)
         // The ring is composited separately from the page. Request a frame
         // after the DOM change is ready, even on a completely stationary page.
         web.evaluateJavascript(script) {
@@ -347,6 +347,11 @@ class MainActivity : Activity() {
                 }
             }
         }
+        @JavascriptInterface fun playlistPosition(uid: String): String =
+            RecitationService.playlistPosition(this@MainActivity, uid)
+        @JavascriptInterface fun forgetPlaylist(uid: String) {
+            runOnUiThread { RecitationService.forgetPlaylist(this@MainActivity, uid) }
+        }
         @JavascriptInterface fun verseAction(action: String, data: String) {
             val playback = action == "play" || action == "resume"
             if (data.length > (if (action == "play") 196608 else 24000)) return
@@ -616,7 +621,7 @@ class MainActivity : Activity() {
                 val paused = held?.takeIf { !exam && it.owner == resumeOwner && !it.session.isEnded }
                 val clock = RecognitionClock(paused?.offset ?: 0L, !exam)
                 val cold = !exam && free && paused == null && engine == null
-                suspend fun openMic(): Recordings.Capture {
+                suspend fun openMic(early: Boolean = false): Recordings.Capture {
                     currentCoroutineContext().ensureActive()
                     check(started && !closing && screenInteractive() && owner == listenerId)
                     return recordings.listen(input, clock, cold, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
@@ -625,13 +630,13 @@ class MainActivity : Activity() {
                     }) { if (owner == listenerId) finishSession() }.also {
                         unbound = it
                         timing("capture")
-                        if (cold && engine == null) signalListener("capturing",owner)
+                        if (early && owner == listenerId && finishJob == null) signalListener("capturing",owner)
                     }
                 }
                 // User-initiated normal reading only. Never capture during a
                 // model download or change the start of an exam or held session.
                 if (!exam && free && paused == null && (engine != null || hasLocalModel())) {
-                    opening = async(start = CoroutineStart.UNDISPATCHED) { runCatching { openMic() } }
+                    opening = async(start = CoroutineStart.UNDISPATCHED) { runCatching { openMic(early = true) } }
                 }
                 val active = readyEngine()
                 timing("model")

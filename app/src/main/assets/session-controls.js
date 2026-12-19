@@ -10,41 +10,27 @@ window.sessionControls=(()=>{
   function update(status,paused,testing,pausing=false){
     const stopping=status==="stopping";
     const active=(status==="active" || status==="capturing") && !testing;
-    // A stop tap locks the controls synchronously. Android acknowledges it
-    // later; leave the same spinner and accessibility focus untouched.
-    if(stopping && !testing && mic.dataset.phase===status && mic.disabled &&
-        group.querySelector('button[aria-busy="true"]'))return;
+    // Paint the requested destination now. Android still owns the recording
+    // until idle, so neither resume nor a new session may start yet.
+    const pendingPause=stopping && pausing && !testing;
     const focused=group.contains(document.activeElement);
     group.setAttribute("aria-busy",String(stopping || status==="loading"));
     mic.dataset.phase=status;
-    // Keep the visible controls in their existing slots until native idle.
-    // A second stopping acknowledgement must not move the ring to the mic.
-    const waiting=stopping && !testing;
-    const busy=waiting && mic.hidden ? (pausing && !pause.hidden ? pause : end) :
-      (waiting || status==="loading") && !testing ? mic : null;
-    for(const button of [mic,pause,end]){
-      if(button===busy)button.setAttribute("aria-busy","true");
-      else button.removeAttribute("aria-busy");
-    }
-    pause.disabled=waiting;
-    end.disabled=waiting || status==="loading";
-    if(waiting){
-      mic.disabled=true;
-      busy.setAttribute("aria-label",pausing?"جارٍ الإيقاف المؤقت":"جارٍ الإيقاف");
-      return;
-    }
+    if(status==="loading" && !testing)mic.setAttribute("aria-busy","true");
+    else mic.removeAttribute("aria-busy");
+    end.disabled=stopping || status==="loading";
     pause.setAttribute("aria-label","إيقاف مؤقت");
     end.setAttribute("aria-label","إنهاء التسميع");
     mic.classList.toggle("running",active);
     mic.disabled=stopping || testing;
     if(active)mic.setAttribute("aria-label","أوقف التسميع");
-    if(stopping)mic.setAttribute("aria-label","جارٍ الإيقاف");
+    if(stopping)mic.setAttribute("aria-label",pendingPause?"جارٍ الإيقاف المؤقت":"جارٍ الإيقاف");
     else if(status==="loading")mic.setAttribute("aria-label","إلغاء بدء التسميع");
     mic.hidden=active;
-    mic.classList.toggle("resume",status==="idle" && paused);
+    mic.classList.toggle("resume",pendingPause || status==="idle" && paused);
     if(status==="idle")mic.setAttribute("aria-label",paused?"استئناف التسميع":"ابدأ التسميع");
     pause.hidden=!active || status==="capturing" || state.stopMode==="end";
-    end.hidden=!active && !(paused && (status==="idle" || status==="loading") && !testing);
+    end.hidden=!active && !pendingPause && !(paused && (status==="idle" || status==="loading") && !testing);
     group.parentElement.classList.toggle("two-actions",!end.hidden && (!pause.hidden || !mic.hidden));
     if(focused && !group.contains(document.activeElement)){
       (active ? (pause.hidden?end:pause) : mic).focus({preventScroll:true});
@@ -74,6 +60,7 @@ window.sessionControls=(()=>{
       btn.dataset.cue=value;
     }
     drawCue();
+    toggle("hideVerseMarks","إخفاء فواصل الآيات وأرقامها مع الكلمات",refreshLabels);
     toggle("replayMask","إخفاء الآية عند التكرار",()=>{clearReplayView();paint();});
     body.append(element("p","هذا الخيار لإعادة إخفاء بقية الآية أثناء تكرارها."));
     const option=element("label","إظهار زر الإيقاف المؤقت");
@@ -83,7 +70,7 @@ window.sessionControls=(()=>{
     showPause.checked=state.stopMode!=="end";
     showPause.onchange=()=>{
       if(!commit({stopMode:showPause.checked?"both":"end"}))showPause.checked=state.stopMode!=="end";
-      if(listener==="active")update(listener,false,false);
+      if(listener==="active" && !stopIntent)update(listener,false,false);
     };
     option.append(showPause);
     body.append(option,element("p","يبقى زر الإنهاء متاحًا دائمًا لبدء جلسة جديدة من أي موضع."));

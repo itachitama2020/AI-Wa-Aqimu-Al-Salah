@@ -8,6 +8,8 @@ main [data-feedback=here] path{fill:var(--here)!important}
 main [data-feedback=bad] path{fill:var(--incorrect)!important}
 main [data-feedback=skip] path{fill:var(--skipped)!important}
 
+/* Preserve line geometry and cover both the current and adjacent pages. */
+#reader.hide-verse-marks :is(.medallion,.ayah-mark,.ayah-mark-ornament){visibility:hidden;pointer-events:none}
 main .medallion path[fill="#000000"],main .medallion path[fill="#040000"]{fill:#10291f!important}
 main .ayah-mark path{fill:var(--ink)!important}
 main .ayah-mark-ornament path{fill:var(--accent)!important}

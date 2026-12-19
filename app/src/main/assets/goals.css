@@ -59,7 +59,7 @@
 .today-card .goal-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .today-card .goal-head h3{margin:10px 0}
 .today-card button{border:0;background:transparent;color:var(--accent);padding:4px}
-.today-card :is(.goal-line,.goal-ayah){margin-block:9px;min-width:0;touch-action:pan-y}
+.today-card .goal-line{margin-block:9px;min-width:0;touch-action:pan-y}
 .today-card .goal-open{
   display:grid;grid-template-columns:40px minmax(0,1fr) 24px;grid-template-rows:auto auto 5px;
   width:100%;padding:8px 0 0;overflow:hidden;gap:2px 7px;align-items:center;
@@ -72,7 +72,7 @@
 .today-card .goal-detail{grid-column:2;grid-row:2;color:var(--pearl);font-size:.81rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.65;padding-bottom:5px}
 .today-card progress{grid-column:1/-1;grid-row:3;height:5px;width:100%;min-width:0;align-self:end}
 .today-card [data-status=done] .goal-icon{color:#063c32;background:#a8efd0}
-.today-card .goal-ayah .goal-icon,.today-card .goal-manzil .goal-icon{font-size:1.3rem}
+.today-card .goal-manzil .goal-icon{font-size:1.3rem}
 .today-card .goal-actions:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;padding-block-end:8px}
 .today-card .goal-actions button{flex:1 1 5em;font-size:.9rem;text-wrap:balance}
 .today-card .goal-line{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center}

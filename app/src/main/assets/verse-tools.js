@@ -632,7 +632,7 @@
       startRange(allKeys.slice(a,b+1));
     },box,"primary");
   }
-  function startRange(keys,paused=false,breaks=[]){
+  function startRange(keys,paused=false,breaks=[],bookmark=null){
     if(listener!=="idle" || document.hidden || !panel.hidden || !keys.length || window.exam?.capturing())return;
     const [source,label,,chapter]=voiceById.get(state.reciter);
     let queue=keys,transitions=breaks;
@@ -659,9 +659,11 @@
       }
     }
     stop();dismiss();
-    const p=play={keys:queue,key:queue[0],chapter,source,breaks:transitions,kind:paused?"paused":"loading"};
+    const resume=chapter?null:bookmark;
+    const index=resume?.index||0;
+    const p=play={keys:queue,key:queue[index],index,chapter,source,breaks:transitions,kind:paused?"paused":"loading"};
     stopButton.hidden=false;
-    p.request=native("play",{source,label,key:p.key,keys:queue,breaks:transitions,paused,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
+    p.request=native("play",{source,label,key:p.key,keys:queue,breaks:transitions,paused,...resume,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
   }
   function receive(p,kind,text){
     if(play!==p)return;

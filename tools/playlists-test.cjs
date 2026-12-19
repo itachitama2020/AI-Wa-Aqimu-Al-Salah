@@ -14,6 +14,8 @@ module.exports=async reader=>{
    window.Host={
     initial:()=>sessionStorage.getItem("saved")||"{}",
     save:data=>{sessionStorage.setItem("saved",data);return true;},
+    playlistPosition:uid=>sessionStorage.getItem(uid)||"",
+    forgetPlaylist:uid=>sessionStorage.removeItem(uid),
     verseAction:(action,data)=>{if(action==="play")plays.push(JSON.parse(data));}
    };
   });
@@ -75,11 +77,37 @@ module.exports=async reader=>{
   await tap("#playlists");
   assert.deepEqual(await page.locator(".pl-summary strong").allTextContents(),["المعوذتان","مراجعة المساء"]);
   assert.deepEqual((await lists())[1].items,mixed);
+  // Simulate the native service's persisted stop results for two lists.
+  const points=[];
+  for(const [i,index,offset] of [[0,3,1550],[1,12,4210]]){
+    await page.locator(".pl-play").nth(i).tap();
+    points.push(await page.evaluate(({index,offset})=>{
+      const {uid,keys,source}=plays.at(-1);
+      sessionStorage.setItem(uid,JSON.stringify({index,key:keys[index],offset,source}));
+      return uid;
+    },{index,offset}));
+    await page.reload();
+    await tap("#playlists");
+  }
+  assert.notEqual(points[0],points[1]);
+  for(const [i,index,offset] of [[0,3,1550],[1,12,4210],[0,0,0],[1,12,4210]]){
+    await page.locator(".pl-play").nth(i).tap();
+    await tap(offset?".pl-resume":".pl-restart");
+    const request=await page.evaluate(()=>plays.at(-1));
+    assert.equal(request.uid,points[i]);
+    assert.equal(request.index,index);
+    assert.equal(request.key,request.keys[index]);
+    assert.equal(request.offset,offset);
+    await page.reload();
+    await tap("#playlists");
+  }
   await tap('[aria-label="خيارات المعوذتان"]');
   page.once("dialog",dialog=>dialog.accept());
   await tap(".pl-remove");
   assert.equal((await lists()).length,1);
+  assert.equal(await page.evaluate(uid=>sessionStorage.getItem(uid),points[0]),null);
   await tap(".pl-play");
+  await tap(".pl-restart");
   const requests=await page.evaluate(()=>plays);
   assert.equal(requests.length,1);
   assert.equal(requests[0].source,"afasy");

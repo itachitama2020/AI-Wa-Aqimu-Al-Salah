@@ -17,10 +17,13 @@ fun main() = runBlocking {
         val sources = mapOf("afasy" to "Alafasy_64kbps", "husary" to "Husary_64kbps", "salama" to "Yaser_Salamah_128kbps")
         check(RecitationFiles.ids.containsAll(sources.keys))
         check(RecitationFiles.jobs.size == RecitationFiles.ids.size)
-        check(RecitationFiles.jobs[824] == "salama" && RecitationFiles.jobs[833] == "hadr")
-        check(originals.playback("hadr","97:1") == "https://archive.org/download/002_xxxx20220624/097.mp3")
-        check(originals.playback("california","33:1").endsWith("033%20AL%20A7ZAB.mp3"))
-        check(runCatching { originals.playback("hadr","97:2") }.isFailure)
+        check(RecitationFiles.jobs[824] == "salama" && 833 !in RecitationFiles.jobs)
+        check(voiceIndex.size == 23 && voiceIndex.values.none { it.chapter && !it.timed })
+        for (id in listOf("hadr","california","m4")) {
+            check(id !in RecitationFiles.ids && runCatching { originals.playback(id,"1:1") }.isFailure)
+        }
+        check(File(manifests, "amaher.tsv").useLines { it.first() } == "001001\t90341\tb3b5c0d3875d9a24eb3c5441cb0727b5")
+        check(File(manifests, "ashuraim.tsv").useLines { it.first() } == "001001\t44870\t4c76edc2d85f4cedb5272abb1aebfca4")
         val webCatalog = File("app/src/main/assets/downloads.js").readText().substringBefore("const voiceById")
         val keys = File(manifests, "afasy.tsv").readLines().map { it.substringBefore('\t') }
         for ((id, voice) in voiceIndex) {
@@ -34,7 +37,7 @@ fun main() = runBlocking {
             }
         }
         val timing = File(manifests, "m152.idx").readBytes()
-        check(voiceIndex.getValue("m152").timed && !voiceIndex.getValue("hadr").timed)
+        check(voiceIndex.getValue("m152").timed)
         val order = keys.map { it.take(3).toInt().toString()+":"+it.takeLast(3).toInt() }
         var previous=0
         for ((index,key) in order.withIndex()) {

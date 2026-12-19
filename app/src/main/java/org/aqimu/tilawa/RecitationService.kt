@@ -38,6 +38,8 @@ class RecitationService : Service() {
                 }
             }
         })
+        var uid = data.optString("uid").takeIf { segmented && !chapter && playlistId.matches(it) }
+        var offset = 0L
         val credited = mutableSetOf<String>()
         var speed = 1f
         var delay = 0
@@ -60,6 +62,10 @@ class RecitationService : Service() {
             val pattern = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
             require(queue.keys.all { pattern.matches(it) && (!chapter || it.endsWith(":1")) })
             configure(data)
+            if (uid != null) {
+                require(queue.move(data.optInt("index",0)) && queue.key == data.getString("key"))
+                offset = data.optLong("offset",0L).coerceIn(0L,Int.MAX_VALUE.toLong())
+            }
         }
         fun settings(): JSONObject = JSONObject().put("each",queue.each).put("count",queue.count)
             .put("delay",delay).put("speed",speed.toDouble()).put("offlineOnly",offlineOnly)
@@ -76,6 +82,16 @@ class RecitationService : Service() {
     companion object {
         private const val CHANNEL = "recitation"
         private const val NOTE = 81
+        private val playlistId = Regex("[0-9a-f]{32}")
+        private fun positions(c: Context) = c.getSharedPreferences("playlist_positions", Context.MODE_PRIVATE)
+        internal fun playlistPosition(c: Context, uid: String): String =
+            if (playlistId.matches(uid)) positions(c).getString(uid,"").orEmpty() else ""
+        internal fun forgetPlaylist(c: Context, uid: String) {
+            if (!playlistId.matches(uid)) return
+            pending?.takeIf { it.uid == uid }?.uid = null
+            service?.current?.takeIf { it.uid == uid }?.uid = null
+            positions(c).edit().remove(uid).apply()
+        }
         private var bridge: WeakReference<VerseTools>? = null
         private var service: RecitationService? = null
         private var pending: Playlist? = null
@@ -105,9 +121,13 @@ class RecitationService : Service() {
             val p = pending
             if (p == null) service?.command(action,data)
             else when(action) {
-                "configure" -> p.configure(data)
+                "configure" -> {
+                    val old = p.source
+                    p.configure(data)
+                    if (old != p.source) p.offset = 0L
+                }
                 "pause", "resume" -> { p.paused = action == "pause"; p.kind = if (p.paused) "paused" else "loading" }
-                "next", "previous" -> p.queue.move(if (action=="next") 1 else -1)
+                "next", "previous" -> if (p.queue.move(if (action=="next") 1 else -1)) p.offset = 0L
             }
         }
     }
@@ -176,6 +196,7 @@ class RecitationService : Service() {
             position = pos.coerceIn(0,duration)
             positionAt = SystemClock.elapsedRealtime()
             val at = position
+            current?.let { remember(it, at) }
             withPlayer { it.seekTo(at, MediaPlayer.SEEK_CLOSEST) }
             publish()
         }
@@ -271,12 +292,18 @@ class RecitationService : Service() {
                 }
             }
             "stop" -> finish("stopped")
-            "next","previous" -> if (p.queue.move(if (action == "next") 1 else -1)) prepare()
+            "next","previous" -> if (p.queue.move(if (action == "next") 1 else -1)) {
+                p.offset = 0L
+                prepare()
+            }
             "configure" -> if (data != null) {
                 val old = p.source
                 val before = p.speed
                 p.configure(data)
-                if (old != p.source) prepare(waitMs = spacing.remaining(SystemClock.uptimeMillis()))
+                if (old != p.source) {
+                    p.offset = 0L
+                    prepare(waitMs = spacing.remaining(SystemClock.uptimeMillis()))
+                }
                 else if (before != p.speed && ready && !p.paused) startMedia()
             }
 
@@ -288,14 +315,16 @@ class RecitationService : Service() {
         if (!transient) abandon()
         if (p.paused) return
         resumeOnGain = transient
+        position = estimatedPosition(p)
         p.paused = true
+        remember(p, position)
         if (spacing.pending) {
             main.removeCallbacks(gap)
             spacing.freeze(SystemClock.uptimeMillis())
         } else if (ready) withPlayer { m ->
             m.pause()
             val at = m.currentPosition.toLong()
-            onCurrent(m) { position = at; if (p.paused) publish() }
+            onCurrent(m) { position = at; if (p.paused) { remember(p, at); publish() } }
         }
         releaseWake()
         publish()
@@ -314,7 +343,22 @@ class RecitationService : Service() {
             }
     }
 
+    // Queue index identifies the exact item even when a verse is repeated.
+    // The service, not the WebView, owns headset/notification stops as well.
+    private fun estimatedPosition(p: Playlist): Long {
+        if (!ready) return p.offset
+        if (p.paused || spacing.pending || positionAt == 0L) return position
+        val delta = ((SystemClock.elapsedRealtime() - positionAt) * p.speed).toLong()
+        return (position + delta).coerceAtMost(if (duration > 0) duration else Long.MAX_VALUE)
+    }
+    private fun remember(p: Playlist, ms: Long) {
+        val uid = p.uid ?: return
+        val saved = JSONObject().put("index", p.queue.index).put("key", p.queue.key)
+            .put("source", p.source).put("offset", ms.coerceAtLeast(0L))
+        positions(this).edit().putString(uid, saved.toString()).apply()
+    }
     private fun clearMedia() {
+        positionAt = 0L
         token = null
         ready = false
         position = 0L
@@ -351,6 +395,7 @@ class RecitationService : Service() {
     private fun prepare(announce:Boolean = true, waitMs: Long = 0L) {
         val p = current ?: return
         clearMedia()
+        remember(p, p.offset)
         scheduleGap(waitMs)
         if (announce) publish()
         if (p.paused) return
@@ -364,6 +409,7 @@ class RecitationService : Service() {
         val timed = voiceIndex.getValue(source).timed
         val at = p.queue.index
         val keys = p.queue.keys
+        val offset = p.offset
         fun openMedia(path: String, clip: ByteArray?) {
             if (owner !== token) return
             try {
@@ -378,12 +424,22 @@ class RecitationService : Service() {
                 media.setWakeMode(applicationContext,PowerManager.PARTIAL_WAKE_LOCK)
                 media.setOnPreparedListener { m ->
                     val length = runCatching { m.duration.toLong() }.getOrDefault(-1L)
-                    onCurrent(m) {
+                    fun prepared(atMs: Long) = onCurrent(m) {
                         main.removeCallbacks(timeout)
                         duration = length
+                        position = atMs
+                        p.offset = 0L
                         ready = true
                         if (!p.paused) startMedia() else publish()
                     }
+                    if (offset > 0 && (length <= 0 || offset < length)) {
+                        m.setOnSeekCompleteListener {
+                            it.setOnSeekCompleteListener(null)
+                            prepared(offset)
+                        }
+                        try { m.seekTo(offset, MediaPlayer.SEEK_CLOSEST) }
+                        catch (_: Exception) { onCurrent(m) { finish("failed") } }
+                    } else prepared(0L)
                 }
                 media.setOnCompletionListener { m -> onCurrent(m) { complete() } }
                 media.setOnErrorListener { m,_,_ -> onCurrent(m) { finish("failed") }; true }
@@ -509,6 +565,28 @@ class RecitationService : Service() {
 
     private fun finish(kind:String, value:String = "") {
         val p = current ?: return
+        p.uid?.let { uid ->
+            if (kind == "ended") positions(this).edit().remove(uid).apply()
+            else {
+                // Store a synchronous fallback for immediate reopen. The audio
+                // looper then corrects for buffering before clearMedia releases it.
+                remember(p, estimatedPosition(p))
+                if (kind == "stopped" && ready && !p.paused && !spacing.pending) {
+                    val saved = playlistPosition(this, uid)
+                    val owner = token
+                    audio.post {
+                        val m = player
+                        if (m != null && owner === playerToken) {
+                            val actual = runCatching { m.currentPosition.toLong() }.getOrNull()
+                            if (actual != null && actual >= 0L) main.post {
+                                if (pending?.uid != uid && service?.current?.uid != uid &&
+                                    playlistPosition(this, uid) == saved) remember(p, actual)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         current = null
         if (service === this) service = null
         clearMedia()

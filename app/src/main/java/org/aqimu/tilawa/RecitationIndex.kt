@@ -96,4 +96,4 @@ internal val voiceIndex = mapOf(
     "saleh" to Voice(841, true, ""),
     "makkah1425" to Voice(842, true, ""),
     "makkah1440" to Voice(843, true, ""),
-)
+).filterValues { !it.chapter || it.timed } // Reserve legacy IDs and files without scheduling untimed recordings.

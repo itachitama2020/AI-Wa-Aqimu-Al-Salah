@@ -93,7 +93,7 @@ const recitationSources=[
   ["m92","ياسر الدوسري · مرتل","",true,"MP3Quran"],
   ["m152","ياسر سلامة · مرتل","",false,"MP3Quran",true],
   ["m14","ياسين الجزائري · ورش","",true,"MP3Quran"],
-];
+].filter(row=>!row[3]); // Shared by streaming, playlists, downloads and selection restore.
 // [stable id, display name, approximate download size, whole chapter, provider]
 const voiceById=new Map(recitationSources.map(row=>[row[0],row]));
 function matchesVoice(name,query){

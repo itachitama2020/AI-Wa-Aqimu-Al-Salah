@@ -46,7 +46,7 @@ function classicEdition(id){return id==="classic"||id==="classic-color";}
 const host = window.Host;
 const defaults = () => ({
   ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
-  sessionCue:"vibrate", replayMask:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
+  sessionCue:"vibrate", replayMask:false, hideVerseMarks:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"afasy",
   selection: null, marks: [], notes: {}, lists: {}, playlists: [], errors: [], tested: {}, khatma: [],
   readingSeconds: 0, listeningSeconds: 0
@@ -74,6 +74,7 @@ function normalize(input) {
     result.silenceSeconds=input.silenceSeconds;
   result.awake=input.awake===true;
   result.replayMask=input.replayMask===true;
+  result.hideVerseMarks=input.hideVerseMarks===true;
   if(input.sessionCue==="sound")result.sessionCue="sound";
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
@@ -272,7 +273,7 @@ function applyBackup(value) {
   stateReadable = true;
   state = normalize(restored);
   pausedSession=null;
-  window.sessionControls.update(listener,false,false);
+  window.sessionControls.update(stopIntent?"stopping":listener,false,false,stopIntent==="pause");
   current = null;
   clearLiveErrors();
   resetWords(state.selection || pageMap()[state.page][0]); setTimeout(()=>cleanActivity(true),0); closeScreen();
@@ -480,6 +481,7 @@ function refreshLabels() {
   document.body.dataset.ui = state.ui;
   reader.dataset.theme = state.theme;
   reader.dataset.masked=String(isHidden());
+  reader.classList.toggle("hide-verse-marks",state.hideVerseMarks && isHidden());
   get("position").textContent = Quran.chapters[chapter].split(" ").slice(1).join(" ") || Quran.chapters[chapter];
   get("position").dataset.chapter=chapter;
   get("position").setAttribute("aria-label",Quran.chapters[chapter]);
@@ -891,7 +893,7 @@ function showMenu(){
   openPanel("القائمة الرئيسية",null,true);
   todayCard();
   const list=element("div"); list.className="stack menu-links"; body.append(list);
-  for(const [name,action] of [["اختبار الحفظ ومجموعاتي",()=>showReviewGroups(showMenu)],["الخطط والختمات",showPlans],
+  for(const [name,action] of [["الخطط والختمات",showPlans],
     ["سجل القراءة",showHistory],["التسجيلات الصوتية",showRecordings],["الإحصائيات والإنجازات",showActivity],
     ["متتبع الأخطاء",()=>showErrors()],["آيات الصفحة",showPageVerses],["تقدّم المصحف",showStats]]) button(name,action,list,"entry");
 }

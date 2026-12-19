@@ -95,7 +95,7 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                 }
                 "review" -> review(value)
                 "sessionCue" -> choice(value, setOf("vibrate", "sound"))
-                "awake", "spacing", "silenceConfigured", "replayMask" -> value as? Boolean
+                "awake", "spacing", "silenceConfigured", "replayMask", "hideVerseMarks" -> value as? Boolean
                 "weight" -> choice(value, setOf("original", "medium", "bold", "heavy"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)
@@ -159,7 +159,10 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             if (remaining < 0) return null
             items.put(JSONObject().put("kind", kind).put("first", first).put("last", last))
         }
-        return JSONObject().put("name", name).put("items", items)
+        return JSONObject().put("name", name).put("items", items).also { result ->
+            val uid = source.opt("uid") as? String
+            if (uid != null && uid.matches(Regex("[0-9a-f]{32}"))) result.put("uid", uid)
+        }
     }
 
     // Keep only ten summaries even when importing a large legacy archive.

@@ -19,7 +19,18 @@ module.exports=async page=>{
   const color=t=>reader.querySelector('[data-token="'+t+'"]')?.dataset.feedback;
   for(const edition of ["color","mono","print","classic","classic-color"]){
    state.edition=edition;state.hide=true;state.replayMask=false;
-   jump(48);await at(48);get("mic").click();
+   jump(48);await at(48);
+   const mark=reader.querySelector(".medallion,.ayah-mark");
+   check(mark && getComputedStyle(mark).visibility==="visible","default visible marks "+edition);
+   const bounds=mark.getBoundingClientRect();
+   showRecitationSettings();get("hideVerseMarks").click();closeScreen();
+   check(getComputedStyle(mark).visibility==="hidden" && normalize(state).hideVerseMarks,"masked marks "+edition);
+   get("hide").click();
+   check(getComputedStyle(mark).visibility==="visible" && bounds.width===mark.getBoundingClientRect().width,"restore unchanged marks "+edition);
+   get("hide").click();
+   showRecitationSettings();get("hideVerseMarks").click();closeScreen();
+   check(getComputedStyle(mark).visibility==="visible","independent marks setting "+edition);
+   get("mic").click();
    const last=wordCount("2:282");
    speak("2:282",last-1);speak("2:282",last);
    check(state.page===49 && state.selection==="2:283" && !visited.has(49),"turn without credit");

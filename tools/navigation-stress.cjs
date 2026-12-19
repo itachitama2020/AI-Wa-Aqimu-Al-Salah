@@ -36,8 +36,8 @@ module.exports=async page=>{
       const back=click("backPanel"),close=click("closePanel");
       const routes=[
         ["menu",click("index"),main],["close",close],
-        ["menu",click("index"),main],["plans",()=>body.querySelectorAll(".menu-links button")[1].click(),"الخطط والختمات"],
-        ["backMenu",closeOpenPanel,main],["history",()=>body.querySelectorAll(".menu-links button")[2].click(),"سجل القراءة"],
+        ["menu",click("index"),main],["plans",()=>body.querySelectorAll(".menu-links button")[0].click(),"الخطط والختمات"],
+        ["backMenu",closeOpenPanel,main],["history",()=>body.querySelectorAll(".menu-links button")[1].click(),"سجل القراءة"],
         ["backMenu",back,main],["close",close],["settings",click("settings"),settings],
         ["share",()=>[...body.querySelectorAll("nav button")].find(b=>b.textContent==="مشاركة التطبيق").click(),"مشاركة التطبيق"],
         ["backSettings",back,settings],["close",closeOpenPanel],["marks",click("savedVerses"),marks],

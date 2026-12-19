@@ -14,9 +14,9 @@ module.exports=async function reviewGoals(page){
      body.querySelector(".goal-suggestions button").click();check(fits(),"editor");
      tap("حفظ");const p=state.activity.plans[0];check(p.days===32 && p.repeat,"preset");
      check(fits(),"menu");
-     const ayah=body.querySelector(".goal-ayah .goal-open");
-     check(ayah && !body.querySelector(".goal-more"),"separate daily ayah");
-     ayah.click();check(state.selection===ayah.dataset.verse && state.page===pageFor(state.selection),"daily verse exact");
+     check(!body.querySelector(".goal-ayah") && !body.textContent.includes("آية اليوم"),"no daily verse");
+     check(!body.textContent.includes("اختبار الحفظ") && body.querySelector(".goal-add"),"add plan without duplicate exam");
+     tap("الحفظ");check(get("panelTitle").textContent==="تقدّم الحفظ","memory tab shows progress");
      showMenu();tap("عرض الكل");check(!body.querySelector(".goal-ayah"),"goals only");
      body.querySelector(".goal-view").click();check(fits(),"details");
      const hero=body.querySelector(".goal-overview");

@@ -87,7 +87,7 @@ async function exercise({quick,seed,legacy}){
   const nested=typeof settingsLinks==="function";
   if(sections)services.unshift("لون الورق",nested?"القراءات والمصاحف":"القراءة والمصحف","التسميع");
   if(!nested && typeof showDownloads==="function")services.push("تحميل الأصوات","تحميل طبعات المصحف");
-  const links=[test,"الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
+  const links=["الخطط والختمات","سجل القراءة","التسجيلات الصوتية","الإحصائيات والإنجازات","متتبع الأخطاء","آيات الصفحة "+arabic(state.page),"تقدّم القراءة والحفظ"];
   const rounds=quick?Math.max(8,services.length):500;
   const updateActions=()=>{
     const action=body.querySelector(".download-action"),prior=Host.checks;
@@ -124,14 +124,19 @@ async function exercise({quick,seed,legacy}){
         add("settings");
       }else{
         press("index",menu,"menu");
-        const j=i<links.length?i:i%2?0:next(links.length);
-        press(body.querySelectorAll(".menu-links button")[j],links[j],"menu-"+j);
-        if(j===0)add("exam");
+        const j=i<links.length?i:next(links.length);
+        const entries=body.querySelectorAll(".menu-links button");
+        press(entries[j+(entries.length===links.length+1?1:0)],links[j],"menu-"+j);
         back(menu);
         add("menu");
       }
       press("closePanel",null,"close");
       add("openClose");
+      if(!isSettings && i%2===0){
+        press("review",test,"exam");
+        press("closePanel",null,"close");
+        add("exam");
+      }
     }
     if(i%10===0)await yieldToFrame();
     if(!quick && [99,199,349,499].includes(i))memory["round"+(i+1)]=await sampleMemory();

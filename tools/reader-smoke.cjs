@@ -221,19 +221,18 @@ const server=createServer(async (req,res)=>{
    check(document.querySelector(".audio-scope"),"one verse chooses scope");
    click(".voice-choice");
    const find=document.querySelector('.voice-picker input[type=search]');
-   find.value="حدر";find.dispatchEvent(new Event("input"));
-   check(!document.querySelector('[data-source=hadr]').hidden && state.reciter!=="hadr","search without implicit choice");
-   click(".voice-list [data-source=hadr]");
-   check(state.reciter==="hadr" && latest.reciter==="hadr" && normalize(latest).reciter==="hadr","remember hadr");
+   find.value="سلامة";find.dispatchEvent(new Event("input"));
+   check(recitationSources.length===23 && recitationSources.every(row=>!row[3]),"only verse-aligned audio");
+   check(!document.querySelector('[data-source=hadr]') && normalize({reciter:"hadr"}).reciter==="afasy","untimed reader migration");
+   check(!document.querySelector('[data-source=m152]').hidden && state.reciter!=="m152","search without implicit choice");
+   click(".voice-list [data-source=m152]");
+   check(state.reciter==="m152" && latest.reciter==="m152" && normalize(latest).reciter==="m152","remember timed Salama");
    click('[data-range=verse]');
-   check(document.querySelector(".audio-message") && !calls.some(c=>c.source==="hadr"),"never expand untimed audio silently");
-   click(".audio-whole");
-   check(!reader.querySelector(".selection-bands"),"untimed audio cannot highlight a verse");
    await Promise.resolve();
-   check(calls.filter(c=>c.action==="play" && c.source==="hadr").map(c=>c.key).join()==="1:1","one track per chapter");
+   check(calls.filter(c=>c.action==="play" && c.source==="m152").map(c=>c.key).join()==="1:1","timed verse playback");
    verseUI.open("1:3",140,250);tool("تشغيل وتكرار");
    click(".voice-choice");
-   check(document.querySelector('.voice-list [data-source=hadr]').getAttribute("aria-pressed")==="true" && normalize({reciter:"unknown"}).reciter==="afasy","restore audio selection");
+   check(document.querySelector('.voice-list [data-source=m152]').getAttribute("aria-pressed")==="true" && normalize({reciter:"unknown"}).reciter==="afasy","restore audio selection");
    click(".voice-list [data-source=salama]");
    check(!document.querySelector('[data-setting=each] button:last-of-type').disabled,"verse controls restored");
    verseUI.dismiss();
@@ -418,7 +417,21 @@ const server=createServer(async (req,res)=>{
    const finish=Host.finishListening,begin=Host.start;
    let stops=0;
    Host.checkListening=()=>{};
-   Host.finishListening=()=>{stops++;listenState("stopping");};
+   function finalMic(){
+     const mic=get("mic"),group=get("sessionButtons");
+     return !mic.hidden && mic.disabled && !mic.matches(".running,.resume,[aria-busy=true]") &&
+       get("endRecitation").hidden && get("pauseRecitation").hidden &&
+       !group.parentElement.classList.contains("two-actions") && group.getAttribute("aria-busy")==="true";
+   }
+   function pauseMic(){
+     const mic=get("mic"),end=get("endRecitation"),group=get("sessionButtons");
+     return !mic.hidden && mic.disabled && mic.matches(".resume:not(.running)") &&
+       getComputedStyle(mic,"::after").display==="block" && !end.hidden && end.disabled &&
+       get("pauseRecitation").hidden && !group.querySelector('[aria-busy="true"]') &&
+       group.getAttribute("aria-busy")==="true";
+   }
+   let beforeAck=true;
+   Host.finishListening=(_,pause)=>{stops++;beforeAck=beforeAck&&(pause?pauseMic():finalMic());listenState("stopping");};
    function ring(btn,before){
      const box=btn.getBoundingClientRect(),css=getComputedStyle(btn,"::before");
      check(box.x===before.x && box.y===before.y && box.width===before.width && box.height===before.height,"busy moved "+btn.id);
@@ -430,16 +443,17 @@ const server=createServer(async (req,res)=>{
      Host.start=()=>{if(i%2)listenState("active");};
      start("112:1");
      const ticket=stopTicket,priorOwner=listenerOwner;
-     const pausing=i%4===3 && !get("pauseRecitation").hidden;
+     const pausing=i%4===3;
      const target=get(i%2?(pausing?"pauseRecitation":"endRecitation"):"mic");
      const before=target.getBoundingClientRect();
      if(i<4&&i%2===0)ring(target,before);
-     window.stopRecitation(pausing);
-     if(i<4)ring(target,before);
+     if(pausing)target.click();else window.stopRecitation(false);
+     if(pausing)check(beforeAck && pauseMic(),"immediate resume "+i);
+     else check(beforeAck && finalMic(),"immediate microphone before and after stop acknowledgment "+i);
      for(let j=0;j<5;j++){get("mic").click();window.stopRecitation(false);start("112:1");}
      check(stops===i+1 && get("mic").disabled,"stop flood "+i);
      listenState("active");
-     check(listener==="stopping","late activation");
+     check(listener==="stopping" && (pausing ? pauseMic() : finalMic()),"late activation");
      window.reconcileListening(ticket,"idle");
      check(!get("sessionButtons").querySelector('[aria-busy="true"]'),"stale spinner");
      check(listener==="idle"&&!activePassage&&!get("mic").hidden&&!get("mic").disabled&&!get("mic").classList.contains("running"),"mic reset "+i);
@@ -456,7 +470,7 @@ const server=createServer(async (req,res)=>{
    check(listener==="loading" && !get("endRecitation").hidden && get("pauseRecitation").hidden,"cold microphone can stop before engine");
    get("endRecitation").click();
    window.nativeListening(listenerOwner,"capturing",false);
-   check(listener==="stopping","late capture cannot undo stop");
+   check(listener==="stopping" && finalMic(),"late capture cannot undo stop");
    listenState("idle");
    Host.start=begin;
    Host.finishListening=(id,pause)=>{check(id===listenerOwner && pause,"pause intent");listenState("stopping");listenState("idle");};
@@ -469,7 +483,15 @@ const server=createServer(async (req,res)=>{
    window.stopRecitation(false);
    Host.checkListening=ticket=>window.reconcileListening(ticket,"idle");
    Host.finishListening=()=>{}; // neither stopping nor idle delivered
+   start("112:1");
+   const stopPage=state.page;
+   get("endRecitation").click();
+   const icons=get("mic").querySelectorAll("svg");
+   check(finalMic() && state.page===stopPage && icons[0].getBoundingClientRect().width>0 &&
+     getComputedStyle(icons[0]).visibility==="visible" && getComputedStyle(icons[1]).display==="none","instant mic without native callback");
+   window.reconcileListening(stopTicket,"idle");
    start("112:1");window.stopRecitation(true);
+   check(pauseMic(),"resume before lost acknowledgement");
    await new Promise(resolve=>setTimeout(resolve,1600));
    check(listener==="idle"&&pausedSession&&!get("mic").disabled&&!stopProbe,"native idle probe");
    get("endRecitation").click();
@@ -563,7 +585,7 @@ const server=createServer(async (req,res)=>{
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
  services[1].click();
  body.querySelectorAll(".settings-services button")[1].click();
- check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size>=90 && body.textContent.includes("الحدر الطبيعي"),"reciter catalog");
+ check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size===23 && !body.textContent.includes("الحدر الطبيعي") && body.querySelector("[data-source=m152]"),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
  closeOpenPanel();
