@@ -150,6 +150,24 @@ module.exports=async function reviewGoals(page){
     state.activity={active:plan.id,plans:[{...plan,noVoice:false,autoCycle:true}],history:[],totals:{}};
     logVoice([1,2],[1,2],true);
     check(!active().done.length && active().cycles?.length===1,"restart");
+    const timed={...plan,noVoice:false,duration:7,startDay:"2025-01-01",until:"2025-01-07"};
+    state.activity={active:plan.id,plans:[timed],history:[],totals:{}};
+    logVoice([1],[1],true);
+    check(active().done.length===1 && !active().cycles,"premature reset");
+    logVoice([2],[2],true);
+    const historySize=state.activity.history.length;
+    showMenu();body.querySelector(".goal-open").click();
+    check(panel.hidden && state.page===1 && !active().done.length && active().cycles?.length===1,"one tap new cycle");
+    check(active().until>"2025-01-07" && state.activity.history.length===historySize,"retain history and renew end date");
+    showPlans();body.querySelector(".goal-view").click();
+    body.querySelector(".goal-auto-restart").click();
+    check(active().autoCycle,"automatic switch");
+    closeScreen();logVoice([1,2],[1,2],true);
+    check(!active().done.length && active().cycles.length===2 && !active().readPages,"duration auto restart");
+    state.activity={active:plan.id,plans:[{...plan,to:1,ranges:"p1-1",autoCycle:true}],history:[],totals:{}};
+    pageMap()[1].forEach(creditListening);
+    pageMap()[1].forEach(creditListening);
+    check(active().cycles?.length===2 && !active().done.length,"same page listening twice");
   });
  }finally{
    await page.evaluate(()=>document.documentElement.style.removeProperty("font-size"));

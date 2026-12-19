@@ -266,6 +266,11 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                     for (key in goalFlags) {
                         if (item.has(key)) put(key, item.get(key) as Boolean)
                     }
+                    if (item.has("cycleStart")) {
+                        val stamp = item.getLong("cycleStart")
+                        require(stamp in 1L..253402300799999L)
+                        put("cycleStart", stamp)
+                    }
                     if (item.has("cycles")) {
                         val cycles = item.get("cycles") as JSONArray
                         require(cycles.length() <= 10)

@@ -107,6 +107,25 @@
     if(!value || value==="*")return "";
     try{return atob(value);}catch(_){return "";}
   }
+  function nextCycle(p){
+    const start=new Date();
+    const next={...p,done:[],startDay:day(start),cycleStart:start.getTime()};
+    delete next.partialUnits;delete next.readDay;delete next.readPages;
+    if(p.until){
+      const span=p.duration?p.duration-1:Math.max(0,dayNumber(p.until)-dayNumber(p.startDay||p.until));
+      start.setDate(start.getDate()+span);
+      next.until=day(start);
+    }
+    return next;
+  }
+  function restartGoal(id){
+    if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع قبل بدء دورة جديدة.");
+    const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
+    if(!p || p.repeat || portion(p).next!==null)return continuePlan(id);
+    const next=nextCycle(p);
+    if(!store({...a,plans:a.plans.map(q=>q.id===id?next:q),active:id}))return;
+    sharedPages.delete(id);audioPage=null;continuePlan(id);
+  }
   function record(entries, completed = null, projection = null, masks = null) {
     const a = data(), totals = projection ? null : {...a.totals};
     // Recording changes progress only. Keep inactive plans and reuse the
@@ -177,16 +196,22 @@
     }
     for(const summary of summarize(added))history.push(summary);
     history.sort(newest);
+    const restarted=[];
     for(const p of plans){
       if(p.repeat || !p.done.length || !touched.has(p.id))continue;
       const previous=a.plans.find(q=>q.id===p.id);
       if(p.done.length===previous.done.length || p.done.length!==bounds(p).order.length)continue;
       p.cycles=[...(p.cycles||[]),day(new Date(entries[0].date))].slice(-10);
       if(p.autoCycle){
-        p.done=[];delete p.partialUnits;sharedPages.delete(p.id);
+        plans[plans.indexOf(p)]=nextCycle(p);
+        restarted.push(p.id);
       }
     }
-    return store({...a, plans, totals, history,pastDays:archiveDays(a,cutoff)});
+    const saved=store({...a, plans, totals, history,pastDays:archiveDays(a,cutoff)});
+    if(saved)for(const id of restarted){
+      sharedPages.delete(id);if(a.active===id)audioPage=null;
+    }
+    return saved;
   }
   function trackedPage(a,page) {
     return a.plans.find(p=>p.id===a.active && !p.archived && (!p.manzil || p.startDay<=day(new Date())) &&
@@ -363,14 +388,16 @@
   function completedToday(a) {
     const byPlan = new Map(), midnight = new Date();
     const browsable=new Set(a.plans.filter(p=>p.browse).map(p=>p.id));
+    const renewed=new Map(a.plans.filter(p=>p.cycleStart && !p.repeat).map(p=>[p.id,{start:p.cycleStart,done:new Set(p.done)}]));
     const start = midnight.setHours(0,0,0,0);
     const end = midnight.setDate(midnight.getDate()+1);
     for (const e of a.history) {
       if (!e.plan || (e.mode === "browse" && !browsable.has(e.plan)) || !(e.date>=start && e.date<end)) continue;
       if (!byPlan.has(e.plan)) byPlan.set(e.plan,{pages:new Set(),minutes:0});
       const progress=byPlan.get(e.plan);
-      progress.minutes+=e.seconds?e.seconds/60:e.minutes||0;
-      if(!e.partial)for(let n=e.from;n<=e.to;n++)progress.pages.add(n);
+      const cycle=renewed.get(e.plan);
+      if(!cycle || e.date>cycle.start)progress.minutes+=e.seconds?e.seconds/60:e.minutes||0;
+      if(!e.partial)for(let n=e.from;n<=e.to;n++)if(!cycle || cycle.done.has(n))progress.pages.add(n);
     }
     for(const progress of byPlan.values()){
       progress.elapsed=progress.minutes;
@@ -656,22 +683,27 @@
     hero.append(element("p",dailyText(p,task)));
     const meter=rangeMeter(p,today);
     hero.append(meter,element("small",meter.getAttribute("aria-valuetext")));
-    if(task.next===null && !p.repeat && !p.autoCycle){
-      button("بدء ختمة جديدة",()=>{
-        const start=new Date();
-        const next={...p,done:[],startDay:day(start)};
-        delete next.partialUnits;delete next.readDay;delete next.readPages;
-        if(p.until){
-          const duration=p.duration?p.duration-1:Math.max(0,dayNumber(p.until)-dayNumber(p.startDay||p.until));
-          start.setDate(start.getDate()+duration);
-          next.until=day(start);
-        }
-        if(store({...a,plans:a.plans.map(q=>q.id===id?next:q),active:id})){
-          sharedPages.delete(id);audioPage=null;again();
-        }
-      },hero,"primary");
+    if(task.next===null && !p.repeat){
+      button("بدء دورة جديدة",()=>restartGoal(id),hero,"primary");
     }else button(task.next===null?"العودة للبداية":"بدء الجلسة",()=>continuePlan(id),hero,"primary");
     body.append(hero);
+    if(!p.repeat && !p.archived){
+      const label=element("label","إعادة الهدف تلقائيًا بعد إتمامه");
+      const toggle=element("input");
+      label.className="feedback-option";toggle.type="checkbox";toggle.className="goal-auto-restart";
+      toggle.checked=!!p.autoCycle;
+      toggle.onchange=()=>{
+        const current=data(),goal=current.plans.find(item=>item.id===id);
+        if(!goal)return;
+        const restart=toggle.checked && portion(goal).next===null;
+        const changed={...(restart?nextCycle(goal):goal),autoCycle:toggle.checked};
+        if(!store({...current,plans:current.plans.map(item=>item.id===id?changed:item)})){
+          toggle.checked=!!goal.autoCycle;return;
+        }
+        if(restart){sharedPages.delete(id);if(current.active===id)audioPage=null;again();}
+      };
+      label.append(toggle);body.append(label);
+    }
     if(!p.noManual)button("إضافة قراءة خارج التطبيق",()=>manual(id,again),row());
     if(task.pending.length && !p.dailyMinutes){
       title("الوِرد التالي");
@@ -835,7 +867,7 @@
         }
       }
     }
-    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+partial+"، "+summary+"، "+(total ? p.repeat?"العودة للبداية":"تفاصيل الإتمام" :
+    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+partial+"، "+summary+"، "+(total ? p.repeat?"العودة للبداية":"بدء دورة جديدة" :
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
@@ -860,7 +892,7 @@
     line.className="goal-line"; actions.className="goal-actions";
     wrap.append(line,actions); card.append(wrap);
     line.dataset.plan=p.id;
-    const open=button("",()=>line.dataset.complete==="true" && !p.repeat?details(p.id,showMenu):continuePlan(p.id),line,"goal-open");
+    const open=button("",()=>line.dataset.complete==="true" && !p.repeat?restartGoal(p.id):continuePlan(p.id),line,"goal-open");
     drawReading(line,open,p,allToday);
     open.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight");
     open.onkeydown=e=>{
@@ -1591,7 +1623,7 @@
       days.hidden=timing.value!=="days";
       browse.parentElement.hidden=listen.parentElement.hidden=memory.checked;
       strict.parentElement.hidden=amount.value==="repeat";
-      autoCycle.parentElement.hidden=["repeat","flex","duration"].includes(amount.value);
+      autoCycle.parentElement.hidden=amount.value==="repeat";
       preview();
     }
     const summary=element("p");summary.className="goal-summary";body.append(summary);
@@ -1645,6 +1677,7 @@
       if(!strict.parentElement.hidden && strict.checked)p.strict=true;
       if(!autoCycle.parentElement.hidden && autoCycle.checked)p.autoCycle=true;
       if(source.cycles)p.cycles=source.cycles;
+      if(source.cycleStart)p.cycleStart=source.cycleStart;
       if(!p.kind || p.kind.includes("|"))return {error:"أدخل نوعًا دون الرمز |."};
       if(!p.days && timing.value==="days")return {error:"حدد يومًا واحدًا على الأقل."};
       if(amount.value==="fixed" || ["s","j","h"].includes(amount.value)){
