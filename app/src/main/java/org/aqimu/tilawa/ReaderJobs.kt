@@ -62,8 +62,8 @@ class ReaderJobs : JobService() {
     companion object {
         private const val BACKUP = 811
         private const val UPDATE = 812
-        private const val REPO = "itachitama2020/Warattil-Al-Quran-AI"
-        private const val FILE = "Warattil-Al-Quran-AI.apk"
+        private const val REPO = "itachitama2020/Warattil-Quran-AI"
+        private const val FILE = "Warattil-Quran-AI.apk"
         private const val MIME = "application/vnd.android.package-archive"
         private const val ROOT = "https://github.com/$REPO/releases"
         private fun prefs(c: Context) = c.getSharedPreferences("services",0)
@@ -189,7 +189,7 @@ class ReaderJobs : JobService() {
                                     val source = File(a.applicationInfo.sourceDir)
                                     ApkShare.prepare(source, target)
                                 }
-                                share.setType(MIME).putExtra(Intent.EXTRA_STREAM,FileProvider.getUriForFile(a,a.packageName+".backup",apk,"وَرَتِّلِ الْقُرْآنَ AI.apk")).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                share.setType(MIME).putExtra(Intent.EXTRA_STREAM,FileProvider.getUriForFile(a,a.packageName+".backup",apk,FILE)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             if (visible() && a.hasWindowFocus())
                                 a.startActivity(Intent.createChooser(share,"مشاركة التطبيق"))
@@ -229,9 +229,9 @@ class ReaderJobs : JobService() {
                     say(if (key=="check") updateReason(e) else "تعذر إتمام العملية. تحقق من الاتصال والمساحة المتاحة.")
                 }
             }
-        internal fun unpack(raw: String): Release {
-            val json = JSONObject(raw)
-            require(json.optString("asset", FILE) == FILE)
+        internal fun unpack(raw: String): Release = readRelease(JSONObject(raw))
+        private fun readRelease(json: JSONObject, cleanup: Boolean = false): Release {
+            require(cleanup || json.optString("asset", FILE) == FILE)
             return release(json.getString("tag"), json.getLong("size"), json.getString("digest")).copy(pages=json.optString("pages"))
         }
         private fun release(tag: String, size: Long, digest: String): Release {
@@ -243,9 +243,10 @@ class ReaderJobs : JobService() {
         fun cleanupInstalled(c: Context) {
             val settings = prefs(c)
             val raw = settings.getString("ready", null)
-            val cached = raw?.let { runCatching { unpack(it) }.getOrNull() }
+            val metadata = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val cached = metadata?.let { runCatching { readRelease(it, cleanup = true) }.getOrNull() }
             // Cached releases before the version reset had no asset identity.
-            if (cached != null && (!JSONObject(raw!!).has("asset") || !newer(c, cached.tag))) {
+            if (cached != null && (metadata?.has("asset") != true || !newer(c, cached.tag))) {
                 val apk = target(c, cached)
                 if ((!apk.exists() || apk.delete()) && settings.getString("ready", null) == raw)
                     settings.edit().remove("ready").remove("offerInstall").apply()
