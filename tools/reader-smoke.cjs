@@ -301,9 +301,10 @@ const server=createServer(async (req,res)=>{
  await page.evaluate(async()=>{
  const check=(v,msg)=>{if(!v)throw Error(msg)};
  const wait=async()=>{for(let i=0;i<100;i++){if(reader.querySelector('[data-word-verse="112:1"]'))return;await new Promise(r=>setTimeout(r,30));}throw Error("page load")};
- const emit=e=>engineEvent(JSON.stringify(e));
+ const emit=e=>engineEvent(JSON.stringify({timeMs:e.voiceMs,...e}));
  const ref=(s,a,n)=>({surah:s,ayah:a,word:n});
- const pos=(s,a,n,other={})=>emit({type:"position",state:"locked",observed:[{word:ref(s,a,n),confidence:.47}],...other});
+ let spokenMs=0;
+ const pos=(s,a,n,other={})=>emit({type:"position",state:"locked",voiceMs:spokenMs+=800,observed:[{word:ref(s,a,n),confidence:.47}],...other});
  showReadingSettings();get('awake').click();check(state.awake,'saved light setting');closeScreen();check(window.awake,'screen on');showMenu();check(!window.awake,'menu off');closeScreen();refreshLabels();
  get('pronounce').click();get('hide').click();get("mic").click();
  check(args[4] && args[3],"free voice");
@@ -311,7 +312,7 @@ const server=createServer(async (req,res)=>{
  pos(112,1,2);await wait();check(state.page===604,"locate");
  const visible=()=>[...reader.querySelectorAll('[data-token]:not(.word-hidden)')].map(n=>n.dataset.token);
  check(visible().join()==="112:1:1,112:1:2" && !practiceWords.correct.has("112:1:1"),"prior words "+visible());
- pos(112,1,4);check(visible().length===2,"gap");
+ pos(112,1,4,{voiceMs:spokenMs+400,observed:[{word:ref(112,1,4),per:0}]});check(visible().length===2,"insufficient voiced gap");
  pos(112,1,3);pos(112,1,4);check(visible().length===4,"correct");
  const error={type:"checker",id:"test",location:ref(112,1,3),class:"omission"};
  emit({...error,state:"suspected"});emit({...error,state:"confirmed"});
@@ -321,9 +322,9 @@ const server=createServer(async (req,res)=>{
  state.colorReading=true;paint();check(missed.dataset.feedback!=="skip","independent switches");
  state.colorOmissions=true;paint();check(missed.dataset.feedback==="skip","enabled omission");
  state.colorReading=state.colorOmissions=false;paint();
- emit({type:"position",state:"locked",observed:[{word:ref(112,1,3),per:0}]});
+ emit({type:"position",state:"locked",voiceMs:spokenMs+=800,observed:[{word:ref(112,1,3),per:0}]});
  check(current.word===4 && visible().length===4 && !liveErrors.size && !state.errors.length,"single retry");
- pos(112,1,4);pos(112,2,2);pos(112,3,1,{observed:[{word:ref(112,3,1),per:0}]});
+ pos(112,1,4);spokenMs+=800;pos(112,2,2,{observed:[{word:ref(112,2,2),per:0}]});pos(112,3,1,{observed:[{word:ref(112,3,1),per:0}]});
  check(current.ayah===3 && current.word===1 && !practiceWords.correct.has("112:2:1"),"context");
  get("hint").click();pos(112,3,3);
  check(current.word===3 && !practiceWords.correct.has("112:3:2"),"hint resume");
@@ -349,7 +350,10 @@ const server=createServer(async (req,res)=>{
  for (const n of [3,4])pos(112,1,n,{observed:[{word:ref(112,1,n),confidence:.2,per:.1}]});
  check(current.ayah===3 && current.word===3,"repeated words rewound");
  pos(112,4,1);pos(112,4,2);
- check(current.ayah===4 && current.word===2 && !practiceWords.correct.has("112:3:4"),"weak consecutive position");
+ check(current.ayah===3 && current.word===3,"weak consecutive position must not skip");
+ pos(112,4,1,{observed:[{word:ref(112,4,1),per:0}]});
+ pos(112,4,2);
+ check(current.ayah===4 && current.word===2 && !practiceWords.correct.has("112:3:4"),"confirmed voiced continuation");
  showMenu();check(readerUnavailable() && !get("mic").checkVisibility(),"menu separation");
  showSettings();check(panel.offsetHeight===innerHeight && readerUnavailable(),"settings separation");
  showUpdates();closeOpenPanel();check(get("panelTitle").textContent==="الإعدادات","settings back");

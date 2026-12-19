@@ -91,6 +91,8 @@ function resetWords(key, restore = false) {
   const w = practiceWords;
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.voiceAt=0;
+  w.pace=[];
   w.next = w.first = (validKey(key) ? key : pageMap()[state.page][0]) + ":1";
   w.correct.clear();
   w.baseline.clear();
@@ -135,6 +137,7 @@ function beginWordTracking(free) {
   const anchor = tokenOf(current);
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.voiceAt=0;
   w.free = free;
   w.locating = free && !anchor && !w.through;
   w.resuming = !!anchor;
@@ -171,7 +174,7 @@ function alignWaqf(svg) {
   for (const group of candidates) {
     const key = group.dataset.wordVerse;
     const first = group.dataset.token === key + ":1";
-    const prefix = first && Quran.verses[key].startsWith("۞");
+    const prefix = first && Quran.verses[key].startsWith("Ã›Å¾");
     const paths = Array.from(group.querySelectorAll(':scope > path[transform]'));
     const advanced = paths.filter(path => path.transform.baseVal.getItem(0).matrix.e > 0);
     // An initial rub sign, or the joined groups at 37:130 and 40:77,
@@ -284,7 +287,7 @@ function mapWords(content, directory) {
   return page;
 }
 // Count a verse outside the visible SVG only on first use. The reference
-// has 1–128 words per verse. Never cache page-specific SVG geometry here.
+// has 1Ã¢â‚¬â€œ128 words per verse. Never cache page-specific SVG geometry here.
 let textWordCounts;
 function wordCount(key) {
   if (wordGroups.has(key)) return wordGroups.get(key).length + Number(key === "37:130" && wordGroups.get(key).length===3);
@@ -470,7 +473,7 @@ function hint() {
   const ref = refOf(token);
   const loading=reader.classList.contains("loading-page");
   if (!ref || (!loading && !wordGroups.has(keyFrom(ref))) || !pageMap()[state.page].includes(keyFrom(ref))) {
-    notice("لا توجد كلمة أخرى للتلميح هنا.");
+    notice("Ã™â€žÃ˜Â§ Ã˜ÂªÃ™Ë†Ã˜Â¬Ã˜Â¯ Ã™Æ’Ã™â€žÃ™â€¦Ã˜Â© Ã˜Â£Ã˜Â®Ã˜Â±Ã™â€° Ã™â€žÃ™â€žÃ˜ÂªÃ™â€žÃ™â€¦Ã™Å Ã˜Â­ Ã™â€¡Ã™â€ Ã˜Â§.");
     return;
   }
   if (!current) state.hintFrom ||= token;
@@ -481,7 +484,7 @@ function hint() {
   w.gap = null;
   if(!loading)paint();
   queueReaderSave();
-  get("hint").setAttribute("aria-label","تلميح الكلمة التالية");
+  get("hint").setAttribute("aria-label","Ã˜ÂªÃ™â€žÃ™â€¦Ã™Å Ã˜Â­ Ã˜Â§Ã™â€žÃ™Æ’Ã™â€žÃ™â€¦Ã˜Â© Ã˜Â§Ã™â€žÃ˜ÂªÃ˜Â§Ã™â€žÃ™Å Ã˜Â©");
 }
 function isOmission(kind) {
   return ["omission", "omitted_word", "skipped_passage"].includes(kind);
@@ -508,6 +511,44 @@ function resumeBoundary(w,anchor) {
   // positions printed together at 37:130 share a single visible boundary.
   if(joinedWord() && w.through==="37:130:3")return following("37:130:4");
   return w.through && w.through!==anchor ? following(w.through) : w.next;
+}
+// Only consider unobserved words before the first matched word. Count
+// evidence at that first endpoint so later speech cannot pay for a skip.
+function confirmReadingGap(w, event, previous, cursor, first, token) {
+  const time = event.timeMs, voice = event.voiceMs;
+  if (!Number.isFinite(time) || !Number.isFinite(voice) ||
+      !Number.isFinite(w.voiceAt) || time <= w.heardAt || voice <= w.voiceAt) return null;
+
+  const pending = previous?.pair && previous.expected === cursor ? previous : null;
+  if (pending && (time <= pending.time || voice <= pending.voice)) {
+    w.gap = pending;
+    return null;
+  }
+  const continuing = pending && following(pending.heard) === first;
+  const start = continuing ? pending.start : first;
+  let missing = 0;
+  for (let t = cursor; t !== start; t = following(t)) {
+    if (!t || ++missing > 3) return null;
+    const verse = t.slice(0,t.lastIndexOf(":"));
+    if (t.endsWith(":1") && orderOf(start) > orderOf(verse+":"+wordCount(verse))) return null;
+  }
+  const matches = continuing ? pending.matches.slice() : [];
+  for (let t = first; t; t = following(t)) {
+    matches.push(t);
+    if (t === token) break;
+  }
+  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
+  const duration = Math.max(180,Math.min(800,pace));
+  const needed = duration * (matches.length + missing) * 0.75;
+  if (voice - w.voiceAt < needed) {
+    w.voiceAt = voice;
+    return null;
+  }
+  if (matches.length < missing) {
+    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches};
+    return null;
+  }
+  return matches;
 }
 function engineEvent(raw) {
   const event = parse(raw);
@@ -657,7 +698,7 @@ function engineEvent(raw) {
           (token===following(opening) || (exactRun && spanStart===following(opening)));
         if(!explicit && !corroborated && !missedOpening && !w.hints.has(opening)){
           if(token!==opening)return;
-          if(w.next!==opening){
+          if(w.next!==opening && !(resumeAt && following(resumeAt)===opening && clear)){
             if(usable && !event.withdrawn?.length)w.gap={expected:w.next,heard:token};
             return;
           }
@@ -677,6 +718,7 @@ function engineEvent(raw) {
           // Repeating just the final gold word produces no blue cursor,
           // but it is still a replay for the next opening's evidence.
           if(token===anchor && w.heard===token && best.word.word===wordCount(key))w.replay=token;
+          w.voiceAt=event.voiceMs;
           w.heard=token;
           w.heardAt=timed?event.timeMs:null;
           if(typeof readingAdvanced==="function")readingAdvanced();
@@ -702,34 +744,19 @@ function engineEvent(raw) {
     const reaffirmed=stable && continuous && gap.heard===token && gap.start===spanStart &&
       Number.isFinite(gap.time) && Number.isFinite(event.timeMs) && event.timeMs>gap.time;
     const confirms=supportsPrevious || reaffirmed || (local && continuous && gap.heard===token && clear);
-    // A gap of two or more needs two adjacent words, regardless of its
-    // length. Anchor locality to the gold word, not the page being browsed.
+    // Direct matches and exact spans covering the expected word proceed
+    // immediately. A recovery must account for every uncovered word.
     let recovered=false;
-    if (cursor!==token && position>orderOf(cursor) && following(cursor)!==token) {
-      const first=confirms ? (gap.prior?.[0] || gap.heard) : completeSpan ? spanStart : token;
-      if(orderOf(first)>orderOf(cursor) && first!==following(cursor)){
-        if(confirms || !recognized || !local || !compatible || best.word.surah!==current.surah ||
-           (best.span && best.span.start.surah!==current.surah) ||
-           (event.relocated && relocatedTo!==token && relocatedTo!==first))return;
-        const pending=gap?.pair && gap.expected===w.next;
-        // Late audio must neither advance the marker nor displace a newer
-        // candidate. beginWordTracking resets both clocks on resume.
-        if(Number.isFinite(event.timeMs)){
-          if(Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
-          if(pending && Number.isFinite(gap.time) && event.timeMs<=gap.time){
-            w.gap=gap;
-            return;
-          }
-        }
-        const previous=pending && following(gap.heard)===first;
-        if(!completeSpan && !previous){
-          w.gap={pair:true,expected:w.next,heard:token,time:event.timeMs};
-          return;
-        }
-        // Only the confirmed words earn credit. Missing words are revealed
-        // by remember() and remain retryable, just like a single omission.
-        if(previous)steps.push(gap.heard);
-        cursor=first;
+    const confirmsExpected = supportsPrevious && gap.heard === cursor;
+    if (current && !earlier && !confirmsExpected && position > orderOf(cursor)) {
+      const start = completeSpan ? spanStart : token;
+      if (orderOf(start) > orderOf(cursor)) {
+        if (!recognized || !local || !compatible ||
+            (event.relocated && relocatedTo !== token && relocatedTo !== start)) return;
+        const matches = confirmReadingGap(w,event,gap,cursor,start,token);
+        if (!matches) return;
+        steps.push(...matches.slice(0,-1));
+        cursor=token;
         recovered=true;
       }
     }
@@ -815,6 +842,14 @@ function engineEvent(raw) {
     }
     clearReplayView();
     w.resuming=false;
+    if (direct && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
+      const elapsed=event.voiceMs-w.voiceAt;
+      if (elapsed>=100 && elapsed<=1200) {
+        w.pace.push(elapsed);
+        if (w.pace.length>20) w.pace.shift();
+      }
+    }
+    w.voiceAt=event.voiceMs;
     w.heard=token;
     w.heardAt=Number.isFinite(event.timeMs)?event.timeMs:null;
     w.replay = null;

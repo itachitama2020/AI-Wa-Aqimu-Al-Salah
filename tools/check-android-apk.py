@@ -6,6 +6,10 @@ import zipfile
 machines = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86": 3, "x86_64": 62}
 required = {"libtilawa.so", "libonnxruntime.so", "libonnxruntime4j_jni.so"}
 with zipfile.ZipFile(sys.argv[1]) as apk:
+    if len(sys.argv) == 3:
+        abi = sys.argv[2]
+        machines = {abi: machines[abi]}
+        assert {name.split("/")[1] for name in apk.namelist() if name.startswith("lib/")} == {abi}
     for abi, machine in machines.items():
         for name in required:
             path = f"lib/{abi}/{name}"

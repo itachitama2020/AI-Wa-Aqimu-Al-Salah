@@ -10,7 +10,8 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class Release(val tag: String, val url: String, val size: Long, val digest: String, val pages: String = "") {
-    fun pack(): String = JSONObject().put("tag", tag).put("size", size).put("digest", digest).put("pages",pages).toString()
+    fun pack(): String = JSONObject().put("tag", tag).put("size", size).put("digest", digest).put("pages",pages)
+        .put("asset",url.substringAfterLast('/')).toString()
 }
 
 // Only a user-initiated download starts a foreground service. The scheduled job

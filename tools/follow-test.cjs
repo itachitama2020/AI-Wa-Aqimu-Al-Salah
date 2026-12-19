@@ -10,11 +10,11 @@ module.exports=async page=>{
    }
    throw Error("didn't render "+n+" actual "+displayPage());
   };
-  let timeMs=0;
-  const speak=(key,n,from)=>{const [surah,ayah]=key.split(":").map(Number);
+  let timeMs=0,voiceMs=0;
+  const speak=(key,n,from,voiced=800)=>{const [surah,ayah]=key.split(":").map(Number);
     const word={surah,ayah,word:n};
     const span=from===undefined?undefined:{start:{surah,ayah,word:from},end:word};
-    engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,observed:[{word,span,per:0}]}));
+    engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:timeMs+=Math.max(800,voiced),voiceMs:voiceMs+=voiced,observed:[{word,span,per:0}]}));
   };
   const color=t=>reader.querySelector('[data-token="'+t+'"]')?.dataset.feedback;
   for(const edition of ["color","mono","print","classic","classic-color"]){
@@ -92,8 +92,13 @@ module.exports=async page=>{
    check(reader.querySelector(".gold-mask"),"mask restored on another replay");
    speak("2:282",last-1);
    check(!practiceWords.echo && state.lastWord===marker(10) && state.page===49,"do not cross two rows");
+   // Repetition and a long silent pause must not fund a skipped word.
+   speak("2:283",10,undefined,3000);
+   timeMs+=10000;
+   speak("2:283",12,undefined,400);
+   check(anchored(10) && !practiceWords.correct.has(marker(12)),"replay and silence are not new speech");
    for(const n of [12,14]){
-    speak("2:283",n);
+    speak("2:283",n,undefined,1600);
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&
       reader.querySelector('[data-token="'+marker(n-1)+'"]:not(.word-hidden)'),"isolated gap "+n);
    }
@@ -102,17 +107,23 @@ module.exports=async page=>{
     check(anchored(14) && !practiceWords.correct.has(marker(n)) &&
       reader.querySelector('[data-token="'+marker(n)+'"].word-hidden'),"isolated distant lock");
    }
+   for(const n of [20,21,22])speak("2:283",n);
+   check(anchored(14) && !practiceWords.correct.has(marker(19)),"four missing words forbidden even with context");
+   for(const n of [18,19]){
+    speak("2:283",n,undefined,n===18?2400:800);
+    check(anchored(14),"three omissions still need three adjacent locks");
+   }
    speak("2:283",20);
-   check(anchored(20) && color(marker(19))==="right","recover after four missed words");
-   for(let n=15;n<=18;n++)check(!practiceWords.correct.has(marker(n)) && !color(marker(n)) &&
+   check(anchored(20) && color(marker(18))==="right" && color(marker(19))==="right","three adjacent locks recover three voiced gaps");
+   for(let n=15;n<=17;n++)check(!practiceWords.correct.has(marker(n)) && !color(marker(n)) &&
       reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"reveal without credit "+n);
    for(const n of [22,24]){
-    speak("2:283",n);
+    speak("2:283",n,undefined,1600);
     check(anchored(n) && !practiceWords.correct.has(marker(n-1)),"isolated gap recovery "+n);
    }
    const relock=n=>{
      const word={surah:2,ayah:283,word:n};
-     engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:++timeMs,
+     engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:timeMs+=1600,voiceMs:voiceMs+=1600,
        observed:[{word,per:0}],relocated:{from:{...word,word:6},to:word}}));
    };
    engineEvent(JSON.stringify({type:"position",state:"lost"}));
@@ -185,12 +196,16 @@ module.exports=async page=>{
    speak("2:2",1);get("hide").click();get("hide").click();
    check(color("2:2:1")==="echo" && color("2:2:6")==="here","eye retained echo");
    speak("2:2",7);check(color("2:2:7")==="here","continue after toggle");
+   speak("2:3",5);speak("2:3",6);
+   check(color("2:2:7")==="here" && !reader.querySelector(".word-hidden"),"visible blocks distant locks");
+   for(let n=8;n<=wordCount("2:2");n++)speak("2:2",n);
+   speak("2:3",1);
+   speak("2:3",4,undefined,1800);
+   check(color("2:3:1")==="here","two missing need another lock");
    speak("2:3",5);
-   check(color("2:2:7")==="here" && !reader.querySelector(".word-hidden"),"visible pending lock");
-   speak("2:3",6);
-   check(color("2:3:6")==="here" && color("2:3:5")==="right" && !color("2:3:4") &&
+   check(color("2:3:5")==="here" && color("2:3:4")==="right" && !color("2:3:3") &&
      !reader.querySelector(".word-hidden"),"visible recovery without false credit");
-   for(let n=7;n<=wordCount("2:3");n++)speak("2:3",n);
+   for(let n=6;n<=wordCount("2:3");n++)speak("2:3",n);
    for(const key of ["2:4","2:5"]){
     for(let n=1;n<=wordCount(key);n++)speak(key,n);
    }
@@ -198,6 +213,12 @@ module.exports=async page=>{
    check(!reader.querySelector(".word-hidden") && state.page===3,"unmasked auto turn");
    get("endRecitation").click();
   }
+  // Al-Ikhlas 2 is only two words, but may never be skipped as a whole.
+  jump(604);await at(604);get("mic").click();
+  speak("112:1",wordCount("112:1"));
+  for(const n of [1,2,3])speak("112:3",n,undefined,2400);
+  check(state.lastWord==="112:1:"+wordCount("112:1") && !practiceWords.correct.has("112:3:1"),"whole verse cannot be skipped");
+  get("endRecitation").click();
   for(const n of [1,49,603,604]){
    jump(n);await at(n);get("mic").click();
    const key=pageMap()[n].at(-1);speak(key,wordCount(key));

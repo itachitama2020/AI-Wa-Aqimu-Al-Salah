@@ -663,11 +663,13 @@ class MainActivity : Activity() {
                                     logFirst = false
                                     timing("first-position")
                                 }
-                                val json = if (event is TilawaEvent.Checker) {
-                                    val value = JSONObject(event.json)
-                                    if (value.has("timeMs")) value.put("timeMs",clock.recordingMs(value.optLong("timeMs")))
-                                    value.toString()
-                                } else event.json
+                                val value = JSONObject(event.json)
+                                if (event is TilawaEvent.Position) {
+                                    value.put("voiceMs", clock.voiceMs(value.optLong("timeMs")))
+                                } else if (value.has("timeMs")) {
+                                    value.put("timeMs", clock.recordingMs(value.optLong("timeMs")))
+                                }
+                                val json = value.toString()
                                 evaluate("window.nativeWord?.($owner,${JSONObject.quote(json)})")
                             }
                         }
