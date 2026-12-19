@@ -28,6 +28,11 @@ const server=createServer(async (req,res)=>{
  });
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ if(process.argv.includes("--follow-only")){
+   await require('./follow-test.cjs')(page);
+   assert.deepEqual(errors,[]);
+   return;
+ }
  if(process.argv.includes("--navigation-only")){
    await require('./navigation-stress.cjs')(page);
    assert.deepEqual(errors,[]);

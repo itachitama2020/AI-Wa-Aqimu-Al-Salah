@@ -5,7 +5,7 @@ module.exports=async page=>{
   const check=(ok,why)=>{if(!ok)throw Error(why+" @"+state.page+" "+state.lastWord)};
   const at=async n=>{
    for(let i=0;i<200;i++){
-    if(!reader.hasAttribute("aria-busy") && +reader.querySelector("svg")?.dataset.page===n)return;
+    if(!reader.hasAttribute("aria-busy") && !reader.querySelector(".page-neighbor") && +reader.querySelector("svg")?.dataset.page===n)return;
     await new Promise(r=>setTimeout(r,15));
    }
    throw Error("didn't render "+n+" actual "+displayPage());
@@ -33,8 +33,17 @@ module.exports=async page=>{
    get("mic").click();
    const last=wordCount("2:282");
    speak("2:282",last-1);speak("2:282",last);
-   check(state.page===49 && state.selection==="2:283" && !visited.has(49),"turn without credit");
+   check(state.page===48 && color("2:282:"+last)==="here","last word remains gold");
+   if(edition==="color"){
+     await new Promise(r=>setTimeout(r,250));
+     check(state.page===48,"page turned too early");
+     speak("2:282",last-1);
+     await new Promise(r=>setTimeout(r,950));
+     check(state.page===48 && color("2:282:"+(last-1))==="echo","replay should cancel turn");
+     speak("2:282",last);
+   }
    await at(49);
+   check(state.page===49 && state.selection==="2:283" && !visited.has(49),"turn without credit");
    check(!reader.querySelector("[data-token]:not(.word-hidden)"),"no early reveal");
    get("pauseRecitation").click();
    get("hint").click();
@@ -193,7 +202,8 @@ module.exports=async page=>{
    jump(n);await at(n);get("mic").click();
    const key=pageMap()[n].at(-1);speak(key,wordCount(key));
    const wanted=Math.min(604,n+1);
-   check(state.page===wanted,"chapter end or final page");await at(wanted);
+   check(state.page===n,"chapter end visible");
+   await at(wanted);check(state.page===wanted,"chapter end or final page");
    if(n<604){speak(pageMap()[wanted][0],1);check(current.word===1 && keyFrom(current)===pageMap()[wanted][0],"chapter opening");}
    get("endRecitation").click();
   }

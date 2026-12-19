@@ -59,15 +59,21 @@
 .today-card .goal-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .today-card .goal-head h3{margin:10px 0}
 .today-card button{border:0;background:transparent;color:var(--accent);padding:4px}
-.today-card .goal-line{margin-block:9px;min-width:0;touch-action:pan-y}
+.today-card .goal-line{position:relative;margin-block:9px;min-width:0;touch-action:pan-y}
 .today-card .goal-open{
-  display:grid;grid-template-columns:40px minmax(0,1fr) 24px;grid-template-rows:auto auto 9px;
-  width:100%;padding:8px 0 0;overflow:hidden;gap:2px 7px;align-items:center;
+  display:grid;grid-template-columns:44px minmax(0,1fr) 44px;grid-template-rows:auto auto 9px;
+  width:100%;padding:6px 2px 8px;overflow:hidden;gap:2px 4px;align-items:center;
   text-align:start;background:#effffa12;border:1px solid #ffffff32;border-radius:14px;
 }
 .today-card .goal-open[aria-current=true]{border-color:#ffdf9b9c;background:#fff5c312}
-.today-card .goal-icon{grid-column:1;grid-row:1/3;font-size:.89rem;border-radius:50%;margin-inline-start:4px;display:grid;place-items:center;background:#0002;min-height:36px}
-.today-card .goal-chevron{grid-column:3;grid-row:1/3;direction:ltr;text-align:center;font-size:1.6rem}
+.today-card .goal-icon{grid-column:3;grid-row:1/3;font-size:.89rem;border-radius:50%;width:36px;height:36px;justify-self:center;display:grid;place-items:center;background:#0002;min-height:36px}
+#panelBody .today-card .goal-edit{
+  position:absolute;inset-inline-start:3px;top:calc(50% - 28px);width:44px;height:44px;
+  display:grid;place-items:center;padding:0;font:24px/1 sans-serif;border-radius:50%;color:var(--leaf)
+}
+.today-card .goal-edit:active{background:#ffffff26}
+.today-card .goal-line.goal-lifted{opacity:.74}
+.today-card .goal-line.goal-drop .goal-open{outline:2px solid #ffedaa;outline-offset:-2px;background:#ffffff28}
 .today-card .goal-name{grid-column:2;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .today-card .goal-detail{grid-column:2;grid-row:2;color:var(--pearl);font-size:.81rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.65;padding-bottom:5px}
 .today-card progress{grid-column:1/-1;grid-row:3;height:5px;width:100%;min-width:0;align-self:end}
@@ -238,7 +244,7 @@ body[data-ui=dark] .goal-date-icon.goal-late{color:#ffd771}
 
 /* Keep a visible leading glint when a single word is narrower than a pixel. */
 #panelBody .today-card .goal-open progress{
-  height:9px;margin:0;width:100%;border-radius:0;direction:rtl
+  height:9px;margin:0 10px;width:calc(100% - 20px);border-radius:8px;direction:rtl
 }
 #panelBody .today-card .goal-open progress.has-reading::-webkit-progress-bar{
   background:linear-gradient(to left,#fff3ad 4px,transparent 4px),#ffffff25

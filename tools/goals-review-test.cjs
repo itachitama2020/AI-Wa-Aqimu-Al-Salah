@@ -123,6 +123,48 @@ module.exports=async function reviewGoals(page){
     logVoice([2],[2],false);
     check(state.activity.history[0].plan==="" && state.activity.plans.every(p=>!p.done.length),"ambiguous goal");
   });
+  await page.setViewportSize({width:360,height:780});
+  await page.evaluate(()=>{
+    const goal={name:"الأول",id:"first",kind:"قراءة",daily:2,days:127,from:1,to:4,done:[],ranges:"p1-4"};
+    state.activity={plans:[goal,{...goal,name:"الثاني",id:"second"}],active:goal.id,history:[],totals:{}};
+    showMenu();
+    const line=body.querySelector(".goal-line");
+    const box=selector=>line.querySelector(selector).getBoundingClientRect();
+    const edit=box(".goal-edit"),icon=box(".goal-icon"),bar=box("progress"),card=box(".goal-open");
+    if(edit.left<=icon.right || line.querySelector(".goal-chevron") ||
+        bar.left-card.left<8 || card.right-bar.right<8 || card.bottom-bar.bottom<5)
+      throw Error("goal control order or meter insets");
+  });
+  const cdp=await page.context().newCDPSession(page);
+  try{
+    const rows=page.locator(".goal-line .goal-open");
+    await rows.first().scrollIntoViewIfNeeded();
+    const first=await rows.first().boundingBox(),second=await rows.nth(1).boundingBox();
+    const x=first.x+first.width/2;
+    const point=(type,y)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:y?[{x,y}]:[]});
+    await point("touchStart",first.y+first.height/2);
+    await page.waitForTimeout(510);
+    await point("touchMove",second.y+second.height/2);
+    await point("touchEnd");
+    await page.evaluate(()=>{
+      if(panel.hidden || state.activity.active!=="first" || state.activity.plans[0].id!=="second" ||
+        body.querySelector(".goal-line")?.dataset.plan!=="second")throw Error("hold reorder opened reader or lost order");
+      showMenu();
+      if(body.querySelector(".goal-line")?.dataset.plan!=="second" || latest.activity.plans[0].id!=="second")throw Error("saved order");
+    });
+    await point("touchStart",first.y+first.height/2);
+    await page.waitForTimeout(510);
+    await point("touchMove",second.y+second.height/2);
+    await point("touchCancel");
+    await page.evaluate(()=>{
+      if(state.activity.plans[0].id!=="second" || body.querySelector(".goal-lifted,.goal-drop"))throw Error("cancel reorder");
+    });
+    await page.locator(".goal-edit").first().tap();
+    await page.evaluate(()=>{
+      if(get("panelTitle").textContent!=="تعديل الخطة" || body.querySelector("input").value!=="الثاني")throw Error("direct edit");
+      closeScreen();
+    });
+  }finally{await cdp.detach();}
   await require('./goal-unit-test.cjs')(page);
   await page.evaluate(async()=>{
     const check=(ok,label)=>{if(!ok)throw Error("advanced goal: "+label);};

@@ -47,23 +47,28 @@ function orderOf(token) {
 // The replay cursor belongs to presentation only. Never overwrite the saved
 // reading boundary, hints, page or credit when following a repeated ayah.
 function clearReplayView() {
+  window.cancelReadingTurn?.();
   const w=practiceWords;
   if(!w.echo)return;
   w.echo=w.echoKey=w.echoHint=null;
   if(w.echoPage!=null)window.showReplayPage?.(null);
   w.echoPage=null;
 }
-function showRepeat(token,key,anchor) {
+function showRepeat(token,key,anchor,settled=false) {
+  window.cancelReadingTurn?.();
   const w=practiceWords;
   if(listener!=="active")return;
+  const endTurn=nextPageAtEnd(key,token);
+  const wait=!settled && endTurn && displayPage()===endTurn.page-1;
   if(token===anchor) {
     if(w.echo){clearReplayView();paint();}
+    if(wait && window.deferReadingTurn?.(endTurn,()=>followReadingPosition())){paint();return;}
     followReadingPosition();
     return;
   }
   // The repeated page may end before the gold marker. Advance the
   // temporary viewport on each pass, never the actual reading boundary.
-  const turn=nextPageAtEnd(key,token);
+  const turn=wait && window.deferReadingTurn?.(endTurn,()=>showRepeat(token,key,anchor,true)) ? null : endTurn;
   if(turn && turn.page===state.page){
     clearReplayView();
     paint();
@@ -315,10 +320,14 @@ function nextPageAtEnd(key,token){
   const first=pages[page+1]?.[0];
   return first && first===allKeys[ordinals.get(key)+1] ? {page:page+1,key:first} : null;
 }
-function followReadingPosition(){
+function followReadingPosition(allowDelay=false){
   if(!current)return false;
   const key=keyFrom(current);
   const turn=nextPageAtEnd(key,key+":"+current.word);
+  if(turn && allowDelay && listener==="active" && window.deferReadingTurn){
+    if(state.page!==turn.page-1)jump(turn.page-1,key,true);
+    if(window.deferReadingTurn(turn,()=>followReadingPosition()))return false;
+  }
   const page=turn?.page || pageFor(key),target=turn?.key || key;
   if(state.page!==page){jump(page,target,true);return true;}
   if(state.selection!==target){state.selection=target;refreshLabels();}
@@ -434,6 +443,7 @@ function paintPageRows(rows) {
 }
 function hint() {
   if (!isHidden()) return;
+  window.finishReadingTurn?.();
   const w = practiceWords;
   if (state.replayMask && w.echo && listener==="active") {
     // Reveal just the next printed word here, never beyond the real boundary.
@@ -582,13 +592,26 @@ function engineEvent(raw) {
       (lowError || best.confidence>=.6) && (!best.span || aligned);
     const direct=recognized && token===w.next;
     const oneMiss=recognized && w.next && token===following(w.next);
+    // A late lock on word two must not sneak through single-omission recovery.
+    if(anchor && key!==keyFrom(current) && position>orderOf(anchor) &&
+        Number.isFinite(event.timeMs) && Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
     if(anchor && token===w.next && best.word.word===1){
       // A rolling recognition window may still describe the previous
       // ayah. Neither old audio nor a weak replay endpoint establishes
       // the new opening. A fresh isolated lock or the next word still
       // works immediately, without requiring the reader to repeat gold.
-      if(Number.isFinite(event.timeMs) && Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
-      if(!direct || (w.replay && (!clear || (spanStart && spanStart!==token && !exactSpan))))return;
+      const competing=event.observed.some(x=>x!==best && x.word &&
+        keyFrom(x.word)===keyFrom(current) && x.per!=null && x.per<=(best.per??.15));
+      const overlap=spanStart && spanStart!==token;
+      if(!direct || competing || (overlap && event.expected && tokenOf(event.expected)!==token) ||
+          (w.replay && (!clear || overlap)))return;
+      // If a weak rolling window could still be the end of the old ayah,
+      // require fresh evidence. A duplicate packet is not a second hearing.
+      if(overlap && !clear && !(gap?.opening===token && gap.start===spanStart &&
+          Number.isFinite(event.timeMs) && event.timeMs>gap.time)){
+        w.gap={opening:token,start:spanStart,time:event.timeMs};
+        return;
+      }
     }
     // A relock after a breath can point directly at the first hidden word,
     // or at the second after one omission. Do not accept a remote relocation
@@ -803,7 +826,7 @@ function engineEvent(raw) {
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
     if(window.queueGoalProgress && !panel.hidden)window.queueGoalProgress();
-    if(!followReadingPosition())paint();
+    if(!followReadingPosition(true))paint();
     return;
   }
   if (event.type !== "checker") return;

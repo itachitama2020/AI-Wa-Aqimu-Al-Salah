@@ -807,11 +807,11 @@
   }
   function goalContents(open,symbol,title,subtitle){
     const icon=element("span",symbol),name=element("span",title);
-    const detail=element("small",subtitle),chevron=element("span","‹");
+    const detail=element("small",subtitle);
     icon.className="goal-icon";name.className="goal-name";
-    detail.className="goal-detail";chevron.className="goal-chevron";
-    icon.setAttribute("aria-hidden","true");chevron.setAttribute("aria-hidden","true");
-    open.append(icon,name,detail,chevron);
+    detail.className="goal-detail";
+    icon.setAttribute("aria-hidden","true");
+    open.append(icon,name,detail);
   }
   function readCoverage(p,today){
     const partial=new Map();
@@ -912,23 +912,58 @@
       const current=data().plans.find(plan=>plan.id===p.id);
       if(current)action(current,showMenu);
     };
+    const edit=button("⚙︎",persisted(editPlan),line,"goal-edit");
+    edit.setAttribute("aria-label","تعديل "+p.name);
     button("تعديل",persisted(editPlan),actions);
     button("أرشفة",persisted(archivePlan),actions);
     button("حذف",persisted(deletePlan),actions);
     if(!p.noManual)button("إضافة قراءة",()=>manual(p.id,showMenu),actions);
-    swipeActions(line,actions,expand);
+    swipeActions(line,actions,expand,null,target=>{
+      const dest=target.parentElement;
+      if(!wrap.isConnected || dest.parentElement!==card)return;
+      const after=!!(wrap.compareDocumentPosition(dest)&Node.DOCUMENT_POSITION_FOLLOWING);
+      if(movePlan(p.id,target.dataset.plan))card.insertBefore(wrap,after?dest.nextSibling:dest);
+    });
   }
-  function swipeActions(line,actions,expand,toggle){
-    let start, moved=false;
+  function movePlan(id,target){
+    const current=data(),all=current.plans.slice();
+    const from=all.findIndex(q=>q.id===id),to=all.findIndex(q=>q.id===target);
+    if(from===to || from<0 || to<0 || all[from].archived || all[to].archived)return;
+    all.splice(to,0,all.splice(from,1)[0]);
+    return store({...current,plans:all}) && all;
+  }
+  function swipeActions(line,actions,expand,toggle,reorder){
+    let start, moved=false,hold,target;
+    if(reorder){
+      line.addEventListener("touchmove",e=>{
+        if(start?.lifted && e.cancelable)e.preventDefault();
+      },{passive:false});
+      line.oncontextmenu=e=>e.preventDefault();
+    }
     toggle?.addEventListener("pointerup",e=>{
       if(!line.contains(toggle) || !moved)finishTouchTap(e,toggle);
     });
     line.addEventListener("pointerdown",e=>{
       if (!e.isPrimary || e.button!==0) return;
       start={id:e.pointerId,x:e.clientX,y:e.clientY};
+      if(reorder && !e.target.closest(".goal-edit")){
+        // Keep a mouse release outside the row from arming a stale hold.
+        const source=e.target.closest(".goal-open");
+        if(source && e.isTrusted && e.pointerType==="mouse")source.setPointerCapture(e.pointerId);
+        hold=setTimeout(()=>{
+          if(!line.isConnected || !start || moved || document.hidden || panel.hidden)return;
+          start.lifted=moved=true;
+          invalidatePress();
+          line.classList.add("goal-lifted");
+          if(e.isTrusted && !line.hasPointerCapture(e.pointerId))line.setPointerCapture(e.pointerId);
+        },440);
+      }
       moved=false;
     });
     function reset(){
+      clearTimeout(hold);
+      target?.classList.remove("goal-drop");target=null;
+      line.classList.remove("goal-lifted");
       start=null;
       line.style.removeProperty("transform");
     }
@@ -938,6 +973,16 @@
     });
     line.addEventListener("pointermove",e=>{
       if (start?.id!==e.pointerId) return;
+      if(start.lifted){
+        const dest=document.elementFromPoint(e.clientX,e.clientY)?.closest(".goal-line");
+        target?.classList.remove("goal-drop");
+        target=dest && dest!==line && dest.closest(".today-card")===line.closest(".today-card")?dest:null;
+        target?.classList.add("goal-drop");
+        const edge=panel.getBoundingClientRect();
+        if(e.clientY>edge.bottom-36)panel.scrollTop+=16;
+        else if(e.clientY<edge.top+76)panel.scrollTop-=16;
+        return;
+      }
       const x=e.clientX-start.x, y=Math.abs(e.clientY-start.y);
       if(!moved){
         if(Math.max(Math.abs(x),y)<9)return;
@@ -949,6 +994,12 @@
     });
     line.addEventListener("pointerup",e=>{
       if (start?.id!==e.pointerId) return;
+      if(start.lifted){
+        const dest=target;
+        reset();
+        if(dest && !document.hidden && !panel.hidden)reorder(dest);
+        return;
+      }
       const dx=Math.abs(e.clientX-start.x),dy=Math.abs(e.clientY-start.y);
       reset();
       if (dx<24 || dx<1.2*dy) return;
@@ -1357,11 +1408,9 @@
     const plans=a.plans.filter(p=>!p.archived),date=new Date();
     const today=a.plans.some(p=>p.repeat && !p.archived)?completedToday(a):null;
     function move(id,target){
-      const current=data(),all=current.plans.slice();
-      const from=all.findIndex(q=>q.id===id),to=all.findIndex(q=>q.id===target);
-      if(from===to || from<0 || to<0 || all[from].archived || all[to].archived)return;
-      all.splice(to,0,all.splice(from,1)[0]);
-      if(store({...current,plans:all})){
+      const all=movePlan(id,target);
+      if(all){
+        const to=all.findIndex(q=>q.id===id);
         // Preserve the user's expanded batches when reordering a long list.
         // Ensure the moved card stays reachable across a batch boundary.
         const y=panel.scrollTop,visible=new Map();

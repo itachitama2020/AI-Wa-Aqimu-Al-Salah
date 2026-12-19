@@ -396,6 +396,7 @@ function closeScreen() {
   }
 }
 function openPanel(title, back = null) {
+  window.cancelReadingTurn?.();
   window.exam?.leave();
   leavePanel();
   cancelPageGesture();
@@ -423,6 +424,41 @@ function openPanel(title, back = null) {
 }
 // Temporary page for recitation replay. Only jump() changes the saved position.
 let replayPage=null,replayKey=null;
+let pendingReadingTurn=null;
+window.cancelReadingTurn=()=>{
+  if(!pendingReadingTurn)return;
+  clearTimeout(pendingReadingTurn.timer);
+  pendingReadingTurn=null;
+};
+window.finishReadingTurn=()=>{
+  const job=pendingReadingTurn;
+  if(!job)return;
+  window.cancelReadingTurn();
+  if(listener!=="active" || listenerOwner!==job.owner || current!==job.anchor ||
+      displayPage()!==job.turn.page-1 || !panel.hidden || gesture)return;
+  const front=reader.firstElementChild;
+  job.advance();
+  const side=reader.firstElementChild;
+  if(front && side && front!==side && +front.dataset.page===job.turn.page-1 &&
+      +side.dataset.page===job.turn.page && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    animatePageTurn({width:reader.clientWidth,front,side,dir:1},1,0);
+};
+window.deferReadingTurn=(turn,advance)=>{
+  if(listener!=="active" || !panel.hidden || displayPage()!==turn.page-1)return false;
+  window.cancelReadingTurn();
+  const job={turn,advance,anchor:current,owner:listenerOwner};
+  pendingReadingTurn=job;
+  // Use the dwell time to prepare only the next page, reusing the normal cache.
+  if(!state.printSource){
+    const directory=pageDirectory(),file=pagePath(directory,turn.page);
+    if(!readyPages.has(file))loadSource(file).then(svg=>{
+      if(pendingReadingTurn===job && directory===pageDirectory() && !gesture)
+        preparePage(svg,file,turn.page,directory);
+    }).catch(()=>{}); // The visible renderer handles missing pages and retries.
+  }
+  job.timer=setTimeout(()=>{if(pendingReadingTurn===job)window.finishReadingTurn();},900);
+  return true;
+};
 function displayPage(){ return replayPage ?? state.page; }
 window.showReplayPage=(page,key)=>{
   const before=displayPage();
@@ -1766,6 +1802,11 @@ function settleSwipe(g,dir){
   if(dir)jump(g.page+dir,null,false,true);
   const current=reader.firstElementChild;
   if(!side || !from || current!==(dir?side:from) || matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  animatePageTurn({front:from,side,dir:sign,width:g.width},dir,start);
+}
+function animatePageTurn(g,dir,start){
+  const {front:from,side,dir:sign}=g;
+  if(!g.width)return;
   const other=dir?from:side;
   other.classList.add("page-neighbor");
   reader.append(other);

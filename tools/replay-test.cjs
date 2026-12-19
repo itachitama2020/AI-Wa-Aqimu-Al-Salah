@@ -150,7 +150,7 @@ const openingY=y(5,1),originY=y(3,1);
 resetWords("36:4");beginWordTracking(true);
 send(y(4,3),originY,{timeMs:11240},.063,.821);
 const lockY=timeMs=>send(openingY,originY,{timeMs,expected:openingY},.075,.6360544217687075);
-lockY(14960);assert.equal(state.lastWord,"36:5:1");lockY(14960);
+lockY(14960);assert.equal(state.lastWord,"36:4:3");lockY(14960);assert.equal(state.lastWord,"36:4:3");
 lockY(15880);assert.equal(state.lastWord,"36:5:1");
 assert(practiceWords.correct.has("36:5:1"));
 // A user-requested hint allows the next word, never implicit credit for
@@ -272,6 +272,20 @@ function atEnd(){
   assert.equal(state.page,2);
 }
 const opener=ref(1,283),second=ref(2,283);
+function replayEnding(){
+  atEnd();send(ref(last-1),ref(last-1),{timeMs:200},0);
+  assert.equal(practiceWords.echo,tokenOf(ref(last-1)));
+}
+replayEnding();
+send(opener,ref(last-1),{timeMs:300,expected:ref(last)},0);
+assert.equal(current.ayah,282,"replayed span leaked opening");
+send(opener,opener,{timeMs:301},0);assert.equal(state.lastWord,"2:283:1");
+replayEnding();send(second,second,{timeMs:150},0);
+assert.equal(current.ayah,282,"late second word exposed next verse");
+send(second,second,{timeMs:302},0);assert.equal(state.lastWord,"2:283:2");
+assert(!practiceWords.correct.has("2:283:1"));
+replayEnding();send(opener,opener,{timeMs:350,observed:[{word:opener,per:0},{word:ref(last-1),per:0}]},0);
+assert.equal(current.ayah,282,"tied opening was credited");
 atEnd();send(opener);assert.equal(state.lastWord,"2:283:1");
 send(second);assert.equal(state.lastWord,"2:283:2");
 assert(practiceWords.correct.has("2:283:1"));
