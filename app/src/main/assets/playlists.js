@@ -18,26 +18,49 @@ function fullChapters(part){
   const [s,v]=part.last.split(":").map(Number);
   return part.first.endsWith(":1") && v===chapterSizes.get(s);
 }
+// Several consecutive pages or verse ranges can form a complete surah.
+// Join only the playback view, preserving the original editable items.
+function playableParts(items,fallback){
+  const parts=[];
+  for(const part of items){
+    const id=voiceById.has(part.reciter)?part.reciter:fallback;
+    const previous=parts.at(-1);
+    if(previous && previous.reciter===id && voiceById.get(id)[3] &&
+        previous.last.split(":")[0]===part.first.split(":")[0] &&
+        ordinals.get(part.first)===ordinals.get(previous.last)+1){
+      previous.last=part.last;
+    }else{
+      parts.push({first:part.first,last:part.last,reciter:id});
+    }
+  }
+  return parts.some(part=>voiceById.get(part.reciter)[3]&&!fullChapters(part))?null:parts;
+}
 function playlistTracks(items,preferred){
-  const custom=voiceById.has(preferred)||items.some(p=>voiceById.has(p.reciter));
   const fallback=voiceById.has(preferred)?preferred:state.reciter;
+  // Resolve the default here too: the generic chapter player collapses
+  // verse indices after resume lookup and cannot retain the playlist ID.
+  const scheduled=voiceById.has(preferred)||voiceById.get(fallback)[3]||items.some(p=>voiceById.has(p.reciter));
   const voices=[],voiceLabels={};
   const keys=[],breaks=[];
-  let previous=items.length>1?items.at(-1).last:null;
-  for(const part of items){
-    const {first,last}=part;
-    const id=voiceById.has(part.reciter)?part.reciter:fallback;
+  const parts=playableParts(items,fallback);
+  if(!parts)return null;
+  let previous=parts.length>1?parts.at(-1).last:null;
+  for(const {first,last,reciter:id} of parts){
     const [,label,,whole]=voiceById.get(id);
-    if(custom && whole && !fullChapters(part))return null;
-    if(custom && voices.at(-1)?.[1]!==id){
+    if(scheduled && voices.at(-1)?.[1]!==id){
       voices.push([keys.length,id]);voiceLabels[id]=label;
     }
     if(previous && (ordinals.get(first)!==ordinals.get(previous)+1 ||
         first.split(":")[0]!==previous.split(":")[0]))breaks.push(keys.length);
-    for(let i=ordinals.get(first);i<=ordinals.get(last);i++)if(!custom || !whole || allKeys[i].endsWith(":1"))keys.push(allKeys[i]);
+    if(whole){
+      const end=Number(last.split(":")[0]);
+      for(let surah=Number(first.split(":")[0]);surah<=end;surah++)keys.push(surah+":1");
+    }else{
+      for(let i=ordinals.get(first);i<=ordinals.get(last);i++)keys.push(allKeys[i]);
+    }
     previous=last;
   }
-  return {keys,breaks,...(custom?{voices,voiceLabels}:{})};
+  return {keys,breaks,...(scheduled?{voices,voiceLabels}:{})};
 }
 window.openPlaylists=(()=>{
   function box(parent,css){
@@ -223,7 +246,7 @@ window.openPlaylists=(()=>{
         const go=(index=0,offset=0)=>{
           if(listener!=="idle")return;
           closeScreen();
-          window.verseUI.startRange(keys,false,breaks,{uid,index,offset,...(voices?{source:sourceAt(index),voices,voiceLabels}:{})});
+          window.verseUI.startRange(keys,false,breaks,{uid,index,offset,...(voices?{source:sourceAt(index),voices,voiceLabels}:{})},lists[i].playback);
         };
         const point=restart?null:readPoint(uid);
         if(!point || keys[point.index]!==point.key)return go();
@@ -313,9 +336,9 @@ window.openPlaylists=(()=>{
         button("＋ "+label,()=>add(kind),tabs).dataset.kind=kind;
       }
       const save=button("حفظ القائمة",()=>{
-        const list={name:draft.name.trim(),items:draft.items};
+        const list={name:draft.name.trim(),items:draft.items,playback:window.verseUI.playlistPreferences()};
         if(voiceById.has(draft.reciter))list.reciter=draft.reciter;
-        if(list.items.some(p=>voiceById.get(p.reciter||list.reciter)?.[3]&&!fullChapters(p))){
+        if(!playableParts(list.items,list.reciter||state.reciter)){
           notice("التسجيل المختار للسور الكاملة فقط. اختر قارئ آيات للمقطع.");return;
         }
         if(!list.name){name.focus();notice("اكتب اسم القائمة.");return;}

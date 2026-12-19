@@ -32,7 +32,7 @@ async function exercise({quick,seed,legacy}){
   function expect(title){
     const hit=document.elementFromPoint(innerWidth/2,innerHeight/2);
     if(title){
-      check(!panel.hidden && main.inert && panel.contains(hit) && get("panelTitle").textContent===title,"expected "+title);
+      check(!panel.hidden && main.inert && panel.contains(hit) && get("panelTitle").firstChild?.textContent===title,"expected "+title);
       check(body.childElementCount && panel.contains(document.activeElement),"empty or lost focus");
     }else{
       check(panel.hidden && !body.childElementCount && !main.inert && main.contains(hit),"reader obstructed");

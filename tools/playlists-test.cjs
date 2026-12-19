@@ -51,7 +51,7 @@ module.exports=async reader=>{
    {kind:"verse",first:"2:6",last:"2:7"},
    {kind:"juz",first:"78:1",last:"114:6"}
   ];
-  assert.deepEqual(await lists(),[{name:"مجموعة مختارة",items:mixed}]);
+  assert.deepEqual(await lists(),[{name:"مجموعة مختارة",items:mixed,playback:{each:1,count:1,speed:1,delay:0}}]);
   await tap(".pl-create");
   await page.fill(".pl-screen input","المعوذتان");
   await tap('.pl-kinds [data-kind="chapter"]');
@@ -124,13 +124,37 @@ module.exports=async reader=>{
   await page.locator(".pl-item-reader").nth(1).tap();
   assert.equal(await page.locator('[data-voice="california"]').count(),0);
   await tap('[data-voice="husary"]');
+  const saved={each:3,count:2,speed:1.4,delay:4};
+  await page.evaluate(p=>window.playbackSettings(p),saved);
   await tap(".pl-save");await page.reload();await tap("#playlists");
   await tap(".pl-play");
   const multi=await page.evaluate(()=>plays.at(-1));
   assert.equal(multi.source,"california");
+  for(const [key,value] of Object.entries(saved))assert.equal(multi[key],value);
+  assert.equal(await page.evaluate(()=>plays.length),1);
+  assert.equal(await page.locator(".audio-scope,.voice-picker,.audio-message").count(),0);
   assert.deepEqual(multi.voices,[[0,"california"],[1,"husary"],[6,"salama"]]);
   assert.deepEqual(multi.keys.slice(0,3),["1:1","2:1","2:2"]);
   assert.equal(await page.evaluate(()=>state.reciter),"afasy");
+  // A global chapter-only reader must also preserve the list identity,
+  // including across stop and restart, without displaying a scope chooser.
+  await page.evaluate(()=>commit({reciter:"california",playlists:[{name:"سور",items:[
+    {kind:"verse",first:"113:1",last:"113:2"},{kind:"verse",first:"113:3",last:"113:5"},
+    {kind:"chapter",first:"114:1",last:"114:6"}
+  ]}]}));
+  await page.reload();await tap("#playlists");await tap(".pl-play");
+  const full=await page.evaluate(()=>plays[0]);
+  assert.match(full.uid,/^[0-9a-f]{32}$/);
+  assert.deepEqual(full.keys,["113:1","114:1"]);
+  assert.deepEqual(full.voices,[[0,"california"]]);
+  await page.evaluate(uid=>sessionStorage.setItem(uid,JSON.stringify({
+    key:"114:1",index:1,source:"california",offset:2000
+  })),full.uid);
+  await page.reload();await tap("#playlists");await tap(".pl-play");
+  const resumed=await page.evaluate(()=>plays[0]);
+  assert.equal(resumed.index,1);
+  assert.equal(resumed.offset,2000);
+  assert.equal(resumed.uid,full.uid);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 };

@@ -163,6 +163,18 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
         }
         return JSONObject().put("name", name).put("items", items).also { result ->
             choice(source.optString("reciter"), RecitationFiles.ids)?.let { result.put("reciter", it) }
+            source.optJSONObject("playback")?.let { playback ->
+                val each = (playback.opt("each") as? Number)?.toString()?.toIntOrNull()
+                val count = (playback.opt("count") as? Number)?.toString()?.toIntOrNull()
+                val delay = (playback.opt("delay") as? Number)?.toString()?.toIntOrNull()
+                val speed = (playback.opt("speed") as? Number)?.toDouble()
+                if (each != null && each in 0..5 && count != null && count in 0..5 &&
+                    delay != null && delay in 0..10 && speed != null && speed in 0.3..2.0 &&
+                    speed * 10 == (speed * 10).toInt().toDouble()) {
+                    result.put("playback", JSONObject().put("each", each).put("count", count)
+                        .put("delay", delay).put("speed", speed))
+                }
+            }
             val uid = source.opt("uid") as? String
             if (uid != null && uid.matches(Regex("[0-9a-f]{32}"))) result.put("uid", uid)
         }

@@ -17,6 +17,7 @@ module.exports=async reader=>{
      commands.push(action);
      if(action==="play"){
       const {id,key}=JSON.parse(data);
+      window.playId=id;
       queueMicrotask(()=>window.verseReply(id,"playing",key));
      }
     }
@@ -73,6 +74,12 @@ module.exports=async reader=>{
   assert(await page.locator(".audio-bar .audio-stop").isVisible());
   await tap();await verifyHidden();
   assert.deepEqual(await page.evaluate(()=>commands),["play"],"toggling controls must not interrupt playback");
+  await page.evaluate(()=>window.verseReply(window.playId,"loading","1:3"));
+  assert.equal(await page.locator("#reader .selection-bands").count(),0);
+  await page.evaluate(()=>window.verseReply(window.playId,"playing","1:3"));
+  assert.equal(await page.evaluate(()=>state.selection),"1:3");
+  await page.evaluate(()=>window.verseReply(window.playId,"ended",""));
+  assert.equal(await page.locator("#reader .selection-bands").count(),0);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 };

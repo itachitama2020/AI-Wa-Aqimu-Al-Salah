@@ -810,7 +810,7 @@ function locationTabs(active) {
   tabs.setAttribute("role","tablist");
   tabs.setAttribute("aria-label","التنقل في المصحف");
   body.append(tabs);
-  for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الأحزاب",showHizbIndex],["الصفحات",showPage]]) {
+  for(const [name,open] of [["السور",showIndex],["الأجزاء",showJuz],["الأحزاب",showHizbIndex],["الصفحات",showPage],["بحث",showVerseSearch]]) {
     const tab=button(name,()=>{
       if(open!==active) open();
       body.querySelector(".locationTabs [aria-selected=true]")?.focus({preventScroll:true});
@@ -852,6 +852,78 @@ function showIndex() {
     }
   }
   field.oninput = update; update();
+}
+// Normalize a copy for matching. Keep the Uthmani text intact for display.
+function verseSearchText(text) {
+  return text.normalize("NFKD").replace(/[\u0640\u064b-\u065f\u06d6-\u06ed\ufeff]/g,"")
+    .replace(/ٱ|ءا/g,"ا").replace(/ىٰ/g,"ى").replace(/وٰة/g,"اة")
+    .replace(/(رحم)ٰن/g,"$1ن").replace(/هٰذ/g,"هذ").replace(/ذٰلك/g,"ذلك").replace(/الٰه/g,"اله").replace(/ٰ/g,"ا")
+    .replace(/ى/g,"ي").replace(/\s+/g," ").trim();
+}
+function showVerseSearch() {
+  locationTabs(showVerseSearch);
+  const field=element("input");
+  field.type="search";
+  field.placeholder="كلمة أو عبارة من القرآن";
+  field.setAttribute("aria-label",field.placeholder);
+  const status=element("div");
+  status.className="verse-search-status";
+  status.setAttribute("role","status");
+  const list=element("div");
+  list.className="stack picker verse-results";
+  body.append(field,status,list);
+
+  // Build only while searching. Yield between batches and reuse work when typing.
+  const index=[];
+  let revision=0;
+  function update() {
+    const request=++revision;
+    const query=verseSearchText(field.value);
+    list.replaceChildren();
+    list.scrollTop=0;
+    list.onscroll=null;
+    status.textContent=query?"جارٍ البحث…":"";
+    list.hidden=!query;
+    if (!query) return;
+    const matches=[];
+    let offset=0;
+    function append() {
+      const end=Math.min(matches.length,offset+20);
+      for (;offset<end;offset++) {
+        const key=matches[offset];
+        const entry=button("",()=>selectVerse(key),list,"entry");
+        entry.dataset.verse=key;
+        entry.append(element("strong",verseLabel(key)+" · صفحة "+arabic(pageFor(key))),
+          element("span",Quran.verses[key]));
+      }
+      if (offset<matches.length) {
+        const more=button("المزيد",()=>{
+          more.remove();
+          append();
+        },list,"more-verses");
+        list.onscroll=()=>{
+          if (list.scrollHeight-list.scrollTop-list.clientHeight<160) more.click();
+        };
+      } else list.onscroll=null;
+    }
+    function scan() {
+      if (request!==revision || !field.isConnected) return;
+      const end=Math.min(index.length+500,allKeys.length);
+      while(index.length<end) index.push(verseSearchText(Quran.verses[allKeys[index.length]]));
+      if(index.length<allKeys.length) {
+        setTimeout(scan,0);
+        return;
+      }
+      for(let i=0;i<index.length;i++) if(index[i].includes(query)) matches.push(allKeys[i]);
+      status.textContent=matches.length?"النتائج "+arabic(matches.length):"لا توجد آيات مطابقة";
+      list.hidden=!matches.length;
+      append();
+    }
+    scan();
+  }
+  field.oninput=update;
+  field.onkeydown=e=>{if(e.key==="Enter")field.blur();};
+  update();
 }
 function centerEntry(entry) {
   entry.setAttribute("aria-current","true");

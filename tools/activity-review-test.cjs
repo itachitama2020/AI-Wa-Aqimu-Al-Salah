@@ -66,13 +66,21 @@ module.exports=async function testActivityReview(page){
     check(Object.values(state.activity.totals).reduce((a,b)=>a+b,0)===15 && state.activity.plans[0].done.length===5,"exact new credits only");
     state.review={active:"g45",groups:Array.from({length:60},(_,i)=>({id:"g"+i,name:String(i),keys:["1:1"],kind:"review"}))};
     showReviewGroups();
+    const selected=panel.querySelector(".review-selection").getBoundingClientRect();
+    check(Math.abs(selected.x+selected.width/2-innerWidth/2)<=2,"center selected name");
     check(body.querySelectorAll(".exam-item").length===24,"bounded review groups");
-    check(body.querySelector(".review-current strong").textContent==="45","active group shown");
+    check(panel.querySelector(".review-selection").textContent==="45","active group shown");
     if(body.querySelector(".exam-list .exam-more")){
       tap("عرض المزيد");tap("عرض المزيد");
       check(body.querySelectorAll(".exam-item").length===60,"all review groups reachable");
     }
     check(fits(),"groups width");
+    const chooseGroup=body.querySelector(".review-range>button");
+    chooseGroup.click();
+    check(state.review.active==="g0" && panel.querySelector(".review-selection")?.textContent==="0" &&
+      chooseGroup.getAttribute("aria-pressed")==="true" && listener==="idle","select without starting");
+    body.querySelector(".review-home-link").click();
+    check(panel.hidden && !get("readingView").inert,"direct return to reader");
     state.review={active:"memory",groups:[{id:"memory",kind:"memorize",name:"محفوظاتي",keys:["1:1","1:2"]}]};
     showReviewGroups();
     const card=body.querySelector(".review-personal");
@@ -83,8 +91,16 @@ module.exports=async function testActivityReview(page){
     };
     swipe(-60);
     check(!card.querySelector(".review-actions").hidden,"swipe left");
-    swipe(-60);swipe(60);
-    check(!card.querySelector(".review-actions").hidden,"swipe right");
+    swipe(-60);
+    card.firstElementChild.click();
+    check(!card.querySelector(".review-actions").hidden && card.querySelectorAll(".review-actions button").length===2,"swipe stays open on selection");
+    swipe(60);
+    check(card.querySelector(".review-actions").hidden,"swipe right closes");
+    const suggestion=body.querySelector(".review-suggestions button");
+    suggestion.click();
+    check(panel.querySelector(".review-selection").textContent===suggestion.querySelector("strong").textContent &&
+      listener==="idle","suggestions select only");
+    swipe(-60);
     card.querySelector(".review-actions button").click();
     const rename=body.querySelector("input");
     rename.value="محفوظاتي الجديدة";rename.dispatchEvent(new Event("input"));

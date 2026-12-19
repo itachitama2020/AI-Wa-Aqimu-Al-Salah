@@ -19,7 +19,7 @@
     openPanel("اختبار",back);
     const shell=element("div");shell.className="exam review-home";body.append(shell);
     const {active,groups}=model(),memory=groups.find(g=>g.id===memoryId);
-    const chosen=groups.find(g=>g.id===active) || memory || {
+    let chosen=groups.find(g=>g.id===active) || memory || groups[0] || {
       name:"الزلزلة إلى الناس",keys:allKeys.slice(ordinals.get("99:1")),kind:"review",id:"starter"
     };
     const hero=element("section");hero.className="exam-hero review-config";shell.append(hero);
@@ -40,17 +40,26 @@
       option.append(element("span",symbol),element("strong",value),element("small",label));
     }
     button("☰",()=>window.exam.settings(),controls).setAttribute("aria-label","إعدادات الاختبار");
-    function start(group){
-      if(listener!=="idle" && !window.exam?.capturing())return;
-      if(!groups.includes(group) || active===group.id ||
-        commit({review:{active:group.id,groups}}))window.exam.start(group);
+    const selectedName=element("bdi",chosen.name);
+    selectedName.className="review-selection";
+    selectedName.setAttribute("aria-live","polite");
+    get("panelTitle").append(selectedName);
+    let selectedButton;
+    function select(group,control){
+      if(group.id && model().active!==group.id && !commit({review:{active:group.id,groups}}))return;
+      chosen=group;
+      selectedName.textContent=group.name;
+      selectedButton?.setAttribute("aria-pressed","false");
+      selectedButton=control;
+      control.setAttribute("aria-pressed","true");
     }
     const rail=element("div");rail.className="review-suggestions";
     shell.append(element("h3","✦ مقترح لك"),rail);
     function suggest(name,summary,keys,symbol){
       if(!keys.length)return;
-      const card=button("",()=>window.exam.start({name,keys,kind:"review"}),rail);
-      card.append(element("span",symbol),element("strong",name),element("small",summary),element("small",verseLabel(keys[0])),element("b","▶ بدء الاختبار"));
+      const card=button("",()=>select({name,keys,kind:"review"},card),rail);
+      card.setAttribute("aria-pressed","false");
+      card.append(element("span",symbol),element("strong",name),element("small",summary),element("small",verseLabel(keys[0])));
     }
     if(memory){
       const weak=[...new Set(state.errors.map(e=>e.key))].filter(k=>memory.keys.includes(k));
@@ -70,19 +79,20 @@
       const next=[...custom];
       const dest=next.indexOf(target);
       next.splice(next.indexOf(group),1);next.splice(dest,0,group);
-      if(commit({review:{active,groups:memory?[memory,...next]:next}}))showReviewGroups(back);
+      if(commit({review:{active:model().active,groups:memory?[memory,...next]:next}}))showReviewGroups(back);
     }
     function appendGroup(group){
       const line=element("div");line.className="exam-item review-range";list.append(line);
       line.dataset.range=group.id;
       if(group===memory)line.classList.add("review-personal");
-      const choose=button("",()=>start(group),line);
+      const choose=button("",()=>select(group,choose),line);
       const icon=group.name.match(/^(📖|🌙|🌿|⭐|🕌|💎)\s*/u);
       choose.append(element("span",group===memory?"🧠":icon?.[1] || "📖"),
         element("strong",group.name.slice(icon?.[0].length||0) || group.name),
         element("small",group===memory?"الحفظ":verseLabel(group.keys[0])+(group.keys.length>1?" – "+verseLabel(group.keys.at(-1)):"")),
-        element("b","▶"));
-      if(group.id===active)choose.setAttribute("aria-current","true");
+        element("b","✓"));
+      choose.setAttribute("aria-pressed",String(group===chosen));
+      if(group===chosen)selectedButton=choose;
       const i=custom.indexOf(group);
       if(i>=0 && custom.length>1){
         const grip=button("⠿",()=>choose.focus(),line,"review-grip");
@@ -107,42 +117,45 @@
       }
       const actions=element("div");actions.className="review-actions";line.append(actions);
       actions.hidden=true;
-      function toggleActions(){
-        const show=actions.hidden;
-        for(const open of list.querySelectorAll(".review-actions:not([hidden])"))open.hidden=true;
+      function reveal(show){
         actions.hidden=!show;
+        line.classList.toggle("revealed",show);
+        choose.setAttribute("aria-expanded",String(show));
       }
-      choose.setAttribute("aria-description","اسحب جانبياً للتعديل أو الحذف، أو اضغط مفتاح السهم الجانبي.");
+      choose.setAttribute("aria-expanded","false");
+      choose.setAttribute("aria-description","اسحب لليسار للتعديل أو الحذف ولليمين للإغلاق.");
       choose.onkeydown=e=>{
-        if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();toggleActions();}
+        if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
+          e.preventDefault();
+          reveal(e.key==="ArrowLeft");
+        }
       };
       let origin;
       choose.onpointerdown=e=>{
-        if(e.isPrimary && e.button===0)origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+        if(!e.isPrimary || e.button!==0)return;
+        origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+        if(e.isTrusted)choose.setPointerCapture(e.pointerId);
       };
       choose.onpointercancel=()=>{origin=null;};
       choose.onpointerup=e=>{
         if(origin?.id!==e.pointerId)return;
-        const dx=Math.abs(e.clientX-origin.x),dy=Math.abs(e.clientY-origin.y);
+        const dx=e.clientX-origin.x,dy=Math.abs(e.clientY-origin.y);
         origin=null;
-        if(dx<28 || dx<1.25*dy)return;
+        if(Math.abs(dx)<28 || Math.abs(dx)<1.25*dy)return;
         invalidatePress();
-        toggleActions();
-        function block(event){event.stopImmediatePropagation();event.preventDefault();}
-        choose.addEventListener("click",block,true);
-        setTimeout(()=>choose.removeEventListener("click",block,true),350);
+        reveal(dx<0);
       };
       button("تعديل",()=>editGroup(group,group===memory),actions);
       button("حذف",()=>remove(group),actions);
-      if(i>0)button("رفع",()=>reorder(group,custom[i-1]),actions);
-      if(i>=0 && i<custom.length-1)button("خفض",()=>reorder(group,custom[i+1]),actions);
     }
     if(memory)appendGroup(memory);
     pagedRows(custom,appendGroup,list,24,"exam-more");
     const dock=element("div");dock.className="exam-group-dock";shell.append(dock);
-    const current=button("",()=>{if(groups.includes(chosen))editGroup(chosen,chosen===memory);else addReviewGroup();},dock,"review-current");
-    current.append(element("span","✎ النطاق الحالي"),element("strong",chosen.name));
-    const begin=button("",()=>start(chosen),dock,"review-start");
+    const home=button("المصحف",closeScreen,dock,"review-home-link");
+    home.setAttribute("aria-label","العودة إلى المصحف");
+    const begin=button("",()=>{
+      if(listener==="idle")window.exam.start(chosen);
+    },dock,"review-start");
     begin.setAttribute("aria-label","بدء الاختبار");
     const play=document.createElementNS("http://www.w3.org/2000/svg","svg");
     play.setAttribute("viewBox","0 0 24 24");play.setAttribute("aria-hidden","true");

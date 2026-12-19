@@ -24,6 +24,13 @@ fun main(args: Array<String>) {
     check(restored.toString() == canonical)
     check(archive.merge(restored, JSONObject("""{"ui":"calm"}""")).contains("تلاوة"))
     check(JSONObject(archive.merge(restored, JSONObject(saved("")))).getJSONArray("playlists").length() == 0)
+    val custom = JSONObject(canonical)
+    custom.getJSONArray("playlists").getJSONObject(0).put("playback",
+        JSONObject().put("speed", 0.8).put("each", 3).put("count", 0).put("delay", 5))
+    val settings = archive.unpack(archive.pack(archive.sanitize(custom.toString())))
+        .getJSONArray("playlists").getJSONObject(0).getJSONObject("playback")
+    check(settings.getDouble("speed") == 0.8 && settings.getInt("each") == 3)
+    check(settings.getInt("count") == 0 && settings.getInt("delay") == 5)
     for (edition in listOf("classic", "classic-color")) {
         val withEdition = JSONObject(canonical).put("edition",edition)
         check(archive.sanitize(withEdition.toString()).toString() == withEdition.toString())

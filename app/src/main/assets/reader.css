@@ -159,6 +159,12 @@ header #locationPicker #pageButton{display:grid;place-items:center;width:48px;he
 header #hizbText{font-size:clamp(12px,3.5vw,15px);line-height:1.45}
 header #hizbFraction{color:#d4fff2;font-size:.92em}
 header #hizbFraction:empty+#hizbNumber{font-size:1.1em}
-.locationTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block:0 8px}
-.locationTabs button{padding-inline:2px}
+.locationTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(44px,.78fr);gap:4px;margin-block:0 8px}
+.locationTabs button{min-width:0;padding-inline:0}
 .locationTabs button[aria-selected=true]{color:var(--card);background:var(--accent)}
+
+.navigator .verse-search-status:not(:empty){margin:8px 4px 0;color:var(--accent);font-size:.9rem}
+#panel.navigator .verse-results[hidden]{display:none}
+.navigator .verse-results strong{display:block;color:var(--accent);font-size:.88rem}
+.navigator .verse-results span{display:block;line-height:1.95;margin-top:4px}
+.navigator .more-verses{width:100%}

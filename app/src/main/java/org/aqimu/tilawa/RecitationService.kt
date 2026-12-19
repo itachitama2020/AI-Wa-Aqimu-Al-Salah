@@ -177,8 +177,10 @@ class RecitationService : Service() {
     private var mostRecentStart = 0
     private var wake: PowerManager.WakeLock? = null
     @Volatile private var token: Any? = null
+    private var appliedSpeed = 1f // worker looper, reset for every new source
     private var playerToken: Any? = null
     private var player: MediaPlayer? = null // worker looper only
+    private val prepareTimeoutMs = 35_000L
     private val timeout = Runnable { if (!ready) finish("failed") }
     private val spacing = RecitationGap()
     private val gap = Runnable {
@@ -310,12 +312,12 @@ class RecitationService : Service() {
                 when {
                     token == null -> prepare(waitMs = remaining)
                     remaining > 0L -> {
-                        guardTransition(21_000L)
+                        guardTransition(prepareTimeoutMs + 1000L)
                         scheduleGap(remaining)
                         publish()
                     }
                     ready -> startMedia()
-                    else -> { guardTransition(21_000L); publish() }
+                    else -> { guardTransition(prepareTimeoutMs + 1000L); publish() }
                 }
             }
             "stop" -> finish("stopped")
@@ -427,8 +429,8 @@ class RecitationService : Service() {
         scheduleGap(waitMs)
         if (announce) publish()
         if (p.paused) return
-        guardTransition(21_000L)
-        main.postDelayed(timeout,20_000L)
+        guardTransition(prepareTimeoutMs + 1000L)
+        main.postDelayed(timeout, prepareTimeoutMs)
         val owner = Any()
         token = owner
         val key = p.queue.key
@@ -446,6 +448,7 @@ class RecitationService : Service() {
                 if (owner !== token) return@post
                 val media = MediaPlayer()
                 player = media
+                appliedSpeed = 1f
                 playerToken = owner
                 media.setAudioAttributes(attributes)
                 media.setWakeMode(applicationContext,PowerManager.PARTIAL_WAKE_LOCK)
@@ -484,8 +487,11 @@ class RecitationService : Service() {
             // playbackParams alone can start the codec without reporting a
             // started PlayerBase to Android. Media keys then have no owner.
             if (!m.isPlaying) m.start()
-            if (m.playbackParams.speed != rate)
+            // The original source plays at its native rate unless explicitly adjusted.
+            if (appliedSpeed != rate) {
                 m.playbackParams = PlaybackParams().allowDefaults().setPitch(1f).setSpeed(rate)
+                appliedSpeed = rate
+            }
             val at = m.currentPosition.toLong()
             onCurrent(m) {
                 releaseWake()
