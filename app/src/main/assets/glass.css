@@ -124,7 +124,7 @@ body[data-ui=dark] #panelBody button.primary:not(.exam-mic){background:#e8c981;c
 #panelBody .today-card h3,#panelBody .today-card button,.exam-hero h3{color:var(--leaf)}
 #panelBody .today-card .goal-name{color:var(--pearl)}
 #panelBody .today-card .goal-actions button{color:var(--ink);background:var(--card)}
-#panelBody .today-card .goal-overflow[aria-expanded=true]{color:var(--wood);background:var(--leaf)}
+#panelBody .today-card .goal-open[aria-expanded=true]{border-color:var(--leaf)}
 #panelBody .today-card :is(.goal-line,.goal-add){border-color:#ffedc430}
 #panelBody progress{border:0;border-radius:10px;overflow:hidden;height:8px;appearance:none}
 #panelBody progress::-webkit-progress-bar{background:var(--trim)}

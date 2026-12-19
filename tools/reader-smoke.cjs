@@ -33,6 +33,9 @@ const server=createServer(async (req,res)=>{
    assert.deepEqual(errors,[]);
    return;
  }
+ await require('./mic-goal-test.cjs')(page);
+ if(process.argv.includes("--mic-goal-only")){assert.deepEqual(errors,[]);return;}
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./hafs-font-test.cjs')(page,process.argv.includes("--all-pages"));
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./playlists-test.cjs')(page);

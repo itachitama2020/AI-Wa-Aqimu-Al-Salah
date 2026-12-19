@@ -1469,6 +1469,7 @@ function listenState(value) {
     window.printFollow?.();
     if(value==="stopping")watchStop();
     if(testing)window.exam.listen(value);
+    else if(value==="idle" && !panel.hidden)window.refreshTodayCard?.();
   }
 }
 function applyListenerState(value,testing){

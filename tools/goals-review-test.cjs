@@ -62,6 +62,36 @@ module.exports=async function reviewGoals(page){
      closeScreen()
     });
   }
+  await page.evaluate(()=>{
+    const check=(ok,label)=>{if(!ok)throw Error("reading credit: "+label);};
+    const goal={id:"read1",kind:"قراءة",name:"قراءة",from:1,to:4,ranges:"p1-4",daily:2,days:127,done:[]};
+    const other={...goal,id:"other",from:5,to:7,ranges:"p5-7"};
+    state.activity={active:"other",plans:[goal,other],history:[],totals:{}};
+    closeScreen();
+    function recite(lo,hi){
+      start("1:"+lo);
+      for(let ayah=lo;ayah<=hi;ayah++)for(let word=1;word<=wordCount("1:"+ayah);word++){
+        engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word:{surah:1,ayah,word},per:0}]}));
+      }
+    }
+    recite(1,3);
+    showMenu();refreshTodayCard();
+    check(body.querySelector(".goal-detail").textContent.includes("آيات مقروءة"),"live partial");
+    const meter=body.querySelector(".goal-open progress");
+    check(Math.abs(meter.value-3/7)<0.001 && meter.parentElement.getAttribute("aria-label").includes("آيات مقروءة"),"fraction and accessible label");
+    check(!state.activity.history.length && !goal.done.length,"preview wrote history");
+    closeScreen();get("endRecitation").click();
+    check(!state.activity.plans[0].done.length && state.activity.history[0].partial,"partial no premature page");
+    recite(4,7);
+    showMenu();refreshTodayCard();
+    check(body.querySelector(".goal-open progress").value===1 && !state.activity.plans[0].done.length,"live split");
+    closeScreen();get("endRecitation").click();
+    check(state.activity.plans[0].done.join()==="1" && !state.activity.plans[1].done.length,"split reading");
+    check(state.activity.history.length===2 && state.activity.history.every(e=>e.plan===goal.id),"each session once");
+    state.activity={active:"",plans:[goal,{...goal,id:"other2"}],history:[],totals:{}};
+    logVoice([2],[2],false);
+    check(state.activity.history[0].plan==="" && state.activity.plans.every(p=>!p.done.length),"ambiguous goal");
+  });
   await require('./goal-unit-test.cjs')(page);
   await page.evaluate(async()=>{
     const check=(ok,label)=>{if(!ok)throw Error("advanced goal: "+label);};

@@ -18,7 +18,8 @@ module.exports=async page=>{
    const tap=t=>[...body.querySelectorAll("button")].find(x=>x.textContent===t).click();
    tap("＋ إضافة خطة");body.querySelectorAll(".goal-suggestions button")[1].click();tap("حفظ");
   });
-  for(const [row,toggle] of [[".goal-line .goal-open",".goal-overflow"],[".goal-view",".goal-tools"]]){
+  assert.equal(await page.locator(".goal-overflow").count(),0);
+  for(const [row,toggle] of [[".goal-line .goal-open",".goal-line .goal-open"],[".goal-view",".goal-tools"]]){
    if(row===".goal-view")await page.evaluate(()=>showPlans());
    const control=page.locator(toggle).first();
    for(const distance of [-36,52]){
@@ -28,7 +29,7 @@ module.exports=async page=>{
      assert(await page.getByText(label,{exact:true}).first().isVisible(),label);
     }
     assert(await page.evaluate(()=>body.scrollWidth<=body.clientWidth+1),"action overflow");
-    await control.tap();
+    if(row===".goal-view")await control.tap();else await swipe(row,-distance);
     assert.equal(await control.getAttribute("aria-expanded"),"false");
    }
   }

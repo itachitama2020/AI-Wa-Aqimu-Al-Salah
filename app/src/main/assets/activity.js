@@ -101,8 +101,8 @@
     })) && !store({...a,history,pastDays:archiveDays(a,cutoff)}))return;
     cleanedDay=today;
   }
-  function record(entries, completed = null) {
-    const a = data(), totals = {...a.totals};
+  function record(entries, completed = null, projection = null) {
+    const a = data(), totals = projection ? null : {...a.totals};
     // Recording changes progress only. Keep inactive plans and reuse the
     // range index for the changed plan, without mutating committed progress.
     const touched=new Set(entries.map(e=>e.plan));
@@ -111,6 +111,7 @@
       const next={...p};
       const index=selectedPages.get(p);
       if(index)selectedPages.set(next,index);
+      if(projection)previewProgress.set(next,projection.get(p));
       return next;
     });
     const added = [];
@@ -119,7 +120,7 @@
       const p = plans.find(x => x.id === e.plan && !x.archived);
       const kind = p?.kind || e.kind || (e.mode === "voice" ? "تلاوة" : "قراءة");
       const key = [day(new Date(e.date)).slice(0, 7), e.mode, kind, e.plan].join("|");
-      totals[key] = (totals[key] || 0) + e.to - e.from + 1;
+      if(!projection)totals[key] = (totals[key] || 0) + e.to - e.from + 1;
       const ordered=p?.strict && !p.repeat;
       const eligible=!ordered || e.partial || (()=>{
         const done=new Set(p.done),order=bounds(p).order;
@@ -136,6 +137,11 @@
         p.done = [...done].sort((x,y) => x-y);
       }
     }
+    for(const p of plans)if(hasUnit(p) && entries.some(e=>e.plan===p.id && (e.mode!=="browse" || p.browse)))
+      creditUnits(p,day(new Date(entries[0].date)));
+    // A menu opened during recitation may project today's credit. Do not
+    // archive, rotate cycles, update counters or write a second session.
+    if(projection)return {...a,plans,history:added.concat(a.history)};
     const cutoff = since(new Date(), "year");
     // Each call records one day, including backdated manual additions.
     const stamp=new Date(added[0].date);
@@ -148,9 +154,6 @@
     }
     for(const summary of summarize(added))history.push(summary);
     history.sort(newest);
-    // A unit may finish before the last page it shares with another unit.
-    for(const p of plans)if(hasUnit(p) && entries.some(e=>e.plan===p.id && (e.mode!=="browse" || p.browse)))
-      creditUnits(p,day(new Date(entries[0].date)));
     for(const p of plans){
       if(p.repeat || !p.done.length || !touched.has(p.id))continue;
       const previous=a.plans.find(q=>q.id===p.id);
@@ -200,31 +203,67 @@
     if(audioPage.left.delete(key) && !audioPage.left.size)
       record([{mode:"listen",plan:p.id,from:page,to:page,date:Date.now()}]);
   };
-  function logVoice(pages,completed,hidden=isHidden(),elapsedMs=0,recording=null,verses=0) {
+  function logVoice(pages,completed,hidden=isHidden(),elapsedMs=0,recording=null,verses=0,preview=false) {
     const sorted = [...new Set(pages)].filter(valid).sort((x,y) => x-y);
     const entries = [], date = Date.now(), a = data();
-    const p=a.plans.find(x=>x.id===a.active && !x.archived);
-    const credit=new Set(completed);
-    // Do not retain later units as evidence when an earlier unit is missing.
-    const allowed=p?.strict && hasUnit(p)?portion(p).numbers:null;
+    const today=new Date(date),credit=new Set(completed);
+    const eligible=p=>!p.archived && !p.noVoice && (!p.memory || hidden) && (!p.manzil || p.startDay<=day(today));
+    const projection=preview?new Map():null;
+    const active=a.plans.find(p=>p.id===a.active && eligible(p));
+    const covers=(p,page)=>{
+      if(p.from>page || page>p.to || !bounds(p).map.has(page))return false;
+      if(credit.has(page) || listener==="idle" || !practiceWords.evidence.size)return true;
+      // Two different goals can start on one sheet. Match spoken verses,
+      // not the sheet number alone.
+      const keys=selectedKeys(p,page);
+      if(keys.length===pageMap()[page].length)return true;
+      return keys.some(key=>{
+        const n=wordCount(key);
+        for(let i=1;i<=n;i++)if(practiceWords.evidence.has(key+":"+i))return true;
+        return false;
+      });
+    };
+    // A different active goal must not absorb unrelated reading. Never double
+    // the history or guess between two matching goals.
+    function match(page){
+      if(active && covers(active,page))return active;
+      let only;
+      for(const p of a.plans){
+        if(!eligible(p) || !onDay(p,today) || !covers(p,page) || (!p.repeat && p.done.includes(page)))continue;
+        if(only)return null;
+        only=p;
+      }
+      return only;
+    }
+    const strictUnits=new Map();
     for (const page of sorted) {
       const last = entries[entries.length-1];
-      const plan = p?.noVoice || (p?.memory && !hidden) ? "" : trackedPage(a,page);
-      if(plan && p.ranges && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
+      const p=match(page),plan=p?.id || "";
+      if(p && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
         const keys=selectedKeys(p,page);
+        // Reading credit and error scoring are distinct. A pronunciation
+        // error can still have speech evidence. Hints and skipped words cannot.
+        const read=p.kind==="قراءة" && !p.memory;
         const complete=key=>{
           const size=wordCount(key);
-          for(let i=1;i<=size;i++)if(!practiceWords.correct.has(key+":"+i))return false;
+          for(let i=1;i<=size;i++){
+            const token=key+":"+i;
+            if(!practiceWords.correct.has(token) && !(read && practiceWords.evidence.has(token)))return false;
+          }
           return size>0;
         };
-        // Preserve completed chapters between separate recitations when they
-        // share the same physical page. Only completed pages go to storage.
-        if(hasUnit(p) || bounds(p).map.get(page).length>1){
-          const seen=sharedProgress(p,true);
-          for(const key of keys)if(complete(key) && (!allowed || allowed.includes(unitNumber(p.unit,key))))seen.add(key);
-          const prior=hasUnit(p)?unitDates(p):null;
-          if(keys.length && keys.every(key=>seen.has(key) || prior?.has(unitNumber(p.unit,key))))credit.add(page);
-        }else if(keys.length && keys.every(complete))credit.add(page);
+        const unit=hasUnit(p);
+        if(unit && p.strict && !strictUnits.has(p))strictUnits.set(p,portion(p).numbers);
+        const allowed=strictUnits.get(p),prior=unit?unitDates(p):null;
+        // Join verified verses across stops on an ordinary page too. Keep
+        // partial IDs in memory only and release them after page completion.
+        if(preview && !projection.has(p))projection.set(p,new Set(sharedProgress(p)));
+        const seen=preview?projection.get(p):sharedProgress(p,true);
+        for(const key of keys)if(complete(key) && (!allowed || allowed.includes(unitNumber(p.unit,key))))seen.add(key);
+        if(keys.length && keys.every(key=>seen.has(key) || prior?.has(unitNumber(p.unit,key)))){
+          credit.add(page);
+          if(!unit)for(const key of keys)seen.delete(key);
+        }
       }
       const partial=!credit.has(page);
       if (last && last.plan===plan && last.partial===partial && page === last.to+1) last.to++;
@@ -240,7 +279,7 @@
       if(elapsedMs>0)summary.seconds=Math.min(86400,Math.max(1,Math.floor(elapsedMs/1000)));
       if(typeof recording==="string" && /^[0-9]{13}-[a-f0-9]{32}$/.test(recording))summary.recording=recording;
     }
-    return entries.length > 0 && record(entries,[...credit]);
+    return entries.length > 0 && record(entries,[...credit],projection);
   }
   function showBookmarks(back=showMenu) {
     const reopen=()=>showBookmarks(back);
@@ -360,8 +399,9 @@
     return pages;
   }
   const selectedPages=new WeakMap();
-  const sharedPages=new Map();
+  const sharedPages=new Map(),previewProgress=new WeakMap();
   function sharedProgress(p,create=false){
+    if(previewProgress.has(p))return previewProgress.get(p);
     const stamp=p.repeat?day(new Date()):"";
     const saved=sharedPages.get(p.id);
     if(saved && saved.ranges===p.ranges && saved.stamp===stamp && saved.memory===p.memory)return saved.seen;
@@ -718,35 +758,47 @@
     line.dataset.status=total || (due && count>=target)?"done":due?"active":"rest";
     const open=button("",()=>total && !p.repeat?details(p.id,showMenu):continuePlan(p.id),line,"goal-open");
     const summary=dailyText(p,task);
-    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+"، "+summary+"، "+(total ? p.repeat?"العودة للبداية":"تفاصيل الإتمام" :
+    const seen=!total && due && !p.dailyMinutes && !hasUnit(p) && sharedProgress(p);
+    const keys=seen?.size ? selectedKeys(p,next) : [];
+    const covered=keys.filter(key=>seen.has(key)).length;
+    const partial=covered ? " · آيات مقروءة "+arabic(covered)+" من "+arabic(keys.length) : "";
+    open.setAttribute("aria-label",p.name+"، "+p.kind+"، "+label+partial+"، "+summary+"، "+(total ? p.repeat?"العودة للبداية":"تفاصيل الإتمام" :
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
-    const subtitle=total || !due?summary:p.manzil?describe(p):
-      verseLabel(nextKey(p,next))+" · "+label;
+    const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(nextKey(p,next))+" · "+label)+partial;
     goalContents(open,p.manzil?"۞":total?"✓":arabic(next),p.name,subtitle);
     const meter=element("progress");
-    meter.max=target || 1; meter.value=total ? meter.max : Math.min(count,target);
+    meter.max=target || 1; meter.value=total ? meter.max : Math.min(count+(covered?covered/keys.length:0),target);
     meter.setAttribute("aria-hidden","true");
     open.append(meter);
-    const toggle=button("•••",()=>expand(actions.hidden),line,"goal-overflow");
-    toggle.setAttribute("aria-label","خيارات "+p.name);
+    open.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight");
+    open.onkeydown=e=>{
+      if(!e.repeat && (e.key==="ArrowLeft" || e.key==="ArrowRight")){
+        e.preventDefault();expand(actions.hidden);
+      }
+    };
     function expand(visible) {
       actions.hidden=!visible;
-      toggle.setAttribute("aria-expanded",String(visible));
+      open.setAttribute("aria-expanded",String(visible));
       if(visible)wrap.scrollIntoView({block:"nearest"});
     }
     expand(false);
     button("التفاصيل",()=>details(p.id,showMenu),actions);
-    button("تعديل",()=>editPlan(p,showMenu),actions);
-    button("أرشفة",()=>archivePlan(p,showMenu),actions);
-    button("حذف",()=>deletePlan(p,showMenu),actions);
+    // Never pass an uncommitted live projection to a mutating action.
+    const persisted=action=>()=>{
+      const current=data().plans.find(plan=>plan.id===p.id);
+      if(current)action(current,showMenu);
+    };
+    button("تعديل",persisted(editPlan),actions);
+    button("أرشفة",persisted(archivePlan),actions);
+    button("حذف",persisted(deletePlan),actions);
     if(!p.noManual)button("إضافة قراءة",()=>manual(p.id,showMenu),actions);
-    swipeActions(line,actions,expand,toggle);
+    swipeActions(line,actions,expand);
   }
   function swipeActions(line,actions,expand,toggle){
     let start, moved=false;
-    toggle.addEventListener("pointerup",e=>{
+    toggle?.addEventListener("pointerup",e=>{
       if(!line.contains(toggle) || !moved)finishTouchTap(e,toggle);
     });
     line.addEventListener("pointerdown",e=>{
@@ -1080,6 +1132,10 @@
     container.append(strip);
   }
   window.cancelGoals=()=>clearTimeout(goalTimer);
+  window.refreshTodayCard=()=>{
+    const card=body.querySelector(":scope > .today-card");
+    if(card && !panel.hidden)todayCard(body,card);
+  };
   function todayCard(container=body, previous=null) {
     clearTimeout(goalTimer);
     const a=data();
@@ -1091,9 +1147,11 @@
     head.append(element("h3","أهداف اليوم"));
     button("عرض الكل",showPlans,head,"goal-all");
     card.append(head);
-    const plans=a.plans.filter(p=>!p.archived && onDay(p,new Date()));
+    const projected=a.plans.length && activePassage && (listener==="active" || listener==="stopping") && visited.size &&
+      logVoice([...visited],[],activePassage.hidden,host?.audioTime?.() || 0,null,0,true);
+    const plans=(projected || a).plans.filter(p=>!p.archived && onDay(p,new Date()));
     if(plans.length){
-      const today=completedToday(a);
+      const today=completedToday(projected || a);
       planBatches(card,plans,p=>goalLine(card,p,today));
     }
     button("＋ إضافة خطة",()=>createGoal(showMenu),card,"goal-add");

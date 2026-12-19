@@ -754,6 +754,16 @@ function engineEvent(raw) {
       w.correct.add(step);
       rescore(step);
     }
+    // A single locked phrase can straddle a page boundary. Include only
+    // pages with actual evidence, never pages jumped over by a relocation.
+    if(steps.length>1 || earlier){
+      let previousKey=earlier?null:key;
+      for(const step of steps){
+        const verse=step.slice(0,step.lastIndexOf(":"));
+        if(verse!==previousKey)visited.add(pageFor(verse));
+        previousKey=verse;
+      }
+    }
     if (earlier) {
       // Correct the historical error without moving the visible cursor,
       // changing the page, or changing what the next word must be.
