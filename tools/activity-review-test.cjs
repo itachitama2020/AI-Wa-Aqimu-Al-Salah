@@ -73,6 +73,29 @@ module.exports=async function testActivityReview(page){
       check(body.querySelectorAll(".exam-item").length===60,"all review groups reachable");
     }
     check(fits(),"groups width");
+    state.review={active:"memory",groups:[{id:"memory",kind:"memorize",name:"محفوظاتي",keys:["1:1","1:2"]}]};
+    showReviewGroups();
+    const card=body.querySelector(".review-personal");
+    check(card.querySelector(".review-actions").hidden && !body.querySelector(".review-edit"),"actions initially hidden");
+    const swipe=dx=>{
+      for(const [type,x] of [["pointerdown",130],["pointerup",130+dx]])
+        card.firstElementChild.dispatchEvent(new PointerEvent(type,{pointerId:5,isPrimary:true,button:0,clientX:x,clientY:100}));
+    };
+    swipe(-60);
+    check(!card.querySelector(".review-actions").hidden,"swipe left");
+    swipe(-60);swipe(60);
+    check(!card.querySelector(".review-actions").hidden,"swipe right");
+    card.querySelector(".review-actions button").click();
+    const rename=body.querySelector("input");
+    rename.value="محفوظاتي الجديدة";rename.dispatchEvent(new Event("input"));
+    tap("تعديل التحديد");
+    const select=body.querySelector(".review-modes select");
+    select.value="chosen";select.onchange();
+    body.querySelector(".review-grid button").click();
+    body.querySelector(".review-apply .primary").click();
+    tap("حفظ وتفعيل");
+    const changed=state.review.groups[0];
+    check(changed.id==="memory" && changed.name==="محفوظاتي الجديدة" && changed.keys.join()==="1:2","edit memory without replacing identity");
     closeScreen();
     if(errors.length)throw Error(errors.join(", "));
   });

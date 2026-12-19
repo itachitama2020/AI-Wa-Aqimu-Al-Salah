@@ -116,6 +116,21 @@ module.exports=async reader=>{
   // RecitationQueueTest verifies each break produces a 5000 ms gap.
   // No break between page 2 and 2:6. Index 0 only applies on a repeat.
   assert.deepEqual(requests[0].breaks,[0,7,14]);
+  await page.reload();await tap("#playlists");
+  await tap('[aria-label="خيارات مراجعة المساء"]');await tap(".pl-edit");
+  await tap(".pl-reader");await tap('[data-voice="salama"]');
+  await page.locator(".pl-item-reader").first().tap();
+  await tap('[data-voice="california"]');
+  await page.locator(".pl-item-reader").nth(1).tap();
+  assert.equal(await page.locator('[data-voice="california"]').count(),0);
+  await tap('[data-voice="husary"]');
+  await tap(".pl-save");await page.reload();await tap("#playlists");
+  await tap(".pl-play");
+  const multi=await page.evaluate(()=>plays.at(-1));
+  assert.equal(multi.source,"california");
+  assert.deepEqual(multi.voices,[[0,"california"],[1,"husary"],[6,"salama"]]);
+  assert.deepEqual(multi.keys.slice(0,3),["1:1","2:1","2:2"]);
+  assert.equal(await page.evaluate(()=>state.reciter),"afasy");
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 };

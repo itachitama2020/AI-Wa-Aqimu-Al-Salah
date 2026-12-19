@@ -211,3 +211,8 @@ body[data-ui=dark] #panelBody .pl-screen .pl-remove{color:#ffcebf;background:#50
 }
 #panelBody .pl-lifted :is(.pl-play,.pl-part){cursor:grabbing}
 #panelBody .pl-lifted .pl-icon{opacity:.45}
+
+#panelBody .pl-items .pl-row{flex-wrap:wrap}
+#panelBody .pl-items .pl-item-reader{order:2;flex:1 0 100%;color:var(--leaf);background:var(--pale);border-radius:12px}
+#panelBody .pl-screen .pl-option[aria-pressed=true]{background:var(--leaf);color:white}
+#panelBody .pl-screen .pl-option[hidden]{display:none}

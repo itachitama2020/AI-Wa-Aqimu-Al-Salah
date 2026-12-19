@@ -354,7 +354,7 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun verseAction(action: String, data: String) {
             val playback = action == "play" || action == "resume"
-            if (data.length > (if (action == "play") 196608 else 24000)) return
+            if (data.length > (if (action == "play") 262144 else 24000)) return
             runOnUiThread {
                 // The WebView asks for its book list while loading, possibly before onStart.
                 if (closing) return@runOnUiThread
@@ -727,6 +727,11 @@ class MainActivity : Activity() {
                 ensureActive()
                 signalListener("idle")
                 if (!examExited) readerError("تعذّرت تهيئة التسميع. أعد المحاولة.")
+            } catch (failure: LinkageError) {
+                ensureActive()
+                android.util.Log.w("TilawaSession", "Native engine unavailable", failure)
+                signalListener("idle")
+                if (!examExited) readerError("تعذّر تشغيل محرّك التسميع على هذا الجهاز. يمكنك متابعة القراءة والاستماع.")
             } catch (failure: Exception) {
                 ensureActive()
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)

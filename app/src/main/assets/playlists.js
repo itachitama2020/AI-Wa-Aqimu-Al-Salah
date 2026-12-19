@@ -14,16 +14,30 @@ function validPlaylist(list){
   }
   return true;
 }
-function playlistTracks(items){
+function fullChapters(part){
+  const [s,v]=part.last.split(":").map(Number);
+  return part.first.endsWith(":1") && v===chapterSizes.get(s);
+}
+function playlistTracks(items,preferred){
+  const custom=voiceById.has(preferred)||items.some(p=>voiceById.has(p.reciter));
+  const fallback=voiceById.has(preferred)?preferred:state.reciter;
+  const voices=[],voiceLabels={};
   const keys=[],breaks=[];
   let previous=items.length>1?items.at(-1).last:null;
-  for(const {first,last} of items){
+  for(const part of items){
+    const {first,last}=part;
+    const id=voiceById.has(part.reciter)?part.reciter:fallback;
+    const [,label,,whole]=voiceById.get(id);
+    if(custom && whole && !fullChapters(part))return null;
+    if(custom && voices.at(-1)?.[1]!==id){
+      voices.push([keys.length,id]);voiceLabels[id]=label;
+    }
     if(previous && (ordinals.get(first)!==ordinals.get(previous)+1 ||
         first.split(":")[0]!==previous.split(":")[0]))breaks.push(keys.length);
-    for(let i=ordinals.get(first);i<=ordinals.get(last);i++)keys.push(allKeys[i]);
+    for(let i=ordinals.get(first);i<=ordinals.get(last);i++)if(!custom || !whole || allKeys[i].endsWith(":1"))keys.push(allKeys[i]);
     previous=last;
   }
-  return {keys,breaks};
+  return {keys,breaks,...(custom?{voices,voiceLabels}:{})};
 }
 window.openPlaylists=(()=>{
   function box(parent,css){
@@ -199,19 +213,22 @@ window.openPlaylists=(()=>{
         if(!/^[0-9a-f]{32}$/.test(uid)||lists.some((other,j)=>j!==i && other.uid===uid)){
           uid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
           const playlists=lists.slice();
-          playlists[i]={name,items,uid};
+          playlists[i]={...lists[i],uid};
           if(!commit({playlists}))return;
         }
-        const {keys,breaks}=playlistTracks(items);
+        const tracks=playlistTracks(items,lists[i].reciter);
+        if(!tracks){editor(i);notice("اختر قارئًا يدعم الآيات للمقاطع التي لا تشمل سورة كاملة.");return;}
+        const {keys,breaks,voices,voiceLabels}=tracks;
+        const sourceAt=index=>voices?voices.reduce((id,[at,next])=>at<=index?next:id,state.reciter):state.reciter;
         const go=(index=0,offset=0)=>{
           if(listener!=="idle")return;
           closeScreen();
-          window.verseUI.startRange(keys,false,breaks,{uid,index,offset});
+          window.verseUI.startRange(keys,false,breaks,{uid,index,offset,...(voices?{source:sourceAt(index),voices,voiceLabels}:{})});
         };
         const point=restart?null:readPoint(uid);
         if(!point || keys[point.index]!==point.key)return go();
         // A different reciter can have entirely different timings.
-        const ms=point.source===state.reciter && Number.isSafeInteger(point.offset) && point.offset>0?point.offset:0;
+        const ms=point.source===sourceAt(point.index) && Number.isSafeInteger(point.offset) && point.offset>0?point.offset:0;
         go(point.index,ms);
       }
       const point=readPoint(lists[i].uid);
@@ -252,16 +269,37 @@ window.openPlaylists=(()=>{
   }
   function editor(i){
     const base=state.playlists[i];
-    const draft={name:base?.name||"",items:base?.items.slice()||[]};
+    const draft={name:base?.name||"",reciter:base?.reciter,items:base?.items.map(p=>({...p}))||[]};
+    function pickVoice(part){
+      const target=part||draft;
+      const root=screen(part?"قارئ "+caption(part):"قارئ القائمة",renderEditor);
+      const search=element("input");search.type="search";search.placeholder="ابحث عن قارئ";root.append(search);
+      function option(id,text){
+        const b=button(text,()=>{
+          if(id)target.reciter=id;else delete target.reciter;
+          renderEditor();
+        },root,"pl-option");
+        b.dataset.voice=id;b.setAttribute("aria-pressed",String((target.reciter||"")===id));
+      }
+      option("",part?"اتباع قارئ القائمة":"اتباع قارئ التطبيق");
+      const partial=part?!fullChapters(part):draft.items.some(p=>!p.reciter&&!fullChapters(p));
+      for(const [id,name,,whole] of recitationSources)if(!whole||!partial)
+        option(id,name+(whole?" · سور كاملة":" · آيات"));
+      search.oninput=()=>{for(const b of root.querySelectorAll("[data-voice]"))
+        b.hidden=!!b.dataset.voice && !matchesVoice(b.textContent,search.value);};
+    }
     function renderEditor(){
       const root=screen(base?"تعديل قائمة التشغيل":"قائمة تشغيل جديدة",home);
       const name=element("input");
       name.placeholder="اسم قائمة التشغيل";name.setAttribute("aria-label",name.placeholder);
       name.maxLength=80;name.value=draft.name;name.oninput=()=>{draft.name=name.value;};
       root.append(name);
+      button("قارئ القائمة · "+(voiceById.get(draft.reciter)?.[1]||"اتباع قارئ التطبيق"),()=>pickVoice(null),root,"pl-reader");
       function add(kind,replace=-1){
         choose(kind,replace<0?null:draft.items[replace],renderEditor,parts=>{
           const items=draft.items.slice();
+          if(replace>=0 && items[replace].reciter)
+            for(const part of parts)part.reciter=items[replace].reciter;
           if(replace<0)items.push(...parts);else items.splice(replace,1,...parts);
           if(!validPlaylist({name:"م",items})){
             notice("القائمة طويلة جدًا. وزّع المقاطع على قائمتين.");return;
@@ -276,11 +314,15 @@ window.openPlaylists=(()=>{
       }
       const save=button("حفظ القائمة",()=>{
         const list={name:draft.name.trim(),items:draft.items};
+        if(voiceById.has(draft.reciter))list.reciter=draft.reciter;
+        if(list.items.some(p=>voiceById.get(p.reciter||list.reciter)?.[3]&&!fullChapters(p))){
+          notice("التسجيل المختار للسور الكاملة فقط. اختر قارئ آيات للمقطع.");return;
+        }
         if(!list.name){name.focus();notice("اكتب اسم القائمة.");return;}
         if(!validPlaylist(list)){notice("أضف مقطعًا واحدًا على الأقل.");return;}
         const playlists=state.playlists.slice();
         playlists[base?i:playlists.length]=list;
-        if(base?.uid && JSON.stringify(base.items)===JSON.stringify(list.items))list.uid=base.uid;
+        if(base?.uid && base.items.length===list.items.length && base.items.every((p,n)=>p.first===list.items[n].first && p.last===list.items[n].last && !!voiceById.get(p.reciter||base.reciter||state.reciter)?.[3]===!!voiceById.get(list.items[n].reciter||list.reciter||state.reciter)?.[3]))list.uid=base.uid;
         if(commit({playlists})){
           if(base?.uid && !list.uid)host?.forgetPlaylist?.(base.uid);
           home();
@@ -301,6 +343,8 @@ window.openPlaylists=(()=>{
           const change=button(arabic(j+1)+" · "+caption(part),()=>add(part.kind,j),line,"pl-part");
           change.setAttribute("aria-label","تعديل "+caption(part));
           change.setAttribute("aria-description","اضغط مطوّلًا ثم اسحب لتغيير الترتيب");
+          const voice=button(voiceById.get(part.reciter)?.[1]||"قارئ القائمة",()=>pickVoice(part),line,"pl-item-reader");
+          voice.setAttribute("aria-label","قارئ "+caption(part)+" · "+voice.textContent);
           moveButtons(line,j,draft.items.length,delta=>movePart(j,delta));
           button("×",()=>{draft.items.splice(j,1);draw();},line,"pl-icon pl-remove")
             .setAttribute("aria-label","إزالة "+caption(part));

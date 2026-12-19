@@ -65,12 +65,6 @@
     title.append(element("h3","✪ نطاقاتك"));shell.append(title);
     const list=element("div");list.className="exam-list";shell.append(list);
     const custom=groups.filter(g=>g.id!==memoryId);
-    const edit=button("تعديل",()=>{
-      const editing=list.classList.toggle("editing");
-      edit.textContent=editing?"تم":"تعديل";
-      for(const item of list.querySelectorAll(".review-actions"))item.hidden=!editing;
-    },title);
-    edit.hidden=!groups.length;
     function reorder(group,target){
       if(!target || group===target)return;
       const next=[...custom];
@@ -91,7 +85,13 @@
       if(group.id===active)choose.setAttribute("aria-current","true");
       const i=custom.indexOf(group);
       if(i>=0 && custom.length>1){
-        const grip=button("⠿",()=>{actions.hidden=!actions.hidden;},line,"review-grip");
+        const grip=button("⠿",()=>choose.focus(),line,"review-grip");
+        grip.onkeydown=e=>{
+          if(e.key==="ArrowUp" || e.key==="ArrowDown"){
+            e.preventDefault();
+            reorder(group,custom[i+(e.key==="ArrowUp"?-1:1)]);
+          }
+        };
         grip.setAttribute("aria-label","ترتيب "+group.name);
         grip.onpointerdown=e=>{
           if(!e.isPrimary || e.button!==0)return;
@@ -106,18 +106,31 @@
         };
       }
       const actions=element("div");actions.className="review-actions";line.append(actions);
-      actions.hidden=!list.classList.contains("editing");
+      actions.hidden=true;
+      function toggleActions(){
+        const show=actions.hidden;
+        for(const open of list.querySelectorAll(".review-actions:not([hidden])"))open.hidden=true;
+        actions.hidden=!show;
+      }
+      choose.setAttribute("aria-description","اسحب جانبياً للتعديل أو الحذف، أو اضغط مفتاح السهم الجانبي.");
+      choose.onkeydown=e=>{
+        if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();toggleActions();}
+      };
       let origin;
-      choose.onpointerdown=e=>{if(e.isPrimary)origin=e.clientX;};
+      choose.onpointerdown=e=>{
+        if(e.isPrimary && e.button===0)origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+      };
       choose.onpointercancel=()=>{origin=null;};
       choose.onpointerup=e=>{
-        if(origin!=null && Math.abs(e.clientX-origin)>35){
-          actions.hidden=e.clientX<origin;
-          choose.addEventListener("click",block,true);
-          function block(event){event.stopImmediatePropagation();event.preventDefault();}
-          setTimeout(()=>choose.removeEventListener("click",block,true),350);
-        }
+        if(origin?.id!==e.pointerId)return;
+        const dx=Math.abs(e.clientX-origin.x),dy=Math.abs(e.clientY-origin.y);
         origin=null;
+        if(dx<28 || dx<1.25*dy)return;
+        invalidatePress();
+        toggleActions();
+        function block(event){event.stopImmediatePropagation();event.preventDefault();}
+        choose.addEventListener("click",block,true);
+        setTimeout(()=>choose.removeEventListener("click",block,true),350);
       };
       button("تعديل",()=>editGroup(group,group===memory),actions);
       button("حذف",()=>remove(group),actions);
@@ -146,11 +159,11 @@
   function addReviewGroup(){editGroup();}
   function editGroup(original,memory=false) {
     if(listener!=="idle" && !window.exam?.capturing()) return notice("أوقف التسميع قبل تعديل مجموعات المراجعة.");
-    const draft = {name:memory?"محفوظاتي":original?.name || "",kind:memory?"memorize":original?.kind || "review",
+    const draft = {name:original?.name || (memory?"محفوظاتي":""),kind:memory?"memorize":original?.kind || "review",
       selected:new Set(original?.keys || [])};
-    const chooseScope=()=>pick(draft,edit,showReviewGroups);
+    const chooseScope=()=>pick(draft,edit,original?edit:showReviewGroups);
     function edit() {
-      openPanel(original ? "تعديل المجموعة" : "اسم المجموعة",chooseScope);
+      openPanel(original ? "تعديل المجموعة" : "اسم المجموعة",original?showReviewGroups:chooseScope);
       const label = element("label","اسم المجموعة");
       const input = element("input");
       input.maxLength = 60;
@@ -159,7 +172,7 @@
       input.value = draft.name;
       input.oninput = ()=>{ draft.name=input.value; };
       label.append(input); body.append(label);
-      if(memory)label.hidden=true;
+      if(memory && !original)label.hidden=true;
       if(!memory){
         const emojis=row();
         for(const symbol of ["📖","🌙","🌿","⭐","🕌","💎"])button(symbol,()=>{
@@ -194,11 +207,11 @@
       input.onkeydown=e=>{
         if(e.key==="Enter" && !e.isComposing){e.preventDefault();saveGroup.click();}
       };
-      if(memory){saveGroup.click();return;}
+      if(memory && !original){saveGroup.click();return;}
       if(!original)input.focus({preventScroll:true});
       if(original) button("حذف المجموعة",()=>remove(original),row());
     }
-    chooseScope();
+    if(original)edit();else chooseScope();
   }
 
   function pick(draft,accept,back) {

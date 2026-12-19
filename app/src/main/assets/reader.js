@@ -1,5 +1,12 @@
 "use strict";
 
+// Older Android WebViews can lack Array.at even when the reader syntax is supported.
+if(!Array.prototype.at)Object.defineProperty(Array.prototype,"at",{
+  configurable:true,writable:true,value:function(index){
+    const i=Math.trunc(Number(index))||0;
+    return this[i<0?this.length+i:i];
+  }
+});
 const get = (id) => document.getElementById(id);
 const reader = get("reader");
 const panel = get("panel");

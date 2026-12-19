@@ -157,9 +157,12 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             if (end < start) return null
             remaining -= end - start + 1
             if (remaining < 0) return null
-            items.put(JSONObject().put("kind", kind).put("first", first).put("last", last))
+            items.put(JSONObject().put("kind", kind).put("first", first).put("last", last).also { part ->
+                choice(item.optString("reciter"), RecitationFiles.ids)?.let { part.put("reciter", it) }
+            })
         }
         return JSONObject().put("name", name).put("items", items).also { result ->
+            choice(source.optString("reciter"), RecitationFiles.ids)?.let { result.put("reciter", it) }
             val uid = source.opt("uid") as? String
             if (uid != null && uid.matches(Regex("[0-9a-f]{32}"))) result.put("uid", uid)
         }

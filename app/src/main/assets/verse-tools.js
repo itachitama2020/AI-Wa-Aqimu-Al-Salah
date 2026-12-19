@@ -432,7 +432,7 @@
     search.setAttribute("aria-label",search.placeholder);box.append(search);
     const list=div(box,"voice-list");
     for(const [id,label,,chapter] of recitationSources){
-      if(verseOnly && chapter)continue;
+      if((verseOnly && chapter) || (play?.scheduled && back!==playSheet && !verseOnly && chapter!==play.chapter))continue;
       const item=button(label,()=>{
         if(state.reciter!==id && !commit({reciter:id}))return;
         if(!verseOnly && back!==playSheet && play && play.source!==id){
@@ -634,9 +634,9 @@
   }
   function startRange(keys,paused=false,breaks=[],bookmark=null){
     if(listener!=="idle" || document.hidden || !panel.hidden || !keys.length || window.exam?.capturing())return;
-    const [source,label,,chapter]=voiceById.get(state.reciter);
+    const [source,label,,chapter]=voiceById.get(bookmark?.source||state.reciter);
     let queue=keys,transitions=breaks;
-    if(chapter){
+    if(chapter && !bookmark?.voices){
       // A list may contain the same surah twice or out of canonical order.
       const gaps=new Set(breaks);
       queue=[];transitions=[];
@@ -659,11 +659,11 @@
       }
     }
     stop();dismiss();
-    const resume=chapter?null:bookmark;
+    const resume=chapter && !bookmark?.voices?null:bookmark;
     const index=resume?.index||0;
-    const p=play={keys:queue,key:queue[index],index,chapter,source,breaks:transitions,kind:paused?"paused":"loading"};
+    const p=play={keys:queue,key:queue[index],index,chapter,source,scheduled:!!bookmark?.voices,breaks:transitions,kind:paused?"paused":"loading"};
     stopButton.hidden=false;
-    p.request=native("play",{source,label,key:p.key,keys:queue,breaks:transitions,paused,...resume,...preferences(chapter)},(kind,text)=>receive(p,kind,text));
+    p.request=native("play",{source,label,key:p.key,keys:queue,breaks:transitions,paused,...resume,...preferences(chapter && !bookmark?.voices)},(kind,text)=>receive(p,kind,text));
   }
   function receive(p,kind,text){
     if(play!==p)return;
@@ -708,6 +708,12 @@
     if(data.id!=null && play?.request!==data.id)return;
     if(play && Number.isInteger(data.index)){
       play.index=data.index;
+      if(voiceById.has(data.source) && play.source!==data.source){
+        play.source=data.source;
+        play.chapter=voiceById.get(data.source)[3];
+        if(layer.querySelector(".audio-settings"))options();
+        else if(layer.querySelector(".audio-quick"))quick();
+      }
       refreshControls();
       if(data.speed==null)return;
     }
@@ -716,7 +722,7 @@
   };
   window.playbackRestore=data=>{
     if(play || !voiceById.has(data.source) || !validKey(data.key))return;
-    const p=play={keys:data.keys,key:data.key,breaks:data.breaks||[],chapter:voiceById.get(data.source)[3],source:data.source,request:data.id};
+    const p=play={scheduled:!!data.scheduled,keys:data.keys,key:data.key,breaks:data.breaks||[],chapter:voiceById.get(data.source)[3],source:data.source,request:data.id};
     stopButton.hidden=false;
     requests.set(data.id,(kind,text)=>receive(p,kind,text));
     window.playbackSettings(data);receive(p,data.kind,p.key);

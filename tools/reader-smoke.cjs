@@ -28,6 +28,13 @@ const server=createServer(async (req,res)=>{
  });
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ if(process.argv.includes("--compat-only")){
+   await require('./activity-review-test.cjs')(page);
+   await require('./playlists-test.cjs')(page);
+   await page.addInitScript(()=>{delete Array.prototype.at;});
+   await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
+   assert.deepEqual(errors,[]);console.log("Compatibility, group editing and playlist voices passed");return;
+ }
  if(process.argv.includes("--follow-only")){
    await require('./follow-test.cjs')(page);
    assert.deepEqual(errors,[]);

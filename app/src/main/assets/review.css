@@ -59,3 +59,7 @@
 .review-actions button{flex:1 1 auto}
 .review-grid button,.review-range button{user-select:none;-webkit-user-select:none}
 #panel .review-home .review-range button:first-child{touch-action:pan-y}
+
+#panel .review-range .review-actions[hidden]{display:none}
+#panel .review-range .review-actions button:nth-child(2){color:#992333;background:#fff1ef}
+#panel .review-range strong{overflow-wrap:anywhere}

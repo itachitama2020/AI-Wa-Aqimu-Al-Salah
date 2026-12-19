@@ -18,7 +18,7 @@ class RecitationService : Service() {
         var id = data.getInt("id")
         var source = data.getString("source")
         var label = data.optString("label",source).take(128)
-        val chapter = RecitationFiles.chapter(source)
+        val chapter get() = RecitationFiles.chapter(source)
         val segmented = data.has("breaks")
         val queue = RecitationQueue(data.optJSONArray("keys")?.let { keys ->
             require(keys.length() in 1..RecitationQueue.LIMIT)
@@ -33,7 +33,18 @@ class RecitationService : Service() {
                 }
             }
         })
-        var uid = data.optString("uid").takeIf { segmented && !chapter && playlistId.matches(it) }
+        // Sparse changes keep a full khatma compact. The service owns the
+        // schedule even while the WebView is suspended or recreated.
+        private val voices = java.util.TreeMap<Int, String>()
+        private val labels = mutableMapOf<String,String>()
+        private var verseRepeats = 1
+        fun selectVoice() {
+            val id = voices.floorEntry(queue.index)?.value ?: return
+            source = id
+            label = labels.getValue(id)
+            queue.each = if (chapter) 1 else verseRepeats
+        }
+        var uid = data.optString("uid").takeIf { segmented && playlistId.matches(it) }
         var offset = 0L
         val credited = mutableSetOf<String>()
         var speed = 1f
@@ -45,24 +56,45 @@ class RecitationService : Service() {
         fun configure(data: JSONObject) {
             val voice = data.optString("source",source)
             require(voice in RecitationCache.ids && RecitationFiles.chapter(voice) == chapter)
+            if (voice != source && voices.isNotEmpty()) {
+                voices[queue.index] = voice
+                labels[voice] = data.optString("label",voice).take(128)
+            }
             source = voice
             label = data.optString("label",label).take(128)
             speed = (data.optDouble("speed",speed.toDouble()) * 10).roundToInt().coerceIn(3,20)/10f
             delay = data.optInt("delay",delay).coerceIn(0,10)
             offlineOnly = data.optBoolean("offlineOnly",offlineOnly)
-            queue.each = if (chapter) 1 else data.optInt("each",queue.each).coerceIn(0,5)
+            if (!chapter || data.has("voices")) verseRepeats = data.optInt("each",verseRepeats).coerceIn(0,5)
+            queue.each = if (chapter) 1 else verseRepeats
             queue.count = data.optInt("count",queue.count).coerceIn(0,5)
         }
         init {
             val pattern = Regex("[1-9][0-9]{0,2}:[1-9][0-9]{0,2}")
-            require(queue.keys.all { pattern.matches(it) && (!chapter || it.endsWith(":1")) })
+            data.optJSONArray("voices")?.let { rows ->
+                require(uid != null && rows.length() in 1..2000)
+                val names = data.getJSONObject("voiceLabels")
+                for (n in 0 until rows.length()) {
+                    val row = rows.getJSONArray(n)
+                    val start = row.getInt(0)
+                    val id = row.getString(1)
+                    require(start in queue.keys.indices && id in RecitationFiles.ids && voices.put(start,id)==null)
+                    labels[id] = names.getString(id).take(128)
+                }
+                require(voices.firstKey()==0)
+            }
+            require(queue.keys.withIndex().all { (i,key) ->
+                pattern.matches(key) && (!RecitationFiles.chapter(voices.floorEntry(i)?.value ?: source) || key.endsWith(":1"))
+            })
             configure(data)
             if (uid != null) {
                 require(queue.move(data.optInt("index",0)) && queue.key == data.getString("key"))
+                selectVoice()
+                require(source == data.getString("source"))
                 offset = data.optLong("offset",0L).coerceIn(0L,Int.MAX_VALUE.toLong())
             }
         }
-        fun settings(): JSONObject = JSONObject().put("each",queue.each).put("count",queue.count)
+        fun settings(): JSONObject = JSONObject().put("each",verseRepeats).put("scheduled",voices.isNotEmpty()).put("count",queue.count)
             .put("delay",delay).put("speed",speed.toDouble()).put("offlineOnly",offlineOnly)
         fun snapshot(): JSONObject = settings().put("key",queue.key).put("keys",JSONArray(queue.keys))
             .put("label",label).put("source",source).put("id",id).put("kind",kind)
@@ -122,7 +154,7 @@ class RecitationService : Service() {
                     if (old != p.source) p.offset = 0L
                 }
                 "pause", "resume" -> { p.paused = action == "pause"; p.kind = if (p.paused) "paused" else "loading" }
-                "next", "previous" -> if (p.queue.move(if (action=="next") 1 else -1)) p.offset = 0L
+                "next", "previous" -> if (p.queue.move(if (action=="next") 1 else -1)) { p.offset = 0L; p.selectVoice() }
             }
         }
     }
@@ -389,6 +421,7 @@ class RecitationService : Service() {
 
     private fun prepare(announce:Boolean = true, waitMs: Long = 0L) {
         val p = current ?: return
+        p.selectVoice()
         clearMedia()
         remember(p, p.offset)
         scheduleGap(waitMs)
@@ -487,7 +520,7 @@ class RecitationService : Service() {
         if (kind != p.kind || p.previousIndex != p.queue.index) {
             p.kind = kind
             if (p.segmented && p.previousIndex != p.queue.index) {
-                bridge?.get()?.settings(JSONObject().put("id",p.id).put("index",p.queue.index))
+                bridge?.get()?.settings(JSONObject().put("id",p.id).put("index",p.queue.index).put("source",p.source))
             }
             p.previousIndex = p.queue.index
             p.reply(kind,p.queue.key)
