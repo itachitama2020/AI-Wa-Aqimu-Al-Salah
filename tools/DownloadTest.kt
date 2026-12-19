@@ -7,14 +7,6 @@ import java.nio.file.Files
 
 // Run on a desktop JVM with UpdateDownload.kt and kotlinx-coroutines-core.
 fun main() = runBlocking {
-    for (abi in listOf("arm64-v8a","armeabi-v7a","x86","x86_64")) {
-        val apk = "Warattil-Al-Quran-AI-$abi.apk"
-        check(updateAsset(arrayOf(abi), setOf(UNIVERSAL_APK,apk)) == apk)
-        check(updateAsset(arrayOf(abi), setOf(UNIVERSAL_APK)) == UNIVERSAL_APK)
-        check(updateAsset(arrayOf(abi), setOf(apk)) == apk)
-    }
-    check(updateAsset(arrayOf("unknown"), setOf(UNIVERSAL_APK)) == UNIVERSAL_APK)
-    check(runCatching { updateAsset(arrayOf("arm64-v8a"),setOf("../unknown.apk")) }.isFailure)
     val data = ByteArray(384123) { (it*31).toByte() }
     val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
     val temp = Files.createTempDirectory("wartil-test").toFile()

@@ -7,18 +7,6 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.*
 
-internal const val UNIVERSAL_APK = "Warattil-Al-Quran-AI.apk"
-
-internal fun updateAsset(abis: Array<String>, available: Set<String>): String {
-    val abi = abis.firstOrNull()
-    if (abi in setOf("arm64-v8a","armeabi-v7a","x86","x86_64")) {
-        val name = "Warattil-Al-Quran-AI-$abi.apk"
-        if (name in available) return name
-    }
-    require(UNIVERSAL_APK in available)
-    return UNIVERSAL_APK
-}
-
 internal class UpdateProblem(val detail: String) : IOException(detail)
 
 internal fun updateReason(e: Exception): String = when {

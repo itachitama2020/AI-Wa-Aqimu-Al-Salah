@@ -63,7 +63,7 @@ class ReaderJobs : JobService() {
         private const val BACKUP = 811
         private const val UPDATE = 812
         private const val REPO = "itachitama2020/Warattil-Al-Quran-AI"
-        private const val FILE = UNIVERSAL_APK
+        private const val FILE = "Warattil-Al-Quran-AI.apk"
         private const val MIME = "application/vnd.android.package-archive"
         private const val ROOT = "https://github.com/$REPO/releases"
         private fun prefs(c: Context) = c.getSharedPreferences("services",0)
@@ -231,14 +231,13 @@ class ReaderJobs : JobService() {
             }
         internal fun unpack(raw: String): Release {
             val json = JSONObject(raw)
-            val asset = updateAsset(android.os.Build.SUPPORTED_ABIS, setOf(json.optString("asset", FILE)))
-            return release(json.getString("tag"), json.getLong("size"), json.getString("digest"), asset)
-                .copy(pages=json.optString("pages"))
+            require(json.optString("asset", FILE) == FILE)
+            return release(json.getString("tag"), json.getLong("size"), json.getString("digest")).copy(pages=json.optString("pages"))
         }
-        private fun release(tag: String, size: Long, digest: String, asset: String): Release {
+        private fun release(tag: String, size: Long, digest: String): Release {
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
             require(size in 1..800000000L && digest.matches(Regex("sha256:[0-9a-f]{64}")))
-            return Release(tag,"$ROOT/download/$tag/$asset",size,digest)
+            return Release(tag,"$ROOT/download/$tag/$FILE",size,digest)
         }
         // Retire only a completed or superseded installation, not an interrupted one.
         fun cleanupInstalled(c: Context) {
@@ -286,12 +285,10 @@ class ReaderJobs : JobService() {
             require(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
             if (!newer(c, tag)) return null
             val assets = json.getJSONArray("assets")
-            val files = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.getString("name") }
-            val asset = updateAsset(android.os.Build.SUPPORTED_ABIS, files.keys)
-            val file = files.getValue(asset)
+            val file = (0 until assets.length()).map { assets.getJSONObject(it) }.single { it.getString("name")==FILE }
             val size = file.getLong("size")
-            return release(tag,size,file.getString("digest"),asset).copy(
-                pages = if (asset == FILE) pageHint(json.optString("body"), size)?.marker.orEmpty() else ""
+            return release(tag,size,file.getString("digest")).copy(
+                pages = pageHint(json.optString("body"), size)?.marker.orEmpty()
             )
         }
         private fun valid(c: Context, apk: File, r: Release): Boolean {
