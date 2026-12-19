@@ -54,7 +54,8 @@ module.exports=async reader=>{
    await page.waitForSelector(".pl-lifted",{state:"detached"});
   };
   await page.tap("#playlists");
-  await swap(".pl-play",0,1);
+  // Starting on the nested play icon must not lose pointer capture to its parent.
+  await swap(".pl-badge",0,1);
   assert.equal((await lists())[1].name,initial[0].name);
   await swap(".pl-play",1,0);
   assert.deepEqual(await lists(),initial);
@@ -72,6 +73,8 @@ module.exports=async reader=>{
   await drag(".pl-part",true);
   await drag(".pl-part",false);
   await drag(".pl-part",false,true);
+  assert.equal(await page.locator(".pl-lifted").count(),0);
+  assert.equal(await page.evaluate(()=>plays.length),0);
   await drag(".pl-part",false);
   assert.deepEqual(await lists(),initial,"draft must not be persisted before saving");
   await page.tap(".pl-save");

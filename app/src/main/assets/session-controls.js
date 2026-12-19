@@ -60,7 +60,7 @@ window.sessionControls=(()=>{
       btn.dataset.cue=value;
     }
     drawCue();
-    toggle("hideVerseMarks","إخفاء فواصل الآيات وأرقامها مع الكلمات",refreshLabels);
+    toggle("hideVerseMarks","إخفاء فواصل الآيات وأرقامها مع الكلمات",paint);
     toggle("replayMask","إخفاء الآية عند التكرار",()=>{clearReplayView();paint();});
     body.append(element("p","هذا الخيار لإعادة إخفاء بقية الآية أثناء تكرارها."));
     const option=element("label","إظهار زر الإيقاف المؤقت");

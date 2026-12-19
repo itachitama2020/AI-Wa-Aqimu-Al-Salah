@@ -481,7 +481,6 @@ function refreshLabels() {
   document.body.dataset.ui = state.ui;
   reader.dataset.theme = state.theme;
   reader.dataset.masked=String(isHidden());
-  reader.classList.toggle("hide-verse-marks",state.hideVerseMarks && isHidden());
   get("position").textContent = Quran.chapters[chapter].split(" ").slice(1).join(" ") || Quran.chapters[chapter];
   get("position").dataset.chapter=chapter;
   get("position").setAttribute("aria-label",Quran.chapters[chapter]);

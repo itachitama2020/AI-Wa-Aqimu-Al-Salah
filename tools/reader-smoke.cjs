@@ -33,6 +33,13 @@ const server=createServer(async (req,res)=>{
    assert.deepEqual(errors,[]);
    return;
  }
+ if(process.argv.includes("--goals-only")){
+   await require('./goals-review-test.cjs')(page);
+   assert.deepEqual(errors,[]);console.log('Goals passed');return;
+ }
+ await require('./verse-disclosure-test.cjs')(page);
+ if(process.argv.includes("--markers-only")){assert.deepEqual(errors,[]);return;}
+ await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
  await require('./mic-goal-test.cjs')(page);
  if(process.argv.includes("--mic-goal-only")){assert.deepEqual(errors,[]);return;}
  await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});

@@ -61,7 +61,7 @@
 .today-card button{border:0;background:transparent;color:var(--accent);padding:4px}
 .today-card .goal-line{margin-block:9px;min-width:0;touch-action:pan-y}
 .today-card .goal-open{
-  display:grid;grid-template-columns:40px minmax(0,1fr) 24px;grid-template-rows:auto auto 5px;
+  display:grid;grid-template-columns:40px minmax(0,1fr) 24px;grid-template-rows:auto auto 9px;
   width:100%;padding:8px 0 0;overflow:hidden;gap:2px 7px;align-items:center;
   text-align:start;background:#effffa12;border:1px solid #ffffff32;border-radius:14px;
 }
@@ -234,4 +234,18 @@ body[data-ui=dark] .goal-date-icon.goal-late{color:#ffd771}
   #panelBody .goal-activity{grid-template-columns:1fr 44px}
   #panelBody .goal-calendar{grid-area:1/1/2/3}
   #panelBody .goal-streak{display:flex;gap:7px;align-items:center;justify-content:center}
+}
+
+/* Keep a visible leading glint when a single word is narrower than a pixel. */
+#panelBody .today-card .goal-open progress{
+  height:9px;margin:0;width:100%;border-radius:0;direction:rtl
+}
+#panelBody .today-card .goal-open progress.has-reading::-webkit-progress-bar{
+  background:linear-gradient(to left,#fff3ad 4px,transparent 4px),#ffffff25
+}
+#panelBody .today-card .goal-open progress.has-reading::-webkit-progress-value{
+  background:linear-gradient(to left,#ffe9a4,#9effdf);border-radius:6px
+}
+#panelBody .goal-list-card progress.goal-range-track.has-reading{
+  box-shadow:inset 0 0 0 1px #2acb8199;height:8px
 }

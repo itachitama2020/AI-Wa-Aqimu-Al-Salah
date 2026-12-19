@@ -207,9 +207,16 @@ function mapHafsWords(page){
   const point=i=>((u24(i)<<8)>>8)/1000;
   const keys=Quran.madinah[content.dataset.page],tokens=[null];
   if(keys.length!==byte(0))throw Error("Hafs verse index mismatch");
+  // Hafs stores verse markers separately, sometimes bottom-to-top.
+  // Sort once by baseline and right-to-left position in page coordinates.
+  const marks=Array.from(content.querySelectorAll(".ayah-mark"),node=>{
+    const point=node.children[1];
+    return {node,x:Number(point?.getAttribute("ayah:x")),y:Number(point?.getAttribute("ayah:y"))};
+  });
+  marks.sort((a,b)=>Math.abs(a.y-b.y)<2 ? b.x-a.x : a.y-b.y);
   for(const [i,key] of keys.entries()){
     const row=[],words=[];
-    wordGroups.set(key,words);paintRows.push({key,row});
+    wordGroups.set(key,words);paintRows.push({key,row,mark:marks[i]?.node,last:key+":"+byte(i+1)});
     for(let j=1;j<=byte(i+1);j++){
       const token=key+":"+j;
       tokens.push({key,token,row,words,index:j-1,end:orderOf(token)});
@@ -267,7 +274,7 @@ function mapWords(content, directory) {
       const partner = joinedWord() && token==="37:130:3" ? "37:130:4" : null;
       return {node,token,partner,end:orderOf(partner || token),score:0};
     });
-    paintRows.push({key,row});
+    paintRows.push({key,row,mark:groups.at(-1),last:row.at(-1)?.token});
   }
   return page;
 }
@@ -372,7 +379,19 @@ function paintPageRows(rows) {
     }
     return result;
   };
-  for (const {key,row} of rows) {
+  const maskMarks=masked && state.hideVerseMarks;
+  for (const entry of rows) {
+    const {key,row,mark,last}=entry;
+    if(mark && (maskMarks || entry.concealed)){
+      // Match the last printed word, including a hint or a masked replay.
+      const end=entry.lastOrder ??= orderOf(last);
+      const concealed=!!(maskMarks && (state.replayMask && replay && key===w.echoKey ?
+        end>replayEnd : end>through && !w.hints.has(last) && !w.correct.has(last)));
+      if(entry.concealed!==concealed){
+        mark.classList.toggle("concealed-marker",concealed);
+        entry.concealed=concealed;
+      }
+    }
     const marked = hasBookmark(key) || Boolean(state.notes[key]);
     for (const cell of row) {
       const {node,token,partner} = cell;
@@ -783,6 +802,7 @@ function engineEvent(raw) {
     queueReaderSave();
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
+    if(window.queueGoalProgress && !panel.hidden)window.queueGoalProgress();
     if(!followReadingPosition())paint();
     return;
   }

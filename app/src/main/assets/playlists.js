@@ -76,11 +76,14 @@ window.openPlaylists=(()=>{
       const button=start.target.closest(".pl-play,.pl-part");
       if(!button || !start.isPrimary || start.button!==0 || panel.hidden)return;
       const row=button.closest(".pl-row"),next=row.nextElementSibling;
+      // Take capture before a descendant gets implicit touch capture. Switching
+      // owners mid-drag fires lostpointercapture and can abort a valid gesture.
+      if(start.isTrusted)button.setPointerCapture(start.pointerId);
       const index=Number(row.dataset.order),visit=panelVisit;
       const events=new AbortController(),opts={capture:true,signal:events.signal};
       const valid=()=>row.isConnected && !document.hidden && !panel.hidden && visit===panelVisit;
       let target=index,y=start.clientY,dragging=false,frame=0,offset=0,shift=0;
-      const timer=setTimeout(lift,550);
+      const holdMs=440,timer=setTimeout(lift,holdMs);
       function lift(){
         if(!valid())return cancel();
         lifted=true;
@@ -104,7 +107,10 @@ window.openPlaylists=(()=>{
         const top=screenHeading.getBoundingClientRect().bottom,bottom=panel.getBoundingClientRect().bottom;
         const dy=Math.max(-16,Math.min(16,Math.min(0,y-top-48)*.35+Math.max(0,y-bottom+48)*.35));
         const before=panel.scrollTop;
-        if(dy)panel.scrollTop+=dy;
+        // A translated row can extend scrollHeight. Bound auto-scroll by
+        // actual neighbours rather than chasing the lifted row indefinitely.
+        if(dy && (dy>0?row.nextElementSibling:row.previousElementSibling)?.matches(".pl-row"))
+          panel.scrollTop+=dy;
         if(before!==panel.scrollTop)frame=requestAnimationFrame(draw);
         const rect=row.getBoundingClientRect(),h=rect.height;
         const wanted=Math.max(top,Math.min(bottom-h,y-offset));
@@ -129,18 +135,15 @@ window.openPlaylists=(()=>{
       function track(e){
         if(e.pointerId!==start.pointerId)return;
         if(!dragging && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)<10)return;
-        if(!lifted && e.timeStamp-start.timeStamp>=550)lift();
+        if(!lifted && e.timeStamp-start.timeStamp>=holdMs)lift();
         if(!lifted){invalidatePress();return cancel();}
-        if(!dragging){
-          dragging=true;
-          button.setPointerCapture(e.pointerId);
-        }
+        dragging=true;
         y=e.clientY;
         if(!frame)frame=requestAnimationFrame(draw);
       }
       function release(e){
         if(e.pointerId!==start.pointerId)return;
-        if(!lifted && e.timeStamp-start.timeStamp>=550)lift();
+        if(!lifted && e.timeStamp-start.timeStamp>=holdMs)lift();
         if(!valid() || !lifted)return cancel();
         if(dragging && frame){cancelAnimationFrame(frame);draw();}
         cancel();
@@ -150,7 +153,9 @@ window.openPlaylists=(()=>{
       for(const name of ["pointerdown","pointercancel","visibilitychange","keydown"])
         document.addEventListener(name,cancel,opts);
       for(const name of ["blur","pagehide"])window.addEventListener(name,cancel,{signal:events.signal});
-      button.addEventListener("lostpointercapture",cancel,opts);
+      button.addEventListener("lostpointercapture",e=>{
+        if(e.target===button && e.pointerId===start.pointerId)cancel();
+      },opts);
       document.addEventListener("pointermove",track,opts);
       document.addEventListener("pointerup",release,opts);
     });
@@ -161,6 +166,14 @@ window.openPlaylists=(()=>{
       btn.setAttribute("aria-label",label);
       btn.disabled=i+delta<0||i+delta>=length;
     }
+  }
+  function readPoint(uid){
+    if(!uid)return null;
+    try{
+      const p=JSON.parse(host?.playlistPosition?.(uid)||"null");
+      if(Number.isInteger(p?.index) && p.index>=0 && validKey(p.key))return p;
+    }catch(_){}
+    return null;
   }
   function home(){
     const root=screen("قوائم التشغيل");
@@ -179,7 +192,7 @@ window.openPlaylists=(()=>{
     lists.forEach(({name,items},i)=>{
       const card=box(root,"pl-row");
       card.dataset.order=i;
-      const play=button("",()=>{
+      function launch(restart){
         if(listener!=="idle"){notice("أوقف التسميع قبل الاستماع.");return;}
         let uid=lists[i].uid;
         // Assign a stable identity on first playback, including pre-upgrade lists.
@@ -195,22 +208,23 @@ window.openPlaylists=(()=>{
           closeScreen();
           window.verseUI.startRange(keys,false,breaks,{uid,index,offset});
         };
-        const saved=host?.playlistPosition?.(uid);
-        if(!saved)return go();
-        let point;
-        try{point=JSON.parse(saved);}catch(_){return go();}
-        if(!Number.isInteger(point?.index)||!validKey(point.key)||keys[point.index]!==point.key)return go();
+        const point=restart?null:readPoint(uid);
+        if(!point || keys[point.index]!==point.key)return go();
         // A different reciter can have entirely different timings.
         const ms=point.source===state.reciter && Number.isSafeInteger(point.offset) && point.offset>0?point.offset:0;
-        const choice=screen(name,home);
-        const [surah,verse]=point.key.split(":");
-        choice.append(element("h3",Quran.chapters[surah]+" · الآية "+arabic(Number(verse))));
-        button("إكمال",()=>go(point.index,ms),choice,"primary pl-resume");
-        button("من البداية",()=>go(),choice,"pl-restart");
-      },card,"pl-play");
+        go(point.index,ms);
+      }
+      const point=readPoint(lists[i].uid);
+      const play=button("",()=>launch(false),card,"pl-play"+(point?" pl-resume":""));
+      const badge=box(play,"pl-badge");
+      badge.setAttribute("aria-hidden","true");
       const summary=box(play,"pl-summary");
-      summary.append(element("strong",name),element("small",caption(items[0])+(items.length>1?"  ·  +"+arabic(items.length-1):"")));
-      play.setAttribute("aria-label","تشغيل "+name);
+      const title=point?"إكمال · "+verseLabel(point.key):caption(items[0])+(items.length>1?"  ·  +"+arabic(items.length-1):"");
+      summary.append(element("strong",name),element("small",title));
+      play.setAttribute("aria-label",(point?"إكمال ":"تشغيل ")+name);
+      const restart=button("",()=>launch(true),card,"pl-icon pl-restart");
+      restart.setAttribute("aria-label","من البداية · "+name);
+      restart.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.3 7M4 4v6h6"/><path d="m11 9 4 3-4 3z" fill="currentColor" stroke="none"/></svg>';
       const menu=()=>manage(i);
       play.setAttribute("aria-description","اضغط مطوّلًا للخيارات، أو اسحب بعد الضغط لتغيير الترتيب");
       button("⋯",menu,card,"pl-icon").setAttribute("aria-label","خيارات "+name);

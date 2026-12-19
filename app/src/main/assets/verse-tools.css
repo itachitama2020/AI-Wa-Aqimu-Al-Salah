@@ -180,12 +180,15 @@
 #panelBody .pl-screen .pl-remove{color:#a33332;background:#fff0ec;border-color:#eac2b9}
 body[data-ui=dark] #panelBody .pl-screen .pl-remove{color:#ffcebf;background:#502628}
 #panelBody .pl-play,.pl-part{flex:1;display:flex;align-items:center;text-align:start;gap:12px;overflow-wrap:anywhere}
-.pl-play::before{content:"";width:42px;height:42px;flex:none;border-radius:50%;background:var(--glass);
+#panelBody .pl-play .pl-badge{width:42px;height:42px;flex:none;border-radius:50%;background:var(--glass);
+ display:grid;place-items:center;pointer-events:auto;
  box-shadow:inset 0 0 0 1px #dab572;background-color:#0a574c}
-.pl-play{position:relative}
-.pl-play::after{content:"";position:absolute;right:22px;width:13px;height:16px;background:#ffedbb;clip-path:polygon(0 0,100% 50%,0 100%)}
-.pl-summary{display:grid;gap:3px;min-width:0}
-.pl-summary small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panelBody .pl-row .pl-restart{display:grid;place-items:center;background:var(--pale);border:1px solid var(--edge);box-shadow:var(--bloom);border-radius:50%;min-height:44px}
+.pl-restart svg{pointer-events:none;width:23px;height:23px;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.pl-resume .pl-summary small{color:var(--accent);font-weight:600}
+.pl-badge::after{content:"";margin-left:3px;width:13px;height:16px;background:#ffedbb;clip-path:polygon(0 0,100% 50%,0 100%)}
+.pl-summary{display:grid;flex:1;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0}
+.pl-summary small,.pl-summary strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
 #panelBody .pl-kinds button{padding:6px 2px;font-size:.9rem}
 .pl-bound{padding:10px;gap:8px}
@@ -200,7 +203,7 @@ body[data-ui=dark] #panelBody .pl-screen .pl-remove{color:#ffcebf;background:#50
 #panelBody .pl-grid button[aria-pressed=true]::before{content:"✓ ";font-weight:bold}
 @media(max-width:370px){.pl-kinds{grid-template-columns:1fr 1fr}}
 /* Keep fast swipes native until the row has been held for reordering. */
-.pl-screen :is(.pl-play,.pl-part){user-select:none;-webkit-touch-callout:none}
+.pl-screen :is(.pl-play,.pl-part){user-select:none;touch-action:pan-y;-webkit-touch-callout:none}
 #panel:has(.pl-lifted){overflow-anchor:none}
 #panelBody .pl-row.pl-lifted{
  position:relative;z-index:1;outline:2px solid var(--accent);

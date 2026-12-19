@@ -1,6 +1,6 @@
 'use strict';
 module.exports=async page=>{
- const snapshot=await page.evaluate(()=>{
+ const snapshot=await page.evaluate(async()=>{
    const check=(ok,msg)=>{if(!ok)throw Error(msg)};
    const plan={id:'reading',name:'قراءة',kind:'قراءة',from:1,to:7,daily:2,done:[],archived:false,browse:false,ranges:'p1-7',unit:'p'};
    state.activity={plans:[plan],active:plan.id,history:[],totals:{}};
@@ -12,7 +12,14 @@ module.exports=async page=>{
      const start={surah:1,ayah,word:1},word={...start,word:wordCount('1:'+ayah)};
      window.nativeWord(listenerOwner,JSON.stringify({type:'position',state:'locked',observed:[{word,span:{start,end:word},per:0}]}));
    };
-   for(let v=1;v<=7;v++)speak(v);
+   speak(1);
+   showMenu();
+   const visibleMeter=body.querySelector('.goal-open progress'),first=visibleMeter.value;
+   speak(2);
+   await new Promise(resolve=>setTimeout(resolve,450));
+   check(first>0 && visibleMeter.isConnected && visibleMeter.value>first,'live visible goal did not advance');
+   closeScreen();
+   for(let v=3;v<=7;v++)speak(v);
    check(visited.has(1),'first page missing');
    const meter=()=>body.querySelector('.goal-open progress')?.value;
    showMenu();

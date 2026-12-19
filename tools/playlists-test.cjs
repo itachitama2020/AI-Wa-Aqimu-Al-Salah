@@ -91,8 +91,8 @@ module.exports=async reader=>{
   }
   assert.notEqual(points[0],points[1]);
   for(const [i,index,offset] of [[0,3,1550],[1,12,4210],[0,0,0],[1,12,4210]]){
-    await page.locator(".pl-play").nth(i).tap();
-    await tap(offset?".pl-resume":".pl-restart");
+    assert.equal(await page.locator(".pl-resume").count(),2);
+    await page.locator(offset?".pl-resume":".pl-restart").nth(i).tap();
     const request=await page.evaluate(()=>plays.at(-1));
     assert.equal(request.uid,points[i]);
     assert.equal(request.index,index);
@@ -106,7 +106,6 @@ module.exports=async reader=>{
   await tap(".pl-remove");
   assert.equal((await lists()).length,1);
   assert.equal(await page.evaluate(uid=>sessionStorage.getItem(uid),points[0]),null);
-  await tap(".pl-play");
   await tap(".pl-restart");
   const requests=await page.evaluate(()=>plays);
   assert.equal(requests.length,1);

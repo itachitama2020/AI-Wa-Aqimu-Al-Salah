@@ -243,6 +243,20 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                     if (item.has("dailyMinutes")) put("dailyMinutes",requireNotNull(integer(item.opt("dailyMinutes"),1L..1440L)))
                     if (item.has("duration")) put("duration",requireNotNull(integer(item.opt("duration"),1L..999L)))
                     if (item.has("daily")) put("daily",requireNotNull(integer(item.opt("daily"),1L..limit.toLong())))
+                    if (item.has("readDay") && item.has("readPages")) {
+                        val date = item.getString("readDay")
+                        requireGoalDay(date)
+                        val pages = requireNotNull(record(item.get("readPages"), false) { key, raw ->
+                            val number = key.toLongOrNull()
+                            val bits = boundedText(raw, 256)
+                            if (number == null || number !in from..to || number.toString() != key || bits == null) null
+                            else bits.takeIf { it == "*" || (it.length % 4 == 0 && coverageBits.matches(it)) }
+                        })
+                        if (pages.length() > 0) {
+                            put("readDay", date)
+                            put("readPages", pages)
+                        }
+                    }
                     if (item.has("partialUnits")) {
                         // All 114 one-based surah IDs with dates, separators and no trailing comma.
                         val progress = requireNotNull(boundedText(item.get("partialUnits"), 1601))
@@ -382,6 +396,7 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
     }
 
     private companion object {
+        val coverageBits = Regex("[A-Za-z0-9+/]+={0,2}")
         val goalLimits = mapOf("p" to 604, "s" to 114, "j" to 30, "h" to 60)
         val goalFlags = listOf("archived", "repeat", "memory", "browse", "anyAmount", "manzil",
             "strict", "noVoice", "noManual", "listen", "autoCycle", "weeks")
