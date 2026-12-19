@@ -10,6 +10,7 @@ main [data-feedback=skip] path{fill:var(--skipped)!important}
 
 /* Preserve line geometry and cover both the current and adjacent pages. */
 #reader .concealed-marker{visibility:hidden;pointer-events:none}
+main .medallion{--ink:#10291f}
 main .medallion path[fill="#000000"],main .medallion path[fill="#040000"]{fill:#10291f!important}
 main .ayah-mark path{fill:var(--ink)!important}
 main .ayah-mark-ornament path{fill:var(--accent)!important}

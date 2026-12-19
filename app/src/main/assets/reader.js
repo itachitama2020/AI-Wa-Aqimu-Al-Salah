@@ -1773,10 +1773,11 @@ function fitPrintMarkers(svg){
   svg.dataset.laidOut="1";
 }
 function fitMarkerRow(row,y,classic){
-  let ink=0,left=Infinity,right=-Infinity;
+  let ink=0,fixed=0,left=Infinity,right=-Infinity;
   for(const item of row){
     const {node,box,x,em}=item;
     const mark=node.classList.contains("medallion");
+    if(mark)fixed+=markerWidth;
     item.scale=mark?markerWidth/box.width:classic?em:.00702;
     item.dy=mark?(box.y+box.height/2)*(item.scale-(classic?em:.00702)):0;
     ink+=item.scale*box.width;
@@ -1784,7 +1785,15 @@ function fitMarkerRow(row,y,classic){
     right=Math.max(right,x+(box.x+box.width)*em);
   }
   const slots=row.length-1;
-  const span=classic?Math.min(329,Math.max(right-left,ink+1.2*slots)):325;
+  const span=Math.min(329,Math.max(classic?right-left:325,ink+1.3*slots));
+  // Keep the number at its standard size and reserve clear space on
+  // both sides. Scale only crowded lines, equally on both axes.
+  const available=span-fixed-1.3*slots;
+  if(ink-fixed>available+.00001 && available>0){
+    const factor=available/(ink-fixed);
+    for(const item of row)if(!item.node.dataset.verseNumber)item.scale*=factor;
+    ink=fixed+available;
+  }
   const gap=slots?Math.max(0,Math.min(classic?12:6,(span-ink)/slots)):0;
   let cursor=(345+ink+slots*gap)/2;
   for(const {node,box,scale,dy} of row){
@@ -1802,7 +1811,7 @@ function layoutRows(svg) {
       node.dataset.baseline=node.transform.baseVal.getItem(0).matrix.f;
       node.dataset.baseTransform=node.getAttribute("transform");
       const list=node.transform.baseVal,first=list.getItem(0).matrix;
-      if(node.dataset.token || node.dataset.verseNumber){
+      if(node.dataset.token || node.dataset.verseNumber || node.dataset.sign){
         const row=marked.get(first.f);
         if(row)row.push({node,box:node.getBBox(),x:first.e,em:Math.abs(list.getItem(1).matrix.a)});
       }
@@ -1819,6 +1828,13 @@ function layoutRows(svg) {
     for(const [y,row] of marked)fitMarkerRow(row,y,true);
     svg.dataset.laidOut="1";
     return;
+  }
+  // A detached subpixel contour far outside the word on page 289
+  // inflates its hit box by 83 units. Match only this exact source defect.
+  if(svg.dataset.page==="289"){
+    const stray="M14109 1387H14082Q14093 1403 14100 1403Q14109 1401 14109 1387Z";
+    const path=svg.querySelector('[data-token="17:69:14"] path[d*="M14109 1387"]');
+    if(path)path.setAttribute("d",path.getAttribute("d").replace(stray,""));
   }
   alignWaqf(svg);
   wordStars(svg);
