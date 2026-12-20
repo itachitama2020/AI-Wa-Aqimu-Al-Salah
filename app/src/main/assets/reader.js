@@ -1772,6 +1772,9 @@ function fitPrintMarkers(svg){
   marks.forEach((mark,i)=>mark.setAttribute("transform",transforms[i]));
   svg.dataset.laidOut="1";
 }
+// QPC 1441 layout, is_centered on ayah rows before Ad-Duha.
+// Old Madinah has no short rows in this range outside the opening spread.
+const centeredV4Ends=new Set(["13:43","53:62","55:78","58:22","80:42","88:26","89:30"]);
 function fitTextRow(row,y,classic,opening){
   let ink=0,fixed=0,left=Infinity,right=-Infinity;
   for(const item of row){
@@ -1785,23 +1788,25 @@ function fitTextRow(row,y,classic,opening){
     right=Math.max(right,x+(box.x+box.width)*em);
   }
   const slots=row.length-1;
-  // Only the opening spread and short surah endings have ragged edges.
+  // Use the 0.0.7 layout for the opening spread and Ad-Duha through An-Nas.
+  // Check the row itself because a page may contain more than one surah.
+  const first=row[0].node.dataset;
+  const key=first.wordVerse || first.verseNumber || first.sign || first.token;
+  const preserve=opening || parseInt(key,10)>=93;
+  if(preserve && classic && !fixed)return;
   const end=row[row.length-1].node.dataset.verseNumber;
-  const [chapter,verse]=end?end.split(":").map(Number):[];
-  // The closing spread tapers over the last two lines of An-Nas.
-  const centered=opening || end==="114:5" ||
-    (end && chapterSizes.get(chapter)===verse && ink+8*slots<325);
-  const span=opening && classic?Math.min(325,Math.max(right-left,ink+1.3*slots)):325;
+  const centered=!classic && centeredV4Ends.has(end);
+  const span=preserve && fixed?Math.min(329,Math.max(classic?right-left:325,ink+1.3*slots)):325;
   // Keep the number at its standard size and reserve clear space on
   // both sides. Scale only crowded lines, equally on both axes.
-  const available=span-fixed-(classic?1.3:.8)*slots;
+  const available=span-fixed-(classic || (preserve && fixed)?1.3:.8)*slots;
   if(ink-fixed>available+.00001 && available>0){
     const factor=available/(ink-fixed);
     for(const item of row)if(!item.node.dataset.verseNumber)item.scale*=factor;
     ink=fixed+available;
   }
   const space=slots?Math.max(0,(span-ink)/slots):0;
-  const gap=centered?Math.min(classic?8:6,space):space;
+  const gap=preserve||centered?Math.min(classic?12:6,space):space;
   let cursor=(345+ink+slots*gap)/2;
   for(const {node,box,scale,dy} of row){
     const x=cursor-(box.x+box.width)*scale;

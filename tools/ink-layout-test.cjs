@@ -32,7 +32,7 @@ module.exports=async page=>{
  if(prev&&prev.y===g.dataset.baseline&&prev.x-r<.7)bad.push([p,"gap",prev.x-r]);
  if(p>2){
    const y=g.dataset.baseline;
-   if(!rows.has(y))rows.set(y,{right:r});
+   if(!rows.has(y))rows.set(y,{right:r,chapter:parseInt(g.dataset.token||g.dataset.verseNumber||g.dataset.sign,10)});
    const row=rows.get(y);row.left=x;row.end=g.dataset.verseNumber;
    if(prev?.y===y && prev.x-r>largest[0])largest=[prev.x-r,p,y];
  }
@@ -41,15 +41,20 @@ module.exports=async page=>{
    if(ed==="color" && Math.abs(m.a-.00702)>.000001)bad.push([p,"scale",m.a]);
  }
  }
- for(const {right,left,end} of rows.values()){
-   const [s,a]=end?end.split(":").map(Number):[];
+ for(const {right,left,end,chapter} of rows.values()){
+   if(chapter>=93)continue;
+
    if(Math.abs(right+left-345)>.03)bad.push([p,"center",left,right]);
-   if(end==="114:5"||end&&chapterSizes.get(s)===a)continue;
+   if(!ed.startsWith("classic")&&[255,528,534,545,586,593,594].includes(p)&&
+      ["13:43","53:62","55:78","58:22","80:42","88:26","89:30"].includes(end)){
+     if(left<=10.03)bad.push([p,"reference center",left,right]);
+     continue;
+   }
    if(Math.abs(left-10)>.03||Math.abs(right-335)>.03)bad.push([p,"edges",left,right]);
    else aligned++;
  }
  }
  return {count,aligned,largest,scales:scales.size,bad:bad.length,examples:bad.slice(0,6)}
- },ed);console.log(ed,JSON.stringify(res));if(res.count!==6236||res.bad||(ed!=="print"&&res.aligned!==8693))process.exitCode=1;
+ },ed);console.log(ed,JSON.stringify(res));if(res.count!==6236||res.bad||(ed!=="print"&&res.aligned!==(ed.startsWith("classic")?8719:8714)))process.exitCode=1;
  }
 };
