@@ -91,6 +91,7 @@ function resetWords(key, restore = false) {
   const w = practiceWords;
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.trail=null;
   w.voiceAt=0;
   w.shortGap=null;
   w.pace=[];
@@ -138,6 +139,7 @@ function beginWordTracking(free) {
   const anchor = tokenOf(current);
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.trail=null;
   w.voiceAt=0;
   w.shortGap=null;
   w.free = free;
@@ -578,6 +580,31 @@ function confirmReadingGap(w, event, previous, cursor, first, token) {
   }
   return matches;
 }
+// A weak endpoint is evidence of location, never credit for recitation.
+// Keep only the last endpoint. Each next position must prove adjacency.
+function followProvisional(w,previous,event,token,cursor,recognized) {
+  const best=event.observed[0], time=event.timeMs, voice=event.voiceMs;
+  const prior=previous?.cursor===cursor ? previous : null;
+  if(!Number.isFinite(time) || !Number.isFinite(voice) ||
+     !Number.isFinite(best.per) || best.per<0 || best.per>.25 ||
+     !(best.per===0 || best.confidence>=.6) ||
+     event.observed.some(x=>x!==best && x.per!=null && x.per<=best.per && tokenOf(x.word)!==token))return null;
+  // A rolling decoder can report the same endpoint several times.
+  // Never count the duplicate as either confirmation.
+  if(prior && prior.token===token && time>=prior.time && voice>=prior.voice){
+    w.trail={...prior,time,voice};
+    return null;
+  }
+  if(!(time>(prior ? prior.time : w.heardAt)) ||
+     !(voice-(prior ? prior.voice : w.voiceAt)>=20))return null;
+  if(!prior){
+    if(recognized || token!==cursor)return null;
+  }else if(token!==following(prior.token) || keyFrom(best.word)!==prior.key)return null;
+  // Preserve the ordinary single-miss path and never cross a whole ayah.
+  if(recognized && prior?.recognized)return prior.token;
+  w.trail={cursor,token,key:keyFrom(best.word),time,voice,recognized};
+  return null;
+}
 function engineEvent(raw) {
   const event = parse(raw);
   if (window.exam?.capturing()) {window.exam.event(event);return;}
@@ -585,8 +612,11 @@ function engineEvent(raw) {
   const w = practiceWords;
   // Only consecutive position packets may bridge a missing observation.
   // An intervening checker update does not break that sequence.
-  const gap = w.gap;
-  if (event.type === "position") w.gap = null;
+  const gap = w.gap, trail = w.trail;
+  if (event.type === "position") {
+    w.gap = null;
+    w.trail = null;
+  }
   if (event.type === "position" && event.withdrawn?.length) {
     for (const ref of event.withdrawn) {
       const token = tokenOf(ref);
@@ -665,6 +695,14 @@ function engineEvent(raw) {
     if(anchor && key!==keyFrom(current) && position>orderOf(anchor) &&
         Number.isFinite(event.timeMs) && Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
     if(anchor && token===w.next && best.word.word===1){
+      // Keep the opening concealed. Only subsequent independent endpoints
+      // can establish progress in this ayah after an uncertain opening.
+      if(!usable && resumeAt===token && !event.relocated && !event.withdrawn?.length &&
+         (!event.expected || tokenOf(event.expected)===token) && (!best.span || aligned) &&
+         best.word.surah===current.surah){
+        followProvisional(w,trail,event,token,resumeAt,false);
+        return;
+      }
       // A rolling recognition window may still describe the previous
       // ayah. Neither old audio nor a weak replay endpoint establishes
       // the new opening. A fresh isolated lock or the next word still
@@ -766,6 +804,18 @@ function engineEvent(raw) {
     let cursor = repeated || token===w.next ? token : resumeAt;
     if (!cursor) return;
     if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
+    let confirmed=null;
+    if(current && !earlier && !repeated && local && compatible && !event.relocated &&
+        !event.withdrawn?.length && (!best.span || aligned) && best.word.surah===current.surah &&
+        (trail || (!usable && token===cursor))){
+      confirmed=followProvisional(w,trail,event,token,cursor,recognized);
+      if(confirmed){
+        steps.push(confirmed);
+        cursor=token;
+      }else if(w.trail && recognized && token!==following(resumeAt) && !exactRun){
+        return;
+      }
+    }
     if(current && !earlier && !usable)return;
     const stable=local && compatible && lowError && aligned && !event.withdrawn?.length;
     // A weak verse opening can be confirmed by a fresh lock on the same
@@ -775,7 +825,7 @@ function engineEvent(raw) {
     const confirms=supportsPrevious || reaffirmed || (local && continuous && gap.heard===token && clear);
     // Direct matches and exact spans covering the expected word proceed
     // immediately. A recovery must account for every uncovered word.
-    let recovered=false;
+    let recovered=!!confirmed;
     const confirmsExpected = supportsPrevious && gap.heard === cursor;
     if (current && !earlier && !confirmsExpected && position > orderOf(cursor)) {
       const start = completeSpan ? spanStart : token;
@@ -870,6 +920,7 @@ function engineEvent(raw) {
       return;
     }
     clearReplayView();
+    w.trail=null;
     w.resuming=false;
     if (direct && !w.shortGap && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
       const elapsed=event.voiceMs-w.voiceAt;

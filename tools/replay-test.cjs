@@ -90,6 +90,42 @@ function anchor10(){
   resetWords("2:282");beginWordTracking(true);
   send(ref(10),ref(10),clock(10));verify(10);
 }
+// Weak, individually tracked endpoints remain provisional until two strong locks.
+function rolling(n,extra={},per=n<15?.17:.08) {
+  send(ref(n),ref(8),{timeMs:2000+(n-8)*400,voiceMs:1800+(n-8)*400,expected:ref(n),...extra},per,.75);
+}
+for (const start of [8,9,10]) {
+  anchor10();
+  for(let n=start;n<=10;n++)rolling(n,{},0);
+  const saved=writes;
+  for(let n=11;n<=15;n++){rolling(n);verify(10);}
+  assert.equal(writes,saved);
+  rolling(16);verify(16);
+  for(let n=11;n<=14;n++)assert(!practiceWords.correct.has("2:282:"+n));
+  for(let n=15;n<=16;n++)assert(practiceWords.correct.has("2:282:"+n));
+  rolling(17);verify(17);
+}
+for(const delta of [0,100]){
+  anchor10();
+  for(let n=11;n<=15;n++){
+    rolling(n);
+    if(n===13 || n===15)rolling(n,{timeMs:2000+(n-8)*400+delta,voiceMs:1800+(n-8)*400+delta});
+    verify(10);
+  }
+  rolling(16);verify(16);
+}
+anchor10();
+for(let n=11;n<=16;n++)rolling(n,{voiceMs:400+n-10});
+verify(10);
+for(const bad of [{state:"lost"},{state:"ambiguous"},{hold:true},{spanHold:true},
+    {withdrawn:[ref(11)]},{timeMs:10},{voiceMs:0},{expected:ref(60)},
+    {relocated:{from:ref(11),to:ref(12)}}]){
+  anchor10();rolling(11);rolling(12,bad);
+  for(let n=13;n<=16;n++)rolling(n);
+  verify(10);
+}
+anchor10();rolling(11);rolling(13);rolling(14);rolling(15);rolling(16);verify(10);
+anchor10();send(ref(70),ref(70),clock(11),0);verify(10);rolling(11,{},0);verify(11);
 // One missing word needs only its successor. Larger gaps need voice and
 // two consecutive matches, never duplicates.
 for(const gap of [1,2,3,4,5,9]){
@@ -359,6 +395,14 @@ function atEnd(){
   assert.equal(state.page,2);
 }
 const opener=ref(1,283),second=ref(2,283);
+atEnd();
+for(let n=1;n<=6;n++){
+  const word=ref(n,283);
+  send(word,ref(last-1),{timeMs:100+400*n,voiceMs:50+400*n,expected:word},n<5?.17:.08,.75);
+  if(n<6)assert.equal(current.ayah,282);
+}
+assert.equal(state.lastWord,"2:283:6");
+assert(!practiceWords.correct.has("2:283:1"));
 function replayEnding(){
   atEnd();send(ref(last-1),ref(last-1),{timeMs:200,voiceMs:150},0);
   assert.equal(practiceWords.echo,tokenOf(ref(last-1)));

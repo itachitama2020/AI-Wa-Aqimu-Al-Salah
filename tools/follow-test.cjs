@@ -139,6 +139,23 @@ module.exports=async page=>{
    relock(30);check(anchored(30) && !practiceWords.correct.has(marker(28)) &&
       !practiceWords.correct.has(marker(29)),"relock after pause and hint");
    get("endRecitation").click();
+   // A replay and a sequence of weak but contiguous observations are
+   // context only until the recognizer locks onto two good successors.
+   state.hide=true;state.replayMask=false;
+   jump(49);await at(49);get("mic").click();await at(49);
+   for(let n=1;n<=10;n++)speak("2:283",n,undefined,400);
+   check(anchored(10),"gold before weak rolling context");
+   for(let n=8;n<=10;n++)speak("2:283",n,undefined,400);
+   const start={surah:2,ayah:283,word:8};
+   for(let n=11;n<=16;n++){
+     const word={...start,word:n};
+     engineEvent(JSON.stringify({type:"position",state:"locked",timeMs:timeMs+=400,voiceMs:voiceMs+=400,
+       expected:word,observed:[{word,span:{start,end:word},per:n<15 ? .17 : .08,confidence:.75}]}));
+     if(n<16)check(anchored(10),"unconfirmed context moved gold at "+n);
+   }
+   check(anchored(16),"rolling context failed to unlock after replay");
+   for(let n=11;n<=14;n++)check(!practiceWords.correct.has(marker(n)) && !practiceWords.evidence.has(marker(n)) && !color(marker(n)),"weak lock credited "+n);
+   get("endRecitation").click();
    // A replay must not be mistaken for the beginning of the next verse.
    state.hide=true;state.replayMask=true;
    jump(2);await at(2);get("mic").click();await at(2);
