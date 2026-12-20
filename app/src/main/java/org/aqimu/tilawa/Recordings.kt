@@ -1,6 +1,6 @@
 package org.aqimu.tilawa
 
-import android.annotation.SuppressLint
+import dev.tilawa.Microphone
 import android.app.Activity
 import android.content.Intent
 import android.media.*
@@ -71,97 +71,81 @@ internal class Recordings(
         }
     }.toString()
 
-    @SuppressLint("MissingPermission") // MainActivity verifies permission before calling.
-    suspend fun listen(session: Deferred<TilawaSession>, clock: RecognitionClock, cold: Boolean, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
+    suspend fun listen(session: TilawaSession, silenceSeconds: Int, persist: Boolean, onStarted: suspend () -> Unit,
                        onSilence: (String) -> Unit, onFailure: () -> Unit): Capture {
         stopPlayback()
         check(microphoneOwned.compareAndSet(false,true)) { "Microphone still releasing" }
-        var opening: AudioRecord? = null
-        try {
-            // Audio server startup can block. Keep the reference until the main
-            // dispatcher accepts handoff, including cancellation in transit.
-            withContext(Dispatchers.IO) {
-                val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2))
-                opening = mic
-                ensureActive()
-                mic.startRecording()
-                ensureActive()
-                check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                // Neither consumer receives audio from the start cue.
-                onStarted()
-                val discard = ShortArray(1024)
-                var remaining = mic.bufferSizeInFrames
-                while (remaining > 0) {
-                    val n = mic.read(discard, 0, minOf(remaining, discard.size), AudioRecord.READ_NON_BLOCKING)
-                    check(n >= 0)
-                    if (n == 0) break
-                    remaining -= n
-                }
-            }
-            currentCoroutineContext().ensureActive()
-        } catch (error: Exception) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                try { opening?.release() } finally { microphoneOwned.set(false) }
-            }
-            throw error
-        }
         elapsed = 0
         finishedFile = null
         currentId = System.currentTimeMillis().toString() + "-" + UUID.randomUUID().toString().replace("-", "")
-        return Capture(checkNotNull(opening), session, clock, currentId, cold, silenceSeconds, persist, onSilence, onFailure)
+        val capture = Capture(session, currentId, silenceSeconds, persist, onSilence, onFailure)
+        try {
+            withContext(Dispatchers.IO) {
+                onStarted()
+                ensureActive()
+                capture.open()
+            }
+            return capture
+        } catch (error: Throwable) {
+            capture.abortOpening()
+            throw error
+        }
     }
 
     inner class Capture(
-        private val mic: AudioRecord,
-        private val pending: Deferred<TilawaSession>,
-        private val clock: RecognitionClock,
-        id: String,
-        cold: Boolean,
+        private val session: TilawaSession,
+        private val id: String,
         silenceSeconds: Int,
         persist: Boolean,
-        onSilence: (String) -> Unit,
+        private val onSilence: (String) -> Unit,
         private val onFailure: () -> Unit
     ) {
-        private val audio = Channel<ShortArray>(RecognitionClock.QUEUE_PACKETS)
-        // Cold model loading can outlast the normal 10 s inference backlog.
-        // At most 30 s (~960 KB PCM), allocated only as packets arrive.
-        private val recognition = Channel<ShortArray>(RecognitionClock.QUEUE_PACKETS * if (cold) 3 else 1)
-        @Volatile private var running = true
+        private val audio = Channel<ShortArray>(100)
+        private val silence = SilenceDetector.create(RATE, silenceSeconds)
         @Volatile private var saving = persist
         @Volatile private var discarded = false
+        @Volatile private var running = true
+        @Volatile private var samples = 0L
+        val durationMs get() = samples * 1000L / RATE
+        private var mic: Microphone? = null
+        private lateinit var release: Job
 
-        private fun interrupt(reason: String = "انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.") {
-            ui.launch {
-                if (running) {
-                    running = false
-                    onFailure()
-                    message(reason)
+        fun open() {
+            // The SDK feeds recognition directly. Never push the archive copy.
+            val device = session.listen { data ->
+                samples += data.size
+                elapsed = durationMs.toInt()
+                if (saving && !audio.trySend(data).isSuccess) {
+                    saving = false
+                    audio.close(IllegalStateException("storage stalled"))
+                }
+                if (running && silence?.accept(data) == true) {
+                    ui.launch { if (running) onSilence(id) }
+                }
+            }
+            mic = device
+            release = ui.launch(Dispatchers.IO) {
+                try {
+                    device.awaitStopped()
+                } finally {
+                    device.halt()
+                    audio.close()
+                    microphoneOwned.set(false)
+                }
+                ui.launch {
+                    if (running && currentId == id) {
+                        onFailure()
+                        message("انقطع التسميع. تحقق من الميكروفون وأعد المحاولة.")
+                    }
                 }
             }
         }
 
-        private val engine = ui.launch(Dispatchers.IO) {
-            try {
-                // Capture may lead a cold local recognizer. Keep the bounded
-                // queue ordered; the AAC writer never waits for inference.
-                val session = pending.await()
-                var samples = 0L
-                for (pcm in recognition) {
-                    if (session.isEnded) {
-                        interrupt("انتهت جلسة التعرّف. يمكنك استئناف التسميع.")
-                        break
-                    }
-                    samples += pcm.size
-                    elapsed = (samples * 1000 / RATE).toInt()
-                    clock.feed(pcm) { block ->
-                        session.pushAudio(FloatArray(block.size) { block[it] / 32768f }, RATE)
-                    }
-                }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                interrupt("توقّف التعرّف الصوتي. حاول استئناف التسميع.")
+        fun abortOpening() {
+            discardRecognition()
+            if (mic == null) {
+                audio.close()
+                microphoneOwned.set(false)
             }
         }
 
@@ -197,87 +181,30 @@ internal class Recordings(
             }
         }
 
-        private val reader = ui.launch(Dispatchers.IO) {
-            try {
-                val silence = SilenceDetector.create(RATE, silenceSeconds)
-                var packet = clock.firstPacketSamples
-                while (running && isActive) {
-                    val block = ShortArray(packet)
-                    packet = RecognitionClock.PACKET_SAMPLES
-                    var count = 0
-                    // Never wait for an indefinitely blocked microphone during a lifecycle stop.
-                    val timeout = SystemClock.elapsedRealtime() + 3000
-                    while (count < block.size && running) {
-                        val n = mic.read(block, count, block.size - count, AudioRecord.READ_NON_BLOCKING)
-                        check(n >= 0 && SystemClock.elapsedRealtime() < timeout)
-                        if (n == 0) delay(15) else count += n
-                    }
-                    if (count <= 0) {
-                        interrupt()
-                        break
-                    }
-                    val data = if (count == block.size) block else block.copyOf(count)
-                    if (saving && !audio.trySend(data).isSuccess) {
-                        saving = false
-                        audio.close(IllegalStateException("storage stalled"))
-                    }
-                    if (!recognition.trySend(data).isSuccess) {
-                        interrupt("تأخّر التعرّف عن التلاوة. يُحفظ التسجيل ويمكنك استئناف التسميع.")
-                        break
-                    }
-                    if (running && silence?.accept(data) == true) {
-                        ui.launch { if (running) onSilence(id) }
-                    }
-                }
-            } catch (_: Exception) {
-                interrupt()
-            } finally {
-                recognition.close()
-                audio.close()
-                runCatching { mic.stop() }
-                try { mic.release() } finally { microphoneOwned.set(false) }
-            }
-        }
-
-        // Called on the main thread if startup is cancelled or the test is abandoned.
-        // Keep the separate AAC queue intact, including its last partial block.
         fun discardRecognition() {
             discarded = true
             running = false
-            recognition.cancel()
-            engine.cancel()
+            mic?.halt()
         }
 
         suspend fun stop(keep: Boolean, onStopped: suspend () -> Unit) {
             running = false
-            if (withTimeoutOrNull(3_500L) { reader.join() } == null) {
-                // A blocked vendor AudioRecord.stop must not own the controls.
-                // No further reads are accepted. Keep final AAC frames intact.
-                reader.cancel()
-                recognition.cancel()
-                engine.cancel()
-                audio.close()
-                withTimeoutOrNull(2_000L) { writer?.join() }
-                error("microphone release timeout")
-            }
-            // AudioRecord has stopped and released. Emit once before the SDK drain.
-            onStopped()
-            // Both consumers drain in parallel. Bound the entire drain, including
-            // the SDK's final end request, rather than just the pushAudio queue.
-            // SDK calls can remain inside a native dispatcher even after their
-            // coroutine is cancelled. Bound the wait independently of cleanup.
-            val ending = ui.async(Dispatchers.IO) {
-                engine.join()
-                if (!keep && !discarded) pending.await().let { if (!it.isEnded) it.end() }
-            }
+            mic?.halt()
             try {
-                if (withTimeoutOrNull(4_000L) { ending.await(); true } == null) {
-                    engine.cancel()
-                    error("audio drain timeout")
+                check(withTimeoutOrNull(3_500L) { release.join() } != null) { "microphone release timeout" }
+                onStopped()
+                if (!discarded && !session.isEnded) {
+                    // Read-only engine barrier behind the last queued push on pause.
+                    val ending = ui.async(Dispatchers.IO) {
+                        if (keep) session.mistakes() else session.end()
+                    }
+                    try {
+                        check(withTimeoutOrNull(4_000L) { ending.await(); true } == true) { "audio drain timeout" }
+                    } finally {
+                        ending.cancel()
+                    }
                 }
             } finally {
-                ending.cancel()
-                // Do not discard an AAC recording when recognition stalls.
                 withTimeoutOrNull(2_000L) { writer?.join() }
             }
         }

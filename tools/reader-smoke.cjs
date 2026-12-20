@@ -40,20 +40,33 @@ const server=createServer(async (req,res)=>{
    await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
    assert.deepEqual(errors,[]);console.log("Compatibility, group editing and playlist voices passed");return;
  }
- if(process.argv.includes("--tilawa-default")){
+ if(process.argv.includes("--free-context")){
    await page.evaluate(async()=>{
      const check=(ok,why)=>{if(!ok)throw Error(why)};
      get("mic").click();
-     check(listener==="active" && window.args[4]===false && window.args[0]===1 && window.args[1]===1 && window.args[2]===7,"original passage");
+     check(listener==="active" && window.args[4]===true && window.args[0]===1 && window.args[1]===1 && window.args[2]===7,"free microphone");
      const speak=(n,mode="locked")=>engineEvent(JSON.stringify({type:"position",state:mode,observed:[{word:{surah:1,ayah:2,word:n},confidence:.1,per:.6}]}));
-     speak(1);speak(4);speak(2);speak(3,"lost");
+     speak(1);speak(2);
+     check(current.word===2,"locked endpoint");
+     speak(1);speak(3,"lost");
+     check(practiceWords.echo==="1:2:1","replay cursor");
      check(state.lastWord==="1:2:2" && !practiceWords.correct.has("1:2:3"),"direct position without gap credit");
      speak(3);
      check(state.lastWord==="1:2:3","continue after silence");
      await new Promise(r=>setTimeout(r,150));
      check(reader.querySelector('[data-token="1:2:3"]')?.dataset.feedback==="here","gold cursor");
+     const read=(surah,ayah,word)=>engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word:{surah,ayah,word}}]}));
+     read(112,1,1);
+     check(state.page===604 && state.lastWord==="112:1:1","remote forward lock");
+     resetWords("1:1");beginWordTracking(true);
+     read(112,2,2);
+     check(state.page===604 && state.lastWord==="112:2:2","free start away from displayed page");
+     read(1,1,1);
+     check(state.page===604 && state.lastWord==="112:2:2","foreign lock");
+     read(112,3,1);
+     check(state.lastWord==="112:3:1","verse boundary");
    });
-   assert.deepEqual(errors,[]);console.log("Original passage, cursor, repeated word, resume passed");return;
+   assert.deepEqual(errors,[]);console.log("Free microphone, cursor, repeated word, resume passed");return;
  }
  if(process.argv.includes("--follow-only")){
    await require('./follow-test.cjs')(page);

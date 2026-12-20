@@ -91,6 +91,7 @@ function resetWords(key, restore = false) {
   const w = practiceWords;
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.replayedAnchor=null;
   w.trail=null;
   w.voiceAt=0;
   w.pace=[];
@@ -136,6 +137,7 @@ function beginWordTracking(free) {
   const anchor = tokenOf(current);
   clearReplayView();
   w.heard=w.heardAt=null;
+  w.replayedAnchor=null;
   w.trail=null;
   w.voiceAt=0;
   w.free = free;
@@ -503,21 +505,53 @@ function engineEvent(raw) {
   if (window.exam?.capturing()) {window.exam.event(event);return;}
   if (listener !== "active" && listener !== "stopping") return;
   const w = practiceWords;
-  // Original Tilawa reader contract (2a37a0e). The engine alone chooses
-  // the locked position. Presentation and progress do not decide acceptance.
   if (event.type === "position") {
     if (event.state !== "locked") return;
-    const word = event.observed?.[0]?.word;
+    const best = event.observed?.[0];
+    const word = best?.word;
     const token = word && tokenOf(word);
     if (!token) return;
     const key = keyFrom(word);
+    const anchor = tokenOf(current);
+    if (!anchor) {
+      w.first = token;
+      if (w.through && keyFrom(refOf(w.through)) !== key) {
+        w.through = null;
+        w.hints.clear();
+      }
+    } else if (orderOf(token) <= orderOf(anchor)) {
+      if (token !== anchor && !replayWithinThree(anchor,token)) {
+        if (w.echo) { clearReplayView(); paint(); }
+        return;
+      }
+      // Duplicate packets must not keep restarting the delayed page turn.
+      if (w.heard === token && (token === anchor || token === w.echo) &&
+          (!Number.isFinite(event.timeMs) || event.timeMs <= w.heardAt)) return;
+      w.heard = token;
+      w.heardAt = event.timeMs;
+      if (typeof readingAdvanced === "function") readingAdvanced();
+      if (token !== anchor) w.replayedAnchor = anchor;
+      showRepeat(token,key,anchor);
+      return;
+    } else if (word.word === 1 && token === following(anchor)) {
+      // An old rolling window during replay must not expose the next opening.
+      // A new lock on the opening itself still advances immediately.
+      const start = best.span?.start && tokenOf(best.span.start);
+      if ((Number.isFinite(w.heardAt) && Number.isFinite(event.timeMs) && event.timeMs <= w.heardAt) ||
+          (w.replayedAnchor === anchor && start && orderOf(start) <= orderOf(anchor) &&
+            (!event.expected || tokenOf(event.expected) !== token))) return;
+    }
     clearReplayView();
+    w.replayedAnchor = null;
+    w.heard = token;
+    w.heardAt = event.timeMs;
     w.locating = false;
     current = word;
     state.lastWord = token;
     delete state.hintFrom;
     w.next = following(token);
     expose(token);
+    // Only the actual locked endpoint counts toward goals, never a skipped passage.
     w.evidence.add(token);
     if (![...w.pending.values()].some(item=>item.token===token)) {
       w.correct.add(token);
@@ -529,8 +563,7 @@ function engineEvent(raw) {
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
     if(window.queueGoalProgress && !panel.hidden)window.queueGoalProgress();
-    if(state.page!==page)jump(page,key,true);
-    else paint();
+    if(!followReadingPosition(true))paint();
     return;
   }
   if (event.type !== "checker") return;

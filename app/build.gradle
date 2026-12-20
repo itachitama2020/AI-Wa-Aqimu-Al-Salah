@@ -61,8 +61,8 @@ android {
         // One update URL is shared by all installations and by APK sharing.
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         targetSdk 35
-        versionCode 61
-        versionName '0.0.16'
+        versionCode 62
+        versionName '0.0.17'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -71,9 +71,21 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 kotlin { jvmToolchain(21); compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+// The SDK Kotlin sources under dev/tilawa add a post-send recording observer.
+configurations { tilawaNative { transitive = false } }
+def tilawaFiles = tasks.register('unpackTilawaNative', Sync) {
+    from({ zipTree(configurations.tilawaNative.singleFile) }) {
+        include 'jni/**/libtilawa.so', 'assets/tilawa/**'
+    }
+    into layout.buildDirectory.dir('tilawa-native')
+}
+android.sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('tilawa-native/jni'))
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('tilawa-native/assets'))
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn tilawaFiles }
 dependencies {
     implementation 'androidx.core:core:1.13.1'
-    implementation 'dev.tilawa:tilawa-android:2.4.0'
+    tilawaNative 'dev.tilawa:tilawa-android:2.4.0'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation 'com.google.android.gms:play-services-auth:22.0.0'
 }

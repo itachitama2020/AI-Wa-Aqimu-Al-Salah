@@ -592,14 +592,6 @@ class MainActivity : Activity() {
         ui.launch { runCatching { withTimeoutOrNull(5_000L) { active.dispose() } } }
     }
 
-    // Cache keys from Tilawa 2.4's default lite manifest. This is only a
-    // pre-roll hint; the SDK remains responsible for loading its own files.
-    private suspend fun hasLocalModel(): Boolean = withContext(Dispatchers.IO) {
-        val folder = noBackupFilesDir.resolve("tilawa")
-        folder.resolve("tilawa-v3-lite-c16-l256-int8@1/model.onnx").length() == 24869045L &&
-            folder.resolve("reference/ref-v3.json").length() == 8517268L
-    }
-
     private fun begin(surah: Int, first: Int, last: Int, pronunciation: Boolean, free: Boolean, silenceSeconds: Int, sound: Boolean, temporary: Boolean, exam: Boolean, resumeOwner: Int) {
         if (!started || closing || !screenInteractive()) {
             signalListener("idle")
@@ -617,30 +609,9 @@ class MainActivity : Activity() {
             if (debug) android.util.Log.d("TilawaTiming", "$stage ${android.os.SystemClock.elapsedRealtime() - startTime} ms")
         }
         startJob = ui.launch {
-            val input = CompletableDeferred<TilawaSession>()
-            var opening: Deferred<Result<Recordings.Capture>>? = null
-            var unbound: Recordings.Capture? = null
             try {
                 val paused = held?.takeIf { !exam && it.owner == resumeOwner && !it.session.isEnded }
                 val clock = RecognitionClock(paused?.offset ?: 0L)
-                val cold = !exam && free && paused == null && engine == null
-                suspend fun openMic(early: Boolean = false): Recordings.Capture {
-                    currentCoroutineContext().ensureActive()
-                    check(started && !closing && screenInteractive() && owner == listenerId)
-                    return recordings.listen(input, clock, cold, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
-                        if (stop != null && !examExited && recordings.currentId == id)
-                            evaluate("window.silencePause?.(${JSONObject.quote(id)})")
-                    }) { if (owner == listenerId) finishSession() }.also {
-                        unbound = it
-                        timing("capture")
-                        if (early && owner == listenerId && finishJob == null) signalListener("capturing",owner)
-                    }
-                }
-                // User-initiated normal reading only. Never capture during a
-                // model download or change the start of an exam or held session.
-                if (!exam && free && paused == null && (engine != null || hasLocalModel())) {
-                    opening = async(start = CoroutineStart.UNDISPATCHED) { runCatching { openMic(early = true) } }
-                }
                 val active = readyEngine()
                 timing("model")
                 val policy = if (pronunciation) SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All) else SessionPolicy()
@@ -682,12 +653,16 @@ class MainActivity : Activity() {
                 }
                 try {
                     ensureActive()
-                    check(started && !closing && screenInteractive())
-                    val mic = opening?.await()?.getOrThrow() ?: openMic()
-                    currentCoroutineContext().ensureActive()
                     check(started && !closing && screenInteractive() && owner == listenerId)
-                    input.complete(session)
-                    unbound = null
+                    val mic = recordings.listen(session, silenceSeconds, !(exam && temporary), { if (!exam) cues.play(sound) }, { id ->
+                        if (stop != null && !examExited && recordings.currentId == id)
+                            evaluate("window.silencePause?.(${JSONObject.quote(id)})")
+                    }) { if (owner == listenerId) finishSession() }
+                    if (!started || closing || !screenInteractive() || owner != listenerId || !isActive) {
+                        mic.discardRecognition()
+                        error("session owner changed")
+                    }
+                    timing("capture")
                     abandonRecognition = {
                         collect.cancel()
                         mic.discardRecognition()
@@ -702,7 +677,7 @@ class MainActivity : Activity() {
                                 check(withTimeoutOrNull(2_000L) { collect.join() } != null) {
                                     "pause event drain timeout"
                                 }
-                                held = Held(owner, session, clock.sentMs)
+                                held = Held(owner, session, clock.sentMs + mic.durationMs)
                             } else if (withTimeoutOrNull(2_000L) { collect.join() } == null)
                                 error("event drain timeout")
                         } catch (failure: Exception) {
@@ -740,12 +715,6 @@ class MainActivity : Activity() {
                 android.util.Log.w("TilawaSession", "Could not open listener", failure)
                 signalListener("idle")
                 if (!examExited) readerError("تعذر بدء التسميع. تحقق من الاتصال لتنزيل النموذج ومن إذن الميكروفون.")
-            } finally {
-                opening?.cancel()
-                if (!input.isCompleted) {
-                    input.cancel()
-                    unbound?.discardRecognition()
-                }
             }
         }
     }
