@@ -2,7 +2,7 @@
 .review-grid button{padding:4px;overflow-wrap:anywhere}
 .review-grid.review-names{grid-template-columns:repeat(auto-fill,minmax(min(100%,7.8rem),1fr))}
 .review-grid [aria-pressed=true]{background:var(--accent);color:var(--card)}
-.review-grid [aria-pressed=mixed]{border:2px dashed var(--accent);background:var(--pale);color:#1a342b}
+.review-grid [aria-pressed=mixed]{border:2px dashed var(--accent);background:var(--pale);color:var(--ink)}
 #review,.exam-item button{-webkit-user-select:none;user-select:none;touch-action:pan-y}
 
 .review-modes{display:flex;gap:6px;flex-wrap:wrap;margin-block:8px}

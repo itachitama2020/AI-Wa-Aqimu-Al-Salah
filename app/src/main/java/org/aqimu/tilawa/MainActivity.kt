@@ -16,6 +16,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
 import dev.tilawa.Passage
 import dev.tilawa.SessionPolicy
 import dev.tilawa.Tilawa
@@ -28,6 +29,8 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var web: WebView
+    private lateinit var frame: FrameLayout
+    private var barTint: Int? = null
     private lateinit var backups: Backups
     private val recordings by lazy { Recordings(this, ui, ::message) }
     private val cues by lazy { SessionCue(applicationContext) }
@@ -165,8 +168,6 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION") // Explicitly disable file URL access on older WebView versions.
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.statusBarColor = Color.rgb(18, 44, 39)
-        window.navigationBarColor = window.statusBarColor
         backups = Backups(this, ui, ::panelMessage, ::loadState, backupPanel::capture, state) {
             evaluate("window.backupChanged?.()")
             if (!closing) web.post { offerUpdate() }
@@ -252,8 +253,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val frame = FrameLayout(this)
-        frame.setBackgroundColor(Color.rgb(18, 44, 39))
+        frame = FrameLayout(this)
         frame.addView(web, FrameLayout.LayoutParams(-1, -1))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
@@ -264,6 +264,13 @@ class MainActivity : Activity() {
             }
         }
         setContentView(frame)
+        // The paper palette supplies a dark tint in every appearance mode.
+        WindowCompat.getInsetsController(window, frame).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        if (Build.VERSION.SDK_INT >= 35) window.isNavigationBarContrastEnforced = false
+        tintBars(Color.rgb(18, 44, 39))
         web.settings.textZoom = (resources.configuration.fontScale * 100).toInt().coerceAtLeast(100)
         web.loadUrl("https://$ASSET_HOST/index.html")
     }
@@ -292,7 +299,25 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun tintBars(color: Int) {
+        if (closing || isFinishing || isDestroyed || barTint == color) return
+        barTint = color
+        // On Android 15+ the inset padding behind transparent bars supplies the tint.
+        frame.setBackgroundColor(color)
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = color
+            window.navigationBarColor = color
+        }
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun paperBars(rgb: Double) {
+            if (rgb !in 0.0..16777215.0 || rgb != rgb.toInt().toDouble()) return
+            val color = Color.BLACK or rgb.toInt()
+            runOnUiThread { tintBars(color) }
+        }
+
         @JavascriptInterface fun offlineStatus(): String = ContentJobs.status(applicationContext)
         @JavascriptInterface fun offlineDownload(source: String, on: Boolean) {
             if (source.length <= 20) selections.trySend(source to on)

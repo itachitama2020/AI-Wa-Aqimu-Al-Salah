@@ -500,6 +500,17 @@ function rescore(token) {
   if (score) state.practice[token] = score;
   else delete state.practice[token];
 }
+// Measure from the gold cursor, never from a hint, replay or rejected lock.
+function withinForwardStep(anchor, token) {
+  // Up to two missing words: from 10 accept 11, 12 or 13, never 14.
+  let cursor = anchor;
+  for (let skipped = 0; skipped <= 2; skipped++) {
+    cursor = following(cursor);
+    if (!cursor) return false;
+    if (cursor === token) return true;
+  }
+  return false;
+}
 function engineEvent(raw) {
   const event = parse(raw);
   if (window.exam?.capturing()) {window.exam.event(event);return;}
@@ -532,6 +543,8 @@ function engineEvent(raw) {
       if (typeof readingAdvanced === "function") readingAdvanced();
       if (token !== anchor) w.replayedAnchor = anchor;
       showRepeat(token,key,anchor);
+      return;
+    } else if (!withinForwardStep(anchor, token)) {
       return;
     } else if (word.word === 1 && token === following(anchor)) {
       // An old rolling window during replay must not expose the next opening.

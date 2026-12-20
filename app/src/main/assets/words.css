@@ -1,9 +1,16 @@
-main{--right:#006533;--here:#004cb3;--incorrect:#ae1228;--skipped:#7922a4}
-main[data-theme=night]{--right:#72ed9e;--here:#74c9ff;--incorrect:#ff98a1;--skipped:#e4acff}
+main{--right:#00ae64;--here:#004cb3;--incorrect:#ae1228;--skipped:#7922a4}
+main[data-theme=night]{--right:#46ffa1;--here:#74c9ff;--incorrect:#ff98a1;--skipped:#e4acff}
 main .word-hidden path,main .gold-covered path,main .gold-covered .memory-shade{visibility:hidden}
 main .gold-mask{fill:#ffc928;pointer-events:none}
 main .memory-shade{pointer-events:none}
-main [data-feedback=right] path{fill:var(--right)!important}
+#reader [data-token][data-feedback=right] path{
+  fill:var(--right)!important;
+  stroke:#004529!important;
+  stroke-width:max(.58px,var(--thickness,0px))!important;
+  vector-effect:non-scaling-stroke;
+  paint-order:stroke fill;
+  stroke-linejoin:round;
+}
 main [data-feedback=here] path{fill:var(--here)!important}
 main [data-feedback=bad] path{fill:var(--incorrect)!important}
 main [data-feedback=skip] path{fill:var(--skipped)!important}

@@ -339,10 +339,6 @@ footer nav.two-actions{grid-template-columns:repeat(2,minmax(48px,1fr)) minmax(1
  stroke:var(--ink);stroke-width:var(--thickness,.22px);vector-effect:non-scaling-stroke;
  paint-order:stroke fill;stroke-linejoin:round
 }
-#reader[data-masked=true] [data-token][data-feedback=right]:not(.reciting) path{
- stroke-width:max(.46px,var(--thickness,0px));vector-effect:non-scaling-stroke;
- paint-order:stroke fill;stroke-linejoin:round
-}
 header #locationPicker{
   min-height:52px;border-radius:18px;border:1px solid #ffe8a34d;
   background:linear-gradient(145deg,#ffffff17,#ffffff06);
@@ -483,3 +479,17 @@ header #locationPicker,header #pageButton,#endRecitation,#pauseRecitation{
  box-shadow:inset 0 1px 2px white,0 3px 14px #12af8c52
 }
 #panel .review-home .exam-group-dock{box-shadow:0 -5px 18px #092e300b;border-color:var(--rule)}
+
+/* Paper-derived surfaces. Status colors and Quran glyph feedback stay independent. */
+body[data-ui]:not([data-ui=dark]) #panel{
+ background-image:linear-gradient(145deg,#ffffff57,transparent 65%,#ffffff15)
+}
+body[data-ui] #panelBody .mode-switch button[aria-pressed=true],
+body[data-ui] #panelBody button.primary:not(.exam-mic),
+body[data-ui] #panelBody .row>button[aria-pressed=true],
+body[data-ui] .verse-card button.primary{
+ background:var(--glass);color:var(--pearl)
+}
+body[data-ui] #panelBody .feedback-option input:checked{background:var(--wood);border-color:var(--moss)}
+body[data-ui] .verse-card.commentary-card{--card:var(--paper)}
+body[data-ui] header #pageButton{box-shadow:inset 0 0 0 3px var(--wood),inset 0 0 0 4px #fff3c064,0 0 12px #ffedac46}

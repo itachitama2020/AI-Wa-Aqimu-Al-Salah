@@ -40,13 +40,74 @@ const server=createServer(async (req,res)=>{
    await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
    assert.deepEqual(errors,[]);console.log("Compatibility, group editing and playlist voices passed");return;
  }
+ if(process.argv.includes("--paper-ui")){
+   const report=await page.evaluate(()=>{
+     const lum=hex=>{
+       const channels=hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255)
+         .map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+       return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722;
+     };
+     let min=Infinity, calls=0;
+     Host.paperBars=()=>calls++;
+     const count=[];
+     for(const ui of ["calm","dark","light"]){
+       state.ui=ui;refreshLabels();showAppearanceSettings();
+       const gradients=new Set();
+       for(const sample of body.querySelectorAll(".swatches button")){
+         sample.click();
+         const css=getComputedStyle(document.body);
+         const prop=k=>css.getPropertyValue("--"+k).trim();
+         const pairs=[["pearl","wood"],["leaf","moss"]];
+         for(const bg of ["card","panel","pale","paper","shell"])for(const fg of ["ink","muted","accent"])pairs.push([fg,bg]);
+         for(const [fg,bg] of pairs){
+           const a=lum(prop(fg)),b=lum(prop(bg));
+           const ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+           if(!(ratio>=4.5))throw Error([state.theme,ui,fg,bg,ratio].join(" "));
+           min=Math.min(min,ratio);
+         }
+         if(getComputedStyle(reader).backgroundColor!==sample.style.backgroundColor)throw Error("swatch "+state.theme);
+         const gradient=getComputedStyle(document.querySelector("header")).backgroundImage;
+         gradients.add(gradient);
+         const n=calls;refreshLabels();if(n!==calls)throw Error("repeated bar update");
+       }
+       count.push(gradients.size);closeScreen();
+     }
+     return {count,min,calls};
+   });
+   console.log(report);
+   assert.deepEqual(report.count,[30,30,30]);assert.deepEqual(errors,[]);return;
+ }
  if(process.argv.includes("--free-context")){
    await page.evaluate(async()=>{
      const check=(ok,why)=>{if(!ok)throw Error(why)};
      get("mic").click();
      check(listener==="active" && window.args[4]===true && window.args[0]===1 && window.args[1]===1 && window.args[2]===7,"free microphone");
      const speak=(n,mode="locked")=>engineEvent(JSON.stringify({type:"position",state:mode,observed:[{word:{surah:1,ayah:2,word:n},confidence:.1,per:.6}]}));
-     speak(1);speak(2);
+     const ink=n=>getComputedStyle(reader.querySelector('[data-token="1:2:'+n+'"] path'));
+     const initial={theme:state.theme,hide:state.hide};
+     const papers=[];
+     for(const theme of [initial.theme,"night"])for(const hide of [false,true]){
+       Object.assign(state,{theme,hide});refreshLabels();paint();
+       papers.push({theme,hide,original:ink(2).fill});
+     }
+     Object.assign(state,initial);refreshLabels();paint();
+     const originalInk=ink(2).fill;
+     speak(1);speak(4);
+     check(ink(1).stroke==="rgb(0, 69, 41)" && ink(1).fill==="rgb(0, 174, 100)","emerald ink");
+     check(ink(2).fill===originalInk && !practiceWords.correct.has("1:2:2"),"original ink for skipped word");
+     check(!reader.querySelector('[data-token="1:2:3"]').dataset.feedback,"second skipped word");
+     for(const {theme,hide,original} of papers){
+       Object.assign(state,{theme,hide});refreshLabels();paint();
+       check(ink(1).fill===(theme==="night"?"rgb(70, 255, 161)":"rgb(0, 174, 100)") && ink(1).visibility==="visible","correct ink on paper");
+       check(ink(2).fill===original && ink(2).visibility==="visible","skipped ink on paper");
+       check(reader.querySelector('[data-token="1:2:4"]').dataset.feedback==="here","preserve gold");
+     }
+     Object.assign(state,initial);refreshLabels();paint();
+     resetWords("1:1");beginWordTracking(true);
+     speak(1);
+     engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word:{surah:1,ayah:3,word:1}}]}));
+     check(current.word===1 && !practiceWords.evidence.has("1:3:1"),"reject three missing words");
+     speak(2);
      check(current.word===2,"locked endpoint");
      speak(1);speak(3,"lost");
      check(practiceWords.echo==="1:2:1","replay cursor");
@@ -57,7 +118,7 @@ const server=createServer(async (req,res)=>{
      check(reader.querySelector('[data-token="1:2:3"]')?.dataset.feedback==="here","gold cursor");
      const read=(surah,ayah,word)=>engineEvent(JSON.stringify({type:"position",state:"locked",observed:[{word:{surah,ayah,word}}]}));
      read(112,1,1);
-     check(state.page===604 && state.lastWord==="112:1:1","remote forward lock");
+     check(state.page===1 && state.lastWord==="1:2:3","reject remote forward lock");
      resetWords("1:1");beginWordTracking(true);
      read(112,2,2);
      check(state.page===604 && state.lastWord==="112:2:2","free start away from displayed page");

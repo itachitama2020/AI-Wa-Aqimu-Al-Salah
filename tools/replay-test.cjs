@@ -28,11 +28,36 @@ const send=(word,start=word,extra={},per=.08,confidence=.75)=>engineEvent(JSON.s
 }));
 const back=(n)=>send(ref(n),ref(n),{relocated:{from:current,to:ref(n)}});
 const displayPage=()=>state.page;
+// Compare against a flat reference across all ayah and surah boundaries.
+const sequence=allKeys.flatMap(k=>Array.from({length:wordCount(k)},(_,i)=>k+":"+(i+1)));
+assert.equal(sequence.length,77433);
+for(let i=0;i<sequence.length;i++){
+  for(let step=1;step<=4;step++){
+    assert.equal(withinForwardStep(sequence[i],sequence[i+step]??sequence[0]),
+      step<=3 && i+step<sequence.length);
+  }
+}
 resetWords("2:282");beginWordTracking(true);
-send(ref(10));send(ref(18),ref(18),{voiceMs:0},.9,.01);
+send(ref(10));
+const before=[signals,writes,practiceWords.through];
+for (const n of [14,18,19,20]) send(ref(n),ref(11),{relocated:{from:current,to:ref(n)}});
+assert.equal(state.lastWord,"2:282:10");
+assert.deepEqual([signals,writes,practiceWords.through],before);
+assert(!practiceWords.evidence.has("2:282:14"));
+send(ref(13));assert.equal(current.word,13);
+assert(!practiceWords.evidence.has("2:282:11") && !practiceWords.evidence.has("2:282:12"));
+send(ref(14));assert.equal(current.word,14);
+resetWords("2:282");beginWordTracking(true);send(ref(10));
+send(ref(12),ref(12),{voiceMs:0},.9,.01);
+assert.equal(current.word,12);
+send(ref(13));assert.equal(current.word,13);
+send(ref(15));send(ref(17));send(ref(18));
 assert.equal(state.lastWord,"2:282:18");
 assert(!practiceWords.correct.has("2:282:11"));
 back(17);assert.equal(current.word,18);assert.equal(practiceWords.echo,"2:282:17");
+send(ref(22));assert.equal(current.word,18);assert.equal(practiceWords.echo,"2:282:17");
+beginWordTracking(true);
+send(ref(22));assert.equal(current.word,18);
 send(ref(16),ref(16),{state:"lost"});assert.equal(current.word,18);
 send(ref(19),ref(19),{observed:[{word:ref(19)},{word:ref(25)}]});
 assert.equal(current.word,19);assert.equal(practiceWords.echo,null);
@@ -43,13 +68,15 @@ const checker=state=>engineEvent(JSON.stringify({type:"checker",state,location:r
 state.errors=[];checker("confirmed");assert.equal(state.errors.length,1);
 checker("resolved");assert.equal(state.errors.length,0);assert.equal(current.word,19);
 send(ref(1,285),ref(1,285),{relocated:{from:current,to:ref(1,285)}});
+assert.equal(state.page,1);assert.equal(state.lastWord,"2:282:19");
+resetWords("2:282");beginWordTracking(true);send(ref(1,285));
 assert.equal(state.page,4);assert.equal(state.lastWord,"2:285:1");
 back(18);assert.equal(current.ayah,285);assert(!practiceWords.echo);
 listener="idle";send(ref(2,285));assert.equal(state.lastWord,"2:285:1");
 listener="active";
 resetWords("2:283");beginWordTracking(true);
 send(ref(10));assert.equal(state.lastWord,"2:282:10");assert.equal(state.page,1);
-send(ref(80));
+resetWords("2:282");beginWordTracking(true);send(ref(80));
 // Al-Baqara 282, word 80 begins row 10. Word 54 starts row 7, word 53 ends row 6.
 for (const edition of ["classic","color"]) {
   state.edition=edition;
@@ -57,6 +84,10 @@ for (const edition of ["classic","color"]) {
   back(53);assert(!practiceWords.echo);assert.equal(state.lastWord,"2:282:80");
 }
 back(1);assert.equal(current.word,80);assert(!practiceWords.echo);
+resetWords("2:282");beginWordTracking(true);send(ref(127));
+send(ref(3,283));assert.equal(state.lastWord,"2:282:127");
+send(ref(2,283));assert.equal(state.lastWord,"2:283:2");
+resetWords("2:282");beginWordTracking(true);
 let turn;
 window.deferReadingTurn=(target,callback)=>{turn=callback;return true};
 send(ref(128));assert.equal(state.page,1);assert.equal(current.word,128);

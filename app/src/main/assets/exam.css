@@ -70,7 +70,7 @@ body[data-ui=dark] #panel {
   box-shadow:var(--shadow);
   border-radius:14px;
 }
-#panel button:enabled:active {background:var(--pale);color:#153f31}
+#panel button:enabled:active {background:var(--pale);color:var(--ink)}
 #panel button:focus-visible {outline:3px solid var(--accent);outline-offset:-3px}
 #panel button.primary:focus-visible {outline-color:#392300}
 #panelStatus:not(:empty) {padding:12px 14px;border-radius:12px;margin-block:8px}

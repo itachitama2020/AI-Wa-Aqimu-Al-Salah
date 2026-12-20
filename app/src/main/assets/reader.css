@@ -25,7 +25,7 @@ button svg{display:block;margin:auto;height:25px;width:25px;fill:none;stroke:cur
 button,input,select,textarea{font:inherit}
 button{min-width:48px;min-height:48px;border:1px solid var(--accent);border-radius:10px;background:var(--card);color:var(--ink);font-weight:700;padding:4px 10px;cursor:pointer;touch-action:manipulation}
 button:disabled{opacity:.52;cursor:default}
-button[aria-pressed=true]{background:var(--pale);color:#322709;border:2px solid var(--accent)}
+button[aria-pressed=true]{background:var(--pale);color:var(--ink);border:2px solid var(--accent)}
 button:focus,input:focus,select:focus,textarea:focus{outline:2px solid currentColor;outline-offset:2px}
 header button:focus,footer button:focus{outline-color:var(--accent)}
 .primary{background:linear-gradient(#fff2b8,#e4b950 55%,#bc8b32);color:#211705;border-color:#e9ce87}
@@ -81,7 +81,7 @@ body.in-settings>#panel{position:fixed;inset:0;z-index:10}
 #panel .menu-links button::after{content:"";width:8px;height:8px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(45deg);flex-shrink:0}
 #panel .sheet-heading button[hidden]{display:none}
 #panel.navigator .sheet-heading{margin-bottom:4px;padding-block:4px}
-#panel .entry:active{background:var(--pale);color:#173830}
+#panel .entry:active{background:var(--pale);color:var(--ink)}
 .full .sheet{max-width:680px;margin:auto}
 .sheet-heading{position:sticky;top:-14px;background:inherit;z-index:1;padding-block:6px}
 .sheet{background:inherit}
@@ -89,7 +89,7 @@ body.in-settings>#panel{position:fixed;inset:0;z-index:10}
 .swatches button{border-radius:50%;width:48px;height:48px;border:1px solid #82928c}
 .swatches button[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}
 .picker{overflow:auto;max-height:52vh;max-height:52dvh;overscroll-behavior:contain}
-.picker .entry[aria-current=true]{background:var(--pale);color:#18392b}
+.picker .entry[aria-current=true]{background:var(--pale);color:var(--ink)}
 #panelStatus:not(:empty){padding:10px;background:var(--paper)}
 progress{display:block;width:100%;height:12px;accent-color:var(--accent)}
 #panelBody label{display:block;margin:10px 0}
@@ -105,7 +105,7 @@ header button,footer button{border-radius:50px;-webkit-tap-highlight-color:trans
 header button[aria-pressed=true],footer button[aria-pressed=true]{background:transparent;color:var(--accent);border:none}
 header button[aria-pressed=true] svg,footer button[aria-pressed=true] svg{stroke-width:2.3}
 #pronounce[aria-pressed=true]{background:#be142b;color:white;opacity:1}
-#review[aria-pressed=true]{background:var(--pale);color:#145442}
+#review[aria-pressed=true]{background:var(--pale);color:var(--ink)}
 #hide[aria-pressed=true] .slash{display:none}
 button{-webkit-tap-highlight-color:transparent}
 button:focus:not(:focus-visible),main:focus{outline:none}
@@ -128,7 +128,6 @@ main[data-weight=heavy]{--thickness:.78px;--print-stroke:.25}
 main[data-weight=heavy] [data-token].verse-mark path{stroke-width:var(--thickness);vector-effect:non-scaling-stroke;stroke-linejoin:round}
 main:not([data-weight=original]) [data-token]:not(.verse-mark) path{stroke:var(--ink);stroke-width:var(--thickness);vector-effect:non-scaling-stroke;paint-order:stroke;stroke-linejoin:round}
 main:not([data-weight=original]) #content path{stroke:var(--ink);stroke-width:var(--print-stroke);paint-order:stroke;stroke-linejoin:round}
-main [data-token][data-feedback=right] path{stroke:var(--right)!important}
 main [data-token][data-feedback=here] path{stroke:var(--here)!important}
 main [data-token][data-feedback=bad] path{stroke:var(--incorrect)!important}
 main [data-token][data-feedback=skip] path{stroke:var(--skipped)!important}

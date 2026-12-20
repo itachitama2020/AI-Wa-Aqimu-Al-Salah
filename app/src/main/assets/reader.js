@@ -549,12 +549,49 @@ window.followPlayback=key=>{
   else refreshLabels();
   queueReaderSave(turn);
 };
+// Keep the paper exact. Bound the lightness of related surfaces separately
+// so menu text and controls stay legible even for pure white and black.
+let appliedPalette;
+function applyPaperPalette() {
+  const id = state.ui + "/" + state.theme;
+  if (appliedPalette === id) return;
+  const body = document.body;
+  const dark = state.ui === "dark", calm = state.ui === "calm";
+  const rgb = themes[state.theme][1].slice(1).match(/../g).map(x=>parseInt(x,16));
+  const lo = Math.min(...rgb), spread = Math.max(...rgb)-lo;
+  const tint = rgb.map(c=>(c-lo)/Math.max(12,spread));
+  const strength = (calm ? .55 : 1) * (.55 + .45*Math.min(1,spread/80));
+  const shade = (base,range) => "#" + tint.map(t=>
+    Math.round(base + t*range*strength).toString(16).padStart(2,"0")).join("");
+  const night = state.theme==="night";
+  const depth = Math.round((255-(lo+spread/2))/8);
+  const wood = shade(night?12:(dark?17:36)-depth, dark?32:34);
+  const moss = shade(night?36:dark?32:49, dark?36:33);
+  const palette = {
+    wood,moss,glass:"linear-gradient(112deg,"+wood+","+moss+" 50%,"+wood+")",
+    panel:dark?"#000000":shade(calm?218:232,calm?34:23),
+    shell:dark?"#000000":shade(calm?206:222,33),
+    card:dark?shade(27,26):shade(calm?236:245,10),
+    paper:dark?shade(17,18):shade(calm?226:238,17),
+    edge:dark?shade(61,30):shade(183,42),
+    trim:dark?shade(88,38):shade(144,47),
+    pale:dark?shade(43,32):shade(197,44),
+    ink:dark?shade(232,23):shade(20,19),
+    muted:dark?shade(186,32):shade(55,26),
+    accent:dark?shade(175,73):shade(33,47),
+    pearl:"#ffffff",leaf:shade(231,24)
+  };
+  body.dataset.ui = state.ui;
+  for(const [key,value] of Object.entries(palette))body.style.setProperty("--"+key,value);
+  appliedPalette=id;
+  host?.paperBars?.(parseInt(wood.slice(1),16));
+}
 function refreshLabels() {
   const keys = pageMap()[displayPage()] || [];
   const key = replayKey || (keys.includes(state.selection) ? state.selection : keys[0]);
   const chapter = key?.split(":")[0];
   const juz = Math.max(1, Quran.juz.filter((first) => ordinals.get(first) <= ordinals.get(key)).length);
-  document.body.dataset.ui = state.ui;
+  applyPaperPalette();
   reader.dataset.theme = state.theme;
   reader.dataset.masked=String(isHidden());
   get("position").textContent = Quran.chapters[chapter].split(" ").slice(1).join(" ") || Quran.chapters[chapter];
