@@ -622,7 +622,7 @@ class MainActivity : Activity() {
             var unbound: Recordings.Capture? = null
             try {
                 val paused = held?.takeIf { !exam && it.owner == resumeOwner && !it.session.isEnded }
-                val clock = RecognitionClock(paused?.offset ?: 0L, !exam)
+                val clock = RecognitionClock(paused?.offset ?: 0L)
                 val cold = !exam && free && paused == null && engine == null
                 suspend fun openMic(early: Boolean = false): Recordings.Capture {
                     currentCoroutineContext().ensureActive()
@@ -667,9 +667,7 @@ class MainActivity : Activity() {
                                     timing("first-position")
                                 }
                                 val value = JSONObject(event.json)
-                                if (event is TilawaEvent.Position) {
-                                    value.put("voiceMs", clock.voiceMs(value.optLong("timeMs")))
-                                } else if (value.has("timeMs")) {
+                                if (event is TilawaEvent.Checker && value.has("timeMs")) {
                                     value.put("timeMs", clock.recordingMs(value.optLong("timeMs")))
                                 }
                                 val json = value.toString()

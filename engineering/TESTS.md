@@ -91,3 +91,5 @@ B-0185 • قارن قائمة ٩٢ تسجيلًا مع b5969f8. تحقق من �
 تحقق من ملف التحديث نفسه عبر python tools/check-android-apk.py PATH ومن ثبات الشهادة عند الترقية. node tools/reader-smoke.cjs --compat-only يغطي تعديل محفوظاتي وخلط تسجيلات السور والآيات وفتح الصفحة عند غياب Array.at.
 
 - عند النشر شغّل python tools/update-hint.py على APK النهائي وضع الناتج في متن الإصدار. من 0.0.2 اعتمد Warattil-Quran-AI للتوزيع، مع نسخة مطابقة من 0.0.2 على قناة التحديث السابقة للانتقال. تحقّق من وجود APK واحد فقط باسم Warattil-Quran-AI.apk وبصمته ومن المعماريات الأربع فيه عبر python tools/check-android-apk.py PATH. زِد رقم التثبيت ورقم الإصدار في كل تحديث. اختبر DownloadTest والاستئناف وفشل البصمة. تظل مطابقة توقيع الملف الكامل إلزامية.
+
+- بيتا 16 تستخدم node tools/reader-smoke.cjs --tilawa-default وnode tools/replay-test.cjs بدل --follow-only عند تقييم التسميع. المعيار موضع Tilawa المباشر بلا شروط إضافية. حالات تتبع 15 محفوظة في c919884.

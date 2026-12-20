@@ -1584,7 +1584,7 @@ function start(key, free = false) {
     host.sessionCue?.(state.sessionCue);
     host.silenceTimeout?.(activePassage.timeout);
     activePassage.owner=owner;
-    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,free,false,false,owner,resume?.owner||0);
+    host.start(surah,ayah,chapterSizes.get(surah),state.pronunciation,false,false,false,owner,resume?.owner||0);
   }catch(_){
     if(listener==="loading")listenState("idle");
     readerError("تعذّر بدء التسميع. حاول مجددًا.");

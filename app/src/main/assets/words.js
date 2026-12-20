@@ -131,8 +131,6 @@ function resetWords(key, restore = false) {
   } else delete state.hintFrom;
 }
 
-// Free location is an acquisition step, not a license to move the cursor on
-// every recognizer relocation. Only explicit navigation resets the anchor.
 function beginWordTracking(free) {
   const w = practiceWords;
   const anchor = tokenOf(current);
@@ -153,14 +151,6 @@ function expose(token) {
   const w = practiceWords;
   if (orderOf(token) > orderOf(w.through)) w.through = token;
   state.shownThrough = w.through;
-}
-function remember(word) {
-  const token = tokenOf(word);
-  if (orderOf(token) <= orderOf(tokenOf(current))) return;
-  current = word;
-  delete state.hintFrom;
-  state.lastWord = token;
-  expose(token);
 }
 // Built once per SVG. A paint usually changes just two words, so avoid
 // walking SVG descendants, splitting tokens or rewriting unchanged styles.
@@ -508,411 +498,39 @@ function rescore(token) {
   if (score) state.practice[token] = score;
   else delete state.practice[token];
 }
-function resumeBoundary(w,anchor) {
-  // Hints disclose words but grant no recitation credit. The two reference
-  // positions printed together at 37:130 share a single visible boundary.
-  if(joinedWord() && w.through==="37:130:3")return following("37:130:4");
-  return w.through && w.through!==anchor ? following(w.through) : w.next;
-}
-// Only consider unobserved words before the first matched word. Count
-// evidence at that first endpoint so later speech cannot pay for a skip.
-function confirmReadingGap(w, event, previous, cursor, first, token) {
-  const time = event.timeMs, voice = event.voiceMs;
-  if (!Number.isFinite(time) || !Number.isFinite(voice) ||
-      !Number.isFinite(w.voiceAt) || time <= w.heardAt || voice <= w.voiceAt) return null;
-
-  const pending = previous?.pair && previous.expected === cursor ? previous : null;
-  if (pending && (time <= pending.time || voice <= pending.voice)) {
-    w.gap = pending;
-    return null;
-  }
-  const continuing = pending && following(pending.heard) === first;
-  const start = continuing ? pending.start : first;
-  let missing = 0;
-  for (let t = cursor; t !== start; t = following(t)) {
-    if (!t || ++missing > 3) return null;
-    const verse = t.slice(0,t.lastIndexOf(":"));
-    if (t.endsWith(":1") && orderOf(start) > orderOf(verse+":"+wordCount(verse))) return null;
-  }
-  const matches = continuing ? pending.matches.slice() : [];
-  for (let t = first; t; t = following(t)) {
-    matches.push(t);
-    if (t === token) break;
-  }
-  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
-  const duration = Math.max(180,Math.min(800,pace));
-  const needed = duration * (matches.length + missing) * 0.75;
-  if (voice - w.voiceAt < needed) {
-    w.voiceAt = voice;
-    return null;
-  }
-  if (matches.length < missing) {
-    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches};
-    return null;
-  }
-  return matches;
-}
-// A weak endpoint is evidence of location, never credit for recitation.
-// Keep only the last endpoint. Each next position must prove adjacency.
-function followProvisional(w,previous,event,token,cursor,recognized) {
-  const best=event.observed[0], time=event.timeMs, voice=event.voiceMs;
-  const prior=previous?.cursor===cursor ? previous : null;
-  if(!Number.isFinite(time) || !Number.isFinite(voice) ||
-     !Number.isFinite(best.per) || best.per<0 || best.per>.25 ||
-     !(best.per===0 || best.confidence>=.6) ||
-     event.observed.some(x=>x!==best && x.per!=null && x.per<=best.per && tokenOf(x.word)!==token))return null;
-  // A rolling decoder can report the same endpoint several times.
-  // Never count the duplicate as either confirmation.
-  if(prior && prior.token===token && time>=prior.time && voice>=prior.voice){
-    w.trail={...prior,time,voice};
-    return null;
-  }
-  if(!(time>(prior ? prior.time : w.heardAt)) ||
-     !(voice-(prior ? prior.voice : w.voiceAt)>=20))return null;
-  if(!prior){
-    if(recognized || token!==cursor)return null;
-  }else if(token!==following(prior.token) || keyFrom(best.word)!==prior.key)return null;
-  // Preserve the ordinary single-miss path and never cross a whole ayah.
-  if(recognized && prior?.recognized)return prior.token;
-  w.trail={cursor,token,key:keyFrom(best.word),time,voice,recognized};
-  return null;
-}
 function engineEvent(raw) {
   const event = parse(raw);
   if (window.exam?.capturing()) {window.exam.event(event);return;}
   if (listener !== "active" && listener !== "stopping") return;
   const w = practiceWords;
-  // Only consecutive position packets may bridge a missing observation.
-  // An intervening checker update does not break that sequence.
-  const gap = w.gap, trail = w.trail;
+  // Original Tilawa reader contract (2a37a0e). The engine alone chooses
+  // the locked position. Presentation and progress do not decide acceptance.
   if (event.type === "position") {
-    w.gap = null;
-    w.trail = null;
-  }
-  if (event.type === "position" && event.withdrawn?.length) {
-    for (const ref of event.withdrawn) {
-      const token = tokenOf(ref);
-      if (w.evidence.delete(token)) w.retryable.add(token);
-      if (token && w.correct.delete(token)) rescore(token);
-    }
-    w.gap = null;
-    paint();
-  }
-  if (event.type === "position" && w.free && event.state === "lost") {
-    w.resuming=!!current;
-    // Wait for the expected word, even if the recognizer reacquires a
-    // different reading of the same phrase after silence.
-    w.gap = null;
-    return;
-  }
-  // A word can be acoustically exact but occur in several places. On
-  // resumption we already know which occurrence follows the gold word.
-  // This exception never applies to an omission or to initial location.
-  if(event.type==="position" && event.state==="ambiguous" && current && w.next &&
-      (w.resuming || (Number.isFinite(w.heardAt) && event.timeMs-w.heardAt>=2500)) &&
-      !event.hold && !event.spanHold && !event.withdrawn?.length && !event.relocated){
-    const expected=event.observed?.find(x=>x.per===0 && tokenOf(x.word)===w.next &&
-      (!x.span || (tokenOf(x.span.start)===w.next && tokenOf(x.span.end)===w.next)));
-    // After a breath, an ambiguous word may fit the ayah being repeated
-    // just as well as the next opening. Silence alone cannot break that tie.
-    if(expected?.word.word===1 && (w.replay || event.observed.some(x=>
-      x.per===0 && keyFrom(x.word)===keyFrom(current))))return;
-    if(expected){event.state="locked";event.observed=[expected];}
-  }
-  // Other ambiguous candidates need a separate locked confirmation.
-  if(event.type==="position" && event.state==="ambiguous" && current &&
-      !event.hold && !event.spanHold && !event.withdrawn?.length && !event.relocated){
-    const next=resumeBoundary(w,tokenOf(current));
-    const candidate=event.observed?.[0];
-    if(next && candidate?.per===0 && candidate.word?.surah===current.surah){
-      const heard=tokenOf(candidate.word);
-      if(heard && (heard===next || heard===following(next)))
-        w.gap={expected:w.next,heard};
-    }
-    return;
-  }
-  if (event.type === "position" && event.state === "locked" && event.observed?.length) {
-    const best = event.observed[0];
-    const token = tokenOf(best.word);
-    if (!token || event.hold || event.spanHold) return;
-    const key = keyFrom(best.word);
-    const relocatedTo = event.relocated && tokenOf(event.relocated.to);
-    let relocation = event.relocated && tokenOf(event.relocated.from) !== relocatedTo;
-    const spanStart = tokenOf(best.span?.start);
-    const aligned = spanStart && tokenOf(best.span?.end)===token && orderOf(spanStart)<=orderOf(token);
-    const exactSpan = best.per === 0 && aligned;
-    if (w.free && w.locating && !current && !w.through) {
-      w.first = w.next = exactSpan && best.span.start.surah===best.word.surah &&
-        orderOf(spanStart)<=orderOf(token) ? spanStart : token;
-      w.locating = false;
-      w.gap = null;
-    }
-    const steps = [];
-    const position = orderOf(token);
-    if (!current && position<orderOf(w.first)) return;
-    const lowError = Number.isFinite(best.per) && best.per>=0 && best.per<=.15;
-    const clear = best.per===0 || ((best.per==null || lowError) && best.confidence>=.8);
-    const usable = clear || (best.per==null ? best.confidence>=.45 : lowError && best.confidence>=.6);
-    // Gold is the last spoken word. A hint can move the visible boundary
-    // farther without granting credit. Resume just after that boundary.
-    const anchor = tokenOf(current);
-    const resumeAt = resumeBoundary(w,anchor);
-    // Gold is already complete. A lock on its successor is sufficient
-    // even at a verse boundary. No prefix or later word is required.
-    const recognized=anchor && usable && !event.withdrawn?.length &&
-      (lowError || best.confidence>=.6) && (!best.span || aligned);
-    const direct=recognized && token===w.next;
-    const oneMiss=recognized && w.next && token===following(w.next);
-    // A late lock on word two must not sneak through single-omission recovery.
-    if(anchor && key!==keyFrom(current) && position>orderOf(anchor) &&
-        Number.isFinite(event.timeMs) && Number.isFinite(w.heardAt) && event.timeMs<=w.heardAt)return;
-    if(anchor && token===w.next && best.word.word===1){
-      // Keep the opening concealed. Only subsequent independent endpoints
-      // can establish progress in this ayah after an uncertain opening.
-      if(!usable && resumeAt===token && !event.relocated && !event.withdrawn?.length &&
-         (!event.expected || tokenOf(event.expected)===token) && (!best.span || aligned) &&
-         best.word.surah===current.surah){
-        followProvisional(w,trail,event,token,resumeAt,false);
-        return;
-      }
-      // A rolling recognition window may still describe the previous
-      // ayah. Neither old audio nor a weak replay endpoint establishes
-      // the new opening. A fresh isolated lock or the next word still
-      // works immediately, without requiring the reader to repeat gold.
-      const competing=event.observed.some(x=>x!==best && x.word &&
-        keyFrom(x.word)===keyFrom(current) && x.per!=null && x.per<=(best.per??.15));
-      const overlap=spanStart && spanStart!==token;
-      if(!direct || competing || (overlap && event.expected && tokenOf(event.expected)!==token) ||
-          (w.replay && (!clear || overlap)))return;
-      // If a weak rolling window could still be the end of the old ayah,
-      // require fresh evidence. A duplicate packet is not a second hearing.
-      if(overlap && !clear && !(gap?.opening===token && gap.start===spanStart &&
-          Number.isFinite(event.timeMs) && event.timeMs>gap.time)){
-        w.gap={opening:token,start:spanStart,time:event.timeMs};
-        return;
-      }
-    }
-    // A relock after a breath can point directly at the first hidden word,
-    // or at the second after one omission. Do not accept a remote relocation
-    // or use an overlapping replay window to justify a longer jump.
-    if(relocation && current && resumeAt && (current.surah===best.word.surah ||
-        ((best.per===0 || direct || oneMiss) && best.word.surah===current.surah+1 && best.word.ayah===1)) &&
-        !event.withdrawn?.length && (relocatedTo===token || (exactSpan && relocatedTo===spanStart))){
-      const start=exactSpan && orderOf(spanStart)<position ? spanStart : token;
-      if(direct || start===resumeAt || following(resumeAt)===start ||
-          (clear && (token===resumeAt || token===following(resumeAt))))relocation=false;
-    }
-    const compatible=!event.expected || tokenOf(event.expected)===token || tokenOf(event.expected)===w.next;
-    // Long-gap evidence cannot confirm itself via the single-word retry path.
-    const continuous = usable && !event.withdrawn?.length && !relocation && gap && !gap.pair && gap.expected===w.next;
-    const completeSpan=exactSpan && spanStart!==token && best.span.start.surah===best.word.surah;
-    const exactRun=completeSpan && !relocation;
-    const supportsPrevious = continuous && (following(gap.heard)===token ||
-      (exactRun && following(gap.heard)===spanStart));
-    const repeated = position <= orderOf(w.through);
-    const earlier = position <= orderOf(anchor);
-    // Replay is anchored to the gold word, never to the last blue word.
-    // Repeating in steps cannot walk the reader back across more ayahs.
-    const anchorIndex=earlier ? ordinals.get(keyFrom(current)) : -1;
-    if(earlier && ordinals.get(key)!==anchorIndex &&
-        (ordinals.get(key)+1!==anchorIndex || current.word>(joinedWord()?replayLimits:classicLimits)[anchorIndex])){
-      if(w.echo){clearReplayView();paint();}
-      w.replay=null;
-      return;
-    }
-    const local=!current || keyFrom(current)===key ||
-      Math.abs(pageFor(key)-pageFor(keyFrom(current)))<=1;
-    if (current && best.word.surah!==current.surah) {
-      // Earlier pages are replay only. Do not treat another chapter after
-      // a relock as a continuation of the current recitation.
-      if (earlier) {
-        if(!w.free || !local || !clear || relocation)return;
-      } else {
-        const opening=best.word.surah+":1:1";
-        if (relocation || !local || best.word.surah!==current.surah+1) return;
-        const explicit=exactRun && spanStart===opening;
-        const corroborated=supportsPrevious && (gap.heard===opening || gap.prior?.includes(opening));
-        const missedOpening=resumeAt===opening && best.word.ayah===1 && (clear || oneMiss) &&
-          (token===following(opening) || (exactRun && spanStart===following(opening)));
-        if(!explicit && !corroborated && !missedOpening && !w.hints.has(opening)){
-          if(token!==opening)return;
-          if(w.next!==opening && !(resumeAt && following(resumeAt)===opening && clear)){
-            if(usable && !event.withdrawn?.length)w.gap={expected:w.next,heard:token};
-            return;
-          }
-        }
-      }
-    }
-    // Tilawa can re-lock on a repeated phrase and then report a span
-    // straddling the saved word, with no event for the next word alone.
-    // Track the replay privately. It must never change the reading boundary.
-    if (earlier && (w.free || position>=orderOf(w.first))) {
-      if (clear || (lowError && best.confidence>=.6)) {
-        if(token!==anchor && (best.per===0 || lowError))w.replay=token;
-        // Audio timestamps distinguish a genuinely repeated word from the
-        // same position packet being delivered twice.
-        const timed=Number.isFinite(event.timeMs);
-        if(listener==="active" && (w.heard!==token || (timed && event.timeMs>w.heardAt))){
-          // Repeating just the final gold word produces no blue cursor,
-          // but it is still a replay for the next opening's evidence.
-          if(token===anchor && w.heard===token && best.word.word===wordCount(key))w.replay=token;
-          w.voiceAt=event.voiceMs;
-          w.heard=token;
-          w.heardAt=timed?event.timeMs:null;
-          if(typeof readingAdvanced==="function")readingAdvanced();
-          showRepeat(token,key,anchor);
-        }
-      }
-      w.gap = null;
-    }
-    if(earlier && typeof rememberRecording==="function" && best.per===0 && !relocation)
-      rememberRecording(key,key);
-    // A skipped word remains individually retryable without moving the anchor.
-    const missed=earlier && position>=orderOf(w.first) && !w.evidence.has(token);
-    if (earlier && !(best.per===0 && !relocation &&
-        (!best.span || spanStart===token) &&
-        (missed || w.retryable.has(token) || [...w.pending.values()].some(item=>item.token===token)))) return;
-    let cursor = repeated || token===w.next ? token : resumeAt;
-    if (!cursor) return;
-    if (!current && cursor!==token && Number(cursor.split(":")[0])!==best.word.surah) return;
-    let confirmed=null;
-    if(current && !earlier && !repeated && local && compatible && !event.relocated &&
-        !event.withdrawn?.length && (!best.span || aligned) && best.word.surah===current.surah &&
-        (trail || (!usable && token===cursor))){
-      confirmed=followProvisional(w,trail,event,token,cursor,recognized);
-      if(confirmed){
-        steps.push(confirmed);
-        cursor=token;
-      }else if(w.trail && recognized && token!==following(resumeAt) && !exactRun){
-        return;
-      }
-    }
-    if(current && !earlier && !usable)return;
-    const stable=local && compatible && lowError && aligned && !event.withdrawn?.length;
-    // A weak verse opening can be confirmed by a fresh lock on the same
-    // word after a breath. Re-delivery of one timestamp is not new audio.
-    const reaffirmed=stable && continuous && gap.heard===token && gap.start===spanStart &&
-      Number.isFinite(gap.time) && Number.isFinite(event.timeMs) && event.timeMs>gap.time;
-    const confirms=supportsPrevious || reaffirmed || (local && continuous && gap.heard===token && clear);
-    // Direct matches and exact spans covering the expected word proceed
-    // immediately. A recovery must account for every uncovered word.
-    let recovered=!!confirmed;
-    const confirmsExpected = supportsPrevious && gap.heard === cursor;
-    if (current && !earlier && !confirmsExpected && position > orderOf(cursor)) {
-      const start = completeSpan ? spanStart : token;
-      if (orderOf(start) > orderOf(cursor)) {
-        if (!recognized || !local || !compatible ||
-            (event.relocated && relocatedTo !== token && relocatedTo !== start)) return;
-        const matches = confirmReadingGap(w,event,gap,cursor,start,token);
-        if (!matches) return;
-        steps.push(...matches.slice(0,-1));
-        cursor=token;
-        recovered=true;
-      }
-    }
-    if(current && !earlier && relocation && !recovered)return;
-    const overlaps = w.replay && anchor && spanStart && tokenOf(best.span?.end)===token &&
-      best.span.start.surah===current.surah && orderOf(spanStart)<=orderOf(anchor);
-    // A slightly imperfect match can locate the endpoint of a resumed
-    // phrase. Do not score intermediate words as correct on this evidence.
-    // Rolling windows routinely start before the cursor, even without a replay.
-    const resumed = overlaps && !earlier && (w.free || orderOf(spanStart)>=orderOf(w.first)) &&
-      compatible &&
-      (exactSpan || (Number.isFinite(best.per) && best.per>=0 && best.per<=.15 && best.confidence>=.6));
-    if (resumed && local && cursor!==token && (!exactSpan || relocation)) cursor=token;
-    // Two observed words can arrive in a single span. Credit only its
-    // explicit overlap with the unread text, never the gap before it.
-    if ((exactRun || recovered) && orderOf(cursor)<position) {
-      if(orderOf(spanStart)>orderOf(cursor)){
-        if(confirms && gap.prior)
-          steps.push(...gap.prior.filter(t=>orderOf(t)<orderOf(spanStart)));
-        if(supportsPrevious && following(gap.heard)===spanStart)steps.push(gap.heard);
-        cursor=spanStart;
-      }
-      while (cursor && cursor !== token) {
-        steps.push(cursor);
-        cursor = following(cursor);
-      }
-    }
-    if (cursor !== token) {
-      if (steps.length || relocation || !usable || event.withdrawn?.length) return;
-      if (confirms) {
-        if (gap.prior) steps.push(...gap.prior);
-        if (supportsPrevious) steps.push(gap.heard);
-      } else if (!local || (!clear && !oneMiss)) {
-        // Keep only a possible single omission for the following packet.
-        w.gap={expected:w.next,heard:token,start:stable?spanStart:null,time:event.timeMs};
-        return;
-      }
-    }
-    // Acquisition has no anchor. During continuous recitation, don't expose
-    // an uncertain opening until the next word corroborates it.
-    if (current && !earlier && best.word.word===1 && !direct && !oneMiss && !clear && !reaffirmed && !recovered) {
-      if (usable && !relocation) w.gap={expected:w.next,heard:token,prior:steps,
-        start:stable?spanStart:null,time:event.timeMs};
-      return;
-    }
-    if (!earlier) w.gap = null;
-    steps.push(token);
-    for (const step of steps) {
-      const blockers = [...w.pending].filter(([,item]) => item.token === step);
-      // A direct, clean repetition can correct a single word without a run-up.
-      // A span that merely crosses a confirmed mistake cannot clear it.
-      w.evidence.add(step);
-      const retry = step === token && repeated && best.per === 0 && !relocation &&
-        (!best.span || spanStart === token) && blockers.every(([id]) =>
-          ["omission","omitted_word","substitution","wrong_word"].includes(liveErrors.get(id)?.kind));
-      if (blockers.length && retry) {
-        for (const [id] of blockers) {
-          w.pending.delete(id);
-          removeLiveError(id);
-          state.errors = state.errors.filter(e=>e.id!==id);
-        }
-      } else if (blockers.length) continue;
-      w.retryable.delete(step);
-      w.correct.add(step);
-      rescore(step);
-    }
-    // A single locked phrase can straddle a page boundary. Include only
-    // pages with actual evidence, never pages jumped over by a relocation.
-    if(steps.length>1 || earlier){
-      let previousKey=earlier?null:key;
-      for(const step of steps){
-        const verse=step.slice(0,step.lastIndexOf(":"));
-        if(verse!==previousKey)visited.add(pageFor(verse));
-        previousKey=verse;
-      }
-    }
-    if (earlier) {
-      // Correct the historical error without moving the visible cursor,
-      // changing the page, or changing what the next word must be.
-      paint();
-      queueReaderSave();
-      return;
-    }
+    if (event.state !== "locked") return;
+    const word = event.observed?.[0]?.word;
+    const token = word && tokenOf(word);
+    if (!token) return;
+    const key = keyFrom(word);
     clearReplayView();
-    w.trail=null;
-    w.resuming=false;
-    if (direct && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
-      const elapsed=event.voiceMs-w.voiceAt;
-      if (elapsed>=100 && elapsed<=1200) {
-        w.pace.push(elapsed);
-        if (w.pace.length>20) w.pace.shift();
-      }
-    }
-    w.voiceAt=event.voiceMs;
-    w.heard=token;
-    w.heardAt=Number.isFinite(event.timeMs)?event.timeMs:null;
-    w.replay = null;
+    w.locating = false;
+    current = word;
+    state.lastWord = token;
+    delete state.hintFrom;
     w.next = following(token);
-    if(typeof rememberRecording==="function")rememberRecording(exactSpan && !relocation && orderOf(spanStart)<=position ? keyFrom(best.span.start) : key,key);
-    remember(best.word);
-    if(typeof readingAdvanced==='function')readingAdvanced();
+    expose(token);
+    w.evidence.add(token);
+    if (![...w.pending.values()].some(item=>item.token===token)) {
+      w.correct.add(token);
+      rescore(token);
+    }
+    if(typeof rememberRecording==="function")rememberRecording(key,key);
+    if(typeof readingAdvanced==="function")readingAdvanced();
     queueReaderSave();
     const page = pageMap()[state.page].includes(key) ? state.page : pageFor(key);
     visited.add(page);
     if(window.queueGoalProgress && !panel.hidden)window.queueGoalProgress();
-    if(!followReadingPosition(true))paint();
+    if(state.page!==page)jump(page,key,true);
+    else paint();
     return;
   }
   if (event.type !== "checker") return;
@@ -921,20 +539,16 @@ function engineEvent(raw) {
   const key = keyFrom(event.location);
   const id = sessionId + "/" + event.id;
   if (id.length > 120) return;
-  if (event.state === "suspected" || event.state === "confirmed") {
-    if (w.locating) return;
-    const chapter=current?.surah || Number(w.first?.split(":")[0]);
-    if (chapter && chapter!==event.location.surah && !w.evidence.has(token))return;
+  if (event.state === "confirmed") {
     const rawKind=event.class || event.errorClass;
     const kind=errorKinds.has(rawKind)?rawKind:"other";
     const prior=liveErrors.get(id);
     if(prior && prior.key===key && prior.word===event.location.word &&
-        (event.state==="suspected" || prior.kind===kind))return;
+        prior.kind===kind)return;
     const at = w.pending.get(id)?.at ?? (Number.isSafeInteger(event.timeMs) && event.timeMs >= 0
       ? event.timeMs : host?.audioTime?.() || 0);
     w.pending.set(id, {token, at});
     if (w.correct.delete(token)) rescore(token);
-    if (event.state === "suspected") { paint(); return; }
     const mistake={id,key,word:event.location.word,at,recording:host?.recordingId?.() || "",kind,date:Date.now()};
     if(prior){
       removeLiveError(id);
@@ -955,10 +569,6 @@ function engineEvent(raw) {
     if (event.state === "resolved" && w.evidence.has(token) &&
         ![...w.pending.values()].some(item => item.token === token)) {
       w.correct.add(token);
-      if (token === w.next) {
-        w.next = following(token);
-        remember(event.location);
-      }
     }
   } else return;
   rescore(token);

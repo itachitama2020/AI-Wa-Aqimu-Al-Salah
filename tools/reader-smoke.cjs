@@ -40,6 +40,21 @@ const server=createServer(async (req,res)=>{
    await page.reload();await page.waitForSelector("[data-token]",{state:"attached"});
    assert.deepEqual(errors,[]);console.log("Compatibility, group editing and playlist voices passed");return;
  }
+ if(process.argv.includes("--tilawa-default")){
+   await page.evaluate(async()=>{
+     const check=(ok,why)=>{if(!ok)throw Error(why)};
+     get("mic").click();
+     check(listener==="active" && window.args[4]===false && window.args[0]===1 && window.args[1]===1 && window.args[2]===7,"original passage");
+     const speak=(n,mode="locked")=>engineEvent(JSON.stringify({type:"position",state:mode,observed:[{word:{surah:1,ayah:2,word:n},confidence:.1,per:.6}]}));
+     speak(1);speak(4);speak(2);speak(3,"lost");
+     check(state.lastWord==="1:2:2" && !practiceWords.correct.has("1:2:3"),"direct position without gap credit");
+     speak(3);
+     check(state.lastWord==="1:2:3","continue after silence");
+     await new Promise(r=>setTimeout(r,150));
+     check(reader.querySelector('[data-token="1:2:3"]')?.dataset.feedback==="here","gold cursor");
+   });
+   assert.deepEqual(errors,[]);console.log("Original passage, cursor, repeated word, resume passed");return;
+ }
  if(process.argv.includes("--follow-only")){
    await require('./follow-test.cjs')(page);
    assert.deepEqual(errors,[]);
