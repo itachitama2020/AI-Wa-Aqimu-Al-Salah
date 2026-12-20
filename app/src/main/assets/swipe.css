@@ -7,7 +7,7 @@
 #panelBody .review-range.swipe-shell{--tray:100px}
 #panelBody .swipe-shell.revealed{--pull:calc(-1 * var(--tray))}
 #panelBody .swipe-shell.pulling{--slide:none}
-#panelBody .swipe-shell>.goal-line,#panelBody .review-range.swipe-shell>button{
+#panelBody .review-range.swipe-shell>button{
   margin:0;transition:var(--slide);transform:translateX(var(--pull))
 }
 #panelBody .today-card .goal-open{grid-template-columns:50px minmax(0,1fr)}
@@ -60,14 +60,35 @@
   right:auto;left:9px;transform:translateY(-50%) scaleX(-1)
 }
 #panelBody .swipe-shell.pulling::after{opacity:0}
-#panelBody .swipe-shell.revealed .goal-open :is(.goal-name,.goal-detail){
-  margin-left:calc(var(--tray) + 15px)
+/* Keep the goal border and progress track inside the shell throughout the drag. */
+#panelBody .today-card .swipe-shell{
+  --tray:min(144px,65%);border-radius:14px;--ease:210ms cubic-bezier(.22,.8,.26,1)
+}
+#panelBody .today-card .swipe-shell>.goal-line{
+  margin:0 calc(-1 * var(--pull)) 0 0;transition:margin-right var(--ease);
+  container-type:inline-size
+}
+#panelBody .today-card .goal-open{padding-left:17px}
+#panelBody .today-card .swipe-shell>.swipe-tray{
+  transform:translateX(100%);right:calc(-1 * var(--pull));transition:right var(--ease),visibility 0s 210ms
+}
+#panelBody .today-card .swipe-shell:is(.pulling,.revealed)>.swipe-tray{transition-delay:0s}
+#panelBody .today-card .swipe-shell.pulling{--ease:0s}
+@media(prefers-reduced-motion:reduce){
+  #panelBody .today-card .swipe-shell{--ease:0s}
+  #panelBody .today-card .swipe-shell>.swipe-tray{transition:none}
+}
+@container(max-width:190px){
+  #panelBody .today-card .swipe-shell:is(.pulling,.revealed) .action-details{visibility:hidden}
+  #panelBody .today-card .swipe-shell:is(.pulling,.revealed) .goal-open{grid-template-columns:12px minmax(0,1fr)}
+}
+@supports not (container-type:inline-size){
+  @media(max-width:420px){
+    #panelBody .today-card .swipe-shell.revealed .action-details{visibility:hidden}
+    #panelBody .today-card .swipe-shell.revealed .goal-open{grid-template-columns:12px minmax(0,1fr)}
+  }
 }
 #panelBody .review-range.swipe-shell.revealed>button:first-child{padding-left:calc(var(--tray) + 24px)}
-@media(max-width:379px){
-  #panelBody .today-card .swipe-shell.revealed .action-details{visibility:hidden}
-  #panelBody .today-card .swipe-shell.revealed .goal-open{grid-template-columns:2px minmax(0,1fr)}
-}
 #panelBody .mode-switch button:first-child::after{right:12px}
 #panelBody .mode-switch button:last-child[aria-pressed=true]::after{left:12px}
 #panelBody .goal-list-card .goal-view{padding-right:21px}

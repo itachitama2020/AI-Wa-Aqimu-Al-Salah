@@ -29,6 +29,24 @@ module.exports=async page=>{
      assert(await (row===".goal-view"?page.getByText(label,{exact:true}):page.locator('.goal-actions button[aria-label="'+label+'"]')).first().isVisible(),label);
     }
     assert(await page.evaluate(()=>body.scrollWidth<=body.clientWidth+1),"action overflow");
+    if(row!==".goal-view"){
+     const priorSize=page.viewportSize();
+     try{
+      for(const width of [280,320,390,680]){
+       await page.setViewportSize({width,height:780});
+       const clipped=await control.evaluate(async el=>{
+        const row=el.closest(".swipe-shell");
+        await Promise.all(row.getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})));
+        const shell=row.getBoundingClientRect();
+        return [el,el.querySelector("progress"),...row.querySelectorAll(".goal-actions button")].some(n=>{
+         const b=n.getBoundingClientRect();
+         return b.left<shell.left-1 || b.right>shell.right+1 || b.top<shell.top-1 || b.bottom>shell.bottom+1;
+        });
+       });
+       assert(!clipped,"goal frame at "+width);
+      }
+     }finally{await page.setViewportSize(priorSize);}
+    }
     if(row===".goal-view")await control.tap();else {await page.waitForTimeout(240);await swipe(distance===-52?".goal-actions .action-archive":".goal-line .goal-open",40);await page.waitForTimeout(240);}
     assert.equal(await control.getAttribute("aria-expanded"),"false");
    }

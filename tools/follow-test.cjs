@@ -111,10 +111,10 @@ module.exports=async page=>{
    check(anchored(14) && !practiceWords.correct.has(marker(19)),"four missing words forbidden even with context");
    for(const n of [18,19]){
     speak("2:283",n,undefined,n===18?2400:800);
-    check(anchored(14),"three omissions still need three adjacent locks");
+    check(anchored(n===18?14:19),"three omissions need two adjacent locks");
    }
    speak("2:283",20);
-   check(anchored(20) && color(marker(18))==="right" && color(marker(19))==="right","three adjacent locks recover three voiced gaps");
+   check(anchored(20) && color(marker(18))==="right" && color(marker(19))==="right","normal follow after three voiced gaps");
    for(let n=15;n<=17;n++)check(!practiceWords.correct.has(marker(n)) && !color(marker(n)) &&
       reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"reveal without credit "+n);
    for(const n of [22,24]){

@@ -92,6 +92,7 @@ function resetWords(key, restore = false) {
   clearReplayView();
   w.heard=w.heardAt=null;
   w.voiceAt=0;
+  w.shortGap=null;
   w.pace=[];
   w.next = w.first = (validKey(key) ? key : pageMap()[state.page][0]) + ":1";
   w.correct.clear();
@@ -138,6 +139,7 @@ function beginWordTracking(free) {
   clearReplayView();
   w.heard=w.heardAt=null;
   w.voiceAt=0;
+  w.shortGap=null;
   w.free = free;
   w.locating = free && !anchor && !w.through;
   w.resuming = !!anchor;
@@ -526,6 +528,10 @@ function confirmReadingGap(w, event, previous, cursor, first, token) {
   }
   const continuing = pending && following(pending.heard) === first;
   const start = continuing ? pending.start : first;
+  // A later endpoint cannot pay for missing audio at the first lock.
+  // A corrected packet at that same endpoint can still use the original onset.
+  const short = w.shortGap;
+  if (short && short.expected === cursor && orderOf(token) > orderOf(short.end)) return null;
   let missing = 0;
   for (let t = cursor; t !== start; t = following(t)) {
     if (!t || ++missing > 3) return null;
@@ -539,12 +545,16 @@ function confirmReadingGap(w, event, previous, cursor, first, token) {
   }
   const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
   const duration = Math.max(180,Math.min(800,pace));
-  const needed = duration * (matches.length + missing) * 0.75;
-  if (voice - w.voiceAt < needed) {
-    w.voiceAt = voice;
+  // Twice the average reading speed requires half the voiced time.
+  const minimum = duration / 2;
+  if (voice - w.voiceAt < minimum * (matches.length + missing) ||
+      (continuing && voice - pending.voice < minimum * (matches.length - pending.matches.length))) {
+    w.shortGap = {expected:cursor, end:token};
+    if (continuing) w.gap = pending;
     return null;
   }
-  if (matches.length < missing) {
+  w.shortGap = null;
+  if (matches.length < Math.min(2,missing)) {
     w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches};
     return null;
   }
@@ -718,6 +728,7 @@ function engineEvent(raw) {
           // Repeating just the final gold word produces no blue cursor,
           // but it is still a replay for the next opening's evidence.
           if(token===anchor && w.heard===token && best.word.word===wordCount(key))w.replay=token;
+          w.shortGap=null;
           w.voiceAt=event.voiceMs;
           w.heard=token;
           w.heardAt=timed?event.timeMs:null;
@@ -842,13 +853,14 @@ function engineEvent(raw) {
     }
     clearReplayView();
     w.resuming=false;
-    if (direct && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
+    if (direct && !w.shortGap && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
       const elapsed=event.voiceMs-w.voiceAt;
       if (elapsed>=100 && elapsed<=1200) {
         w.pace.push(elapsed);
         if (w.pace.length>20) w.pace.shift();
       }
     }
+    w.shortGap=null;
     w.voiceAt=event.voiceMs;
     w.heard=token;
     w.heardAt=Number.isFinite(event.timeMs)?event.timeMs:null;

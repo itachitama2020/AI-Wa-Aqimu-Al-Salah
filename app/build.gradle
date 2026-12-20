@@ -44,6 +44,7 @@ tasks.matching { it.name in ['check', 'preReleaseBuild'] }.configureEach {
 }
 // Both installs share code and signing, with separate data and release feeds.
 def betaBuild = providers.gradleProperty('beta').getOrElse('false').toBoolean()
+if (betaBuild) android.sourceSets.main.res.srcDir('src/beta/res')
 def distribution = betaBuild ? 'Warattil-Quran-AI-Beta' : 'Warattil-Quran-AI'
 
 android {
@@ -53,15 +54,15 @@ android {
     defaultConfig {
         applicationId 'org.aqimu.tilawa'
         if (betaBuild) applicationIdSuffix '.beta'
-        manifestPlaceholders = [appLabel: betaBuild ? 'وَرَتِّلِ الْقُرْآنَ AI بيتا' : 'وَرَتِّلِ الْقُرْآنَ AI']
+        manifestPlaceholders = [appIcon: betaBuild ? '@mipmap/warattil_beta' : '@drawable/app_icon', appLabel: betaBuild ? 'وَرَتِّلِ الْقُرْآنَ AI بيتا' : 'وَرَتِّلِ الْقُرْآنَ AI']
         buildConfigField 'String', 'DISTRIBUTION', '"' + distribution + '"'
         buildConfigField 'String', 'DRIVE_BACKUP', betaBuild ? '"warattil-beta-backup.json"' : '"ai-aqimu-al-salah-backup.json"'
         minSdk 26
         // One update URL is shared by all installations and by APK sharing.
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         targetSdk 35
-        versionCode 56
-        versionName '0.0.11'
+        versionCode 57
+        versionName '0.0.12'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

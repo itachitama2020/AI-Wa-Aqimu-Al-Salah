@@ -91,14 +91,14 @@ function anchor10(){
   send(ref(10),ref(10),clock(10));verify(10);
 }
 // Only fresh speech can establish a bounded gap. A matching run needs
-// one, two or three consecutive endpoints respectively, never duplicates.
+// one or two consecutive endpoints, never duplicates.
 for(const gap of [1,2,3,4,5,9]){
   for(const voice of [false,true]){
     anchor10();
     for(let k=1;k<=Math.min(4,gap);k++){
       const n=10+gap+k;
       send(ref(n),ref(n),voice?clock(n):{timeMs:clock(n).timeMs,voiceMs:undefined},0);
-      verify(voice && gap<=3 && k===gap?n:10);
+      verify(voice && gap<=3 && k>=Math.min(gap,2)?n:10);
     }
     for(let i=1;i<=gap;i++)assert(!practiceWords.correct.has("2:282:"+(10+i)));
   }
@@ -107,9 +107,33 @@ anchor10();
 send(ref(13),ref(13),{timeMs:1500,voiceMs:1300},0);
 send(ref(14),ref(14),{timeMs:1800,voiceMs:1301},0);
 verify(10);
-for(const voiceMs of [400,999,1000]){
-  anchor10();send(ref(12),ref(12),{timeMs:8000,voiceMs},0);verify(voiceMs===1000?12:10);
+for(const voiceMs of [400,799,800,980,1000]){
+  anchor10();send(ref(12),ref(12),{timeMs:8000,voiceMs},0);verify(voiceMs>=800?12:10);
 }
+// A 580ms estimate used to strand the marker at 10 even after 20.
+anchor10();
+for(let n=12;n<=20;n++){
+  send(ref(n),ref(n),{timeMs:1500+(n-12)*400,voiceMs:980+(n-12)*400},0);
+  verify(n);
+}
+anchor10();
+send(ref(12),ref(12),{timeMs:900,voiceMs:780},0);verify(10);
+send(ref(12),ref(12),{timeMs:920,voiceMs:800},0);verify(12);
+anchor10();
+send(ref(12),ref(12),{timeMs:900,voiceMs:780},0);verify(10);
+send(ref(13),ref(13),{timeMs:1500,voiceMs:1380},0);
+send(ref(14),ref(14),{timeMs:2000,voiceMs:1880},0);verify(10);
+send(ref(14),ref(11),{timeMs:2300,voiceMs:2180},0);verify(14);
+anchor10();
+send(ref(13),ref(13),{timeMs:1500,voiceMs:980},0);verify(10);
+send(ref(13),ref(13),{timeMs:1540,voiceMs:1020},0);verify(10);
+send(ref(14),ref(14),{timeMs:1900,voiceMs:1380},0);verify(14);
+// Elapsed silence never enters the moving average.
+anchor10();
+send(ref(11),ref(11),{timeMs:12000,voiceMs:1000},0);verify(11);
+assert.equal(practiceWords.pace[0],600);
+send(ref(15),ref(15),{timeMs:14000,voiceMs:2200},0);verify(11);
+send(ref(16),ref(16),{timeMs:14300,voiceMs:2500},0);verify(16);
 anchor10();
 for(let n=11;n<=36;n++)send(ref(n),ref(n),clock(n),0);
 verify(36);assert.equal(practiceWords.pace.length,20);
