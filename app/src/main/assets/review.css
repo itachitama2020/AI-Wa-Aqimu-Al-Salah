@@ -64,7 +64,6 @@
 .review-range>button:first-child span{background:#ffffff98;padding:7px;border-radius:50%;font-size:1.35rem}
 #panel .review-range>button:first-child small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#544e48;margin:0}
 
-#panel .review-home .review-range .review-grip{touch-action:none;min-width:44px;font-size:1.4rem}
 .review-range.moving,.review-grid.selecting{outline:2px solid var(--accent)}
 .review-grid button,.review-range button{user-select:none;-webkit-user-select:none}
 #panel .review-home .review-range button:first-child{touch-action:pan-y}

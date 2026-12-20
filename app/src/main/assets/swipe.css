@@ -49,14 +49,15 @@
 #panelBody .swipe-shell::after,
 #panelBody .mode-switch button[aria-pressed=true]::after,
 #panelBody .goal-view::after{
-  content:"";position:absolute;z-index:2;pointer-events:none;top:50%;right:7px;
-  height:8px;width:8px;border:solid var(--cue,currentColor);border-width:0 0 2px 2px;
-  border-radius:1px;transform:translateY(-50%) rotate(45deg);
-  filter:drop-shadow(0 0 2px var(--cue,currentColor));opacity:.94
+  content:"";position:absolute;z-index:2;pointer-events:none;top:50%;right:5px;
+  height:26px;width:7px;transform:translateY(-50%);
+  background:linear-gradient(var(--cue,currentColor),var(--cue,currentColor)) right center/2px 100% no-repeat,
+             linear-gradient(var(--cue,currentColor),var(--cue,currentColor)) left center/2px 72% no-repeat;
+  filter:drop-shadow(0 0 1px var(--cue,currentColor));opacity:.87
 }
 #panelBody .swipe-shell.revealed::after,
 #panelBody .mode-switch button:last-child[aria-pressed=true]::after{
-  right:auto;left:9px;transform:translateY(-50%) rotate(225deg)
+  right:auto;left:9px;transform:translateY(-50%) scaleX(-1)
 }
 #panelBody .swipe-shell.pulling::after{opacity:0}
 #panelBody .swipe-shell.revealed .goal-open :is(.goal-name,.goal-detail){
@@ -87,7 +88,6 @@
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
 #panelBody .review-range.swipe-shell.revealed>button:first-child{column-gap:4px;padding-right:5px}
-#panelBody .review-range.swipe-shell.revealed .review-grip{display:none}
 @media(max-width:379px){
   #panelBody .review-range.swipe-shell.revealed>button:first-child span{padding:2px;font-size:1rem}
 }
@@ -112,3 +112,7 @@
 #panelBody .review-range.swipe-shell::after{top:calc(50% - 22px)}
 #panelBody .review-range.swipe-shell.revealed .review-grade{visibility:hidden}
 #panelBody .review-grade{touch-action:pan-y}
+
+
+#panelBody .review-range.moving{opacity:.7;box-shadow:inset 0 0 0 2px #188778}
+#panelBody .review-range.drop-range{box-shadow:inset 0 0 0 3px #058c79,0 0 8px #058c7955}

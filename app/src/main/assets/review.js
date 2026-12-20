@@ -14,23 +14,60 @@ function rowAction(parent,kind,label,run){
   const path=document.createElementNS(svg.namespaceURI,"path");
   path.setAttribute("d",icons[kind]);svg.append(path);b.append(svg);
 }
-function bindTrayDrag(surface,tray){
-  let origin;
+function bindTrayDrag(surface,tray,move){
+  let origin,hold,target;
+  const row=surface.closest(".review-range");
+  function reset(){
+    clearTimeout(hold);
+    row?.classList.remove("moving");
+    target?.classList.remove("drop-range");
+    target=origin=null;
+  }
+  if(move){
+    surface.oncontextmenu=e=>e.preventDefault();
+    surface.addEventListener("touchmove",e=>{
+      if(origin?.lifting && e.cancelable)e.preventDefault();
+    },{passive:false});
+  }
   surface.onpointerdown=e=>{
     if(!e.isPrimary || e.button!==0)return;
+    reset();
     origin={x:e.clientX,y:e.clientY,id:e.pointerId};
     if(e.isTrusted)(e.target.closest("button")||surface).setPointerCapture(e.pointerId);
+    if(move && !e.target.closest(".grade-reset"))hold=setTimeout(()=>{
+      if(!origin || !surface.isConnected || document.hidden || panel.hidden)return;
+      origin.lifting=true;
+      invalidatePress();
+      row.classList.add("moving");
+    },440);
   };
-  surface.onpointercancel=()=>{origin=null;tray.cancel();};
+  surface.onpointercancel=()=>{reset();tray.cancel();};
+  surface.onlostpointercapture=e=>{if(origin?.id===e.pointerId)surface.onpointercancel();};
   surface.onpointermove=e=>{
     if(origin?.id!==e.pointerId)return;
-    const dx=e.clientX-origin.x;
-    if(Math.abs(dx)>8 && Math.abs(dx)>Math.abs(e.clientY-origin.y))tray.drag(dx);
+    if(origin.lifting){
+      const dest=document.elementFromPoint(e.clientX,e.clientY)?.closest(".review-range");
+      target?.classList.remove("drop-range");
+      target=dest && dest!==row && !dest.classList.contains("review-personal")?dest:null;
+      target?.classList.add("drop-range");
+      if(e.clientY<80)panel.scrollTop-=16;
+      else if(e.clientY>innerHeight-100)panel.scrollTop+=16;
+      return;
+    }
+    const dx=e.clientX-origin.x,dy=Math.abs(e.clientY-origin.y);
+    if(Math.max(Math.abs(dx),dy)>8)clearTimeout(hold);
+    if(Math.abs(dx)>8 && Math.abs(dx)>dy)tray.drag(dx);
   };
   surface.onpointerup=e=>{
     if(origin?.id!==e.pointerId)return;
     const dx=e.clientX-origin.x,dy=Math.abs(e.clientY-origin.y);
-    origin=null;
+    const lifted=origin.lifting,id=target?.dataset.range;
+    reset();
+    if(lifted){
+      invalidatePress();
+      if(id && surface.isConnected && !document.hidden && !panel.hidden)move(id);
+      return;
+    }
     tray.release(dx,dy);
   };
 }
@@ -165,27 +202,8 @@ function rowTray(shell,control,actions){
       choose.setAttribute("aria-pressed",String(group===chosen));
       if(group===chosen)selectedButton=choose;
       const i=custom.indexOf(group);
-      if(i>=0 && custom.length>1){
-        const grip=button("⠿",()=>choose.focus(),line,"review-grip");
-        grip.onkeydown=e=>{
-          if(e.key==="ArrowUp" || e.key==="ArrowDown"){
-            e.preventDefault();
-            reorder(group,custom[i+(e.key==="ArrowUp"?-1:1)]);
-          }
-        };
-        grip.setAttribute("aria-label","ترتيب "+group.name);
-        grip.onpointerdown=e=>{
-          if(!e.isPrimary || e.button!==0)return;
-          grip.setPointerCapture(e.pointerId);
-          line.classList.add("moving");
-        };
-        grip.onlostpointercapture=()=>line.classList.remove("moving");
-        grip.onpointerup=e=>{
-          if(!grip.hasPointerCapture(e.pointerId))return;
-          const id=document.elementFromPoint(e.clientX,e.clientY)?.closest(".review-range")?.dataset.range;
-          reorder(group,custom.find(g=>g.id===id));
-        };
-      }
+      const move=i>=0 && custom.length>1
+        ?id=>reorder(group,custom.find(g=>g.id===id)):null;
       const score=element("div");score.className="review-grade";
       const meter=element("progress"),value=element("bdi");
       meter.max=100;
@@ -216,8 +234,16 @@ function rowTray(shell,control,actions){
       const actions=element("div");actions.className="review-actions";line.append(actions);
       const tray=rowTray(line,choose,actions);
       choose.setAttribute("aria-description","اسحب لليسار للتعديل أو الحذف ولليمين للإغلاق.");
-      bindTrayDrag(choose,tray);
-      bindTrayDrag(score,tray);
+      if(move){
+        choose.setAttribute("aria-description",choose.getAttribute("aria-description")+" اضغط مطولًا واسحب لتغيير الترتيب.");
+        choose.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight Alt+ArrowUp Alt+ArrowDown");
+        choose.addEventListener("keydown",e=>{
+          if(!e.altKey || !["ArrowUp","ArrowDown"].includes(e.key))return;
+          e.preventDefault();reorder(group,custom[i+(e.key==="ArrowUp"?-1:1)]);
+        });
+      }
+      bindTrayDrag(choose,tray,move);
+      bindTrayDrag(score,tray,move);
       rowAction(actions,"edit","تعديل",()=>editGroup(group,group===memory));
       rowAction(actions,"delete","حذف",()=>remove(group));
     }

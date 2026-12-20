@@ -28,6 +28,10 @@ const server=createServer(async (req,res)=>{
  });
  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html")
  await page.waitForSelector("[data-token]",{state:"attached",timeout:9000});
+ if(process.argv.includes("--review-hold")){
+   await require("./review-hold-test.cjs")(page);
+   assert.deepEqual(errors,[]);return;
+ }
  if(process.argv.includes("--ink-layout"))return await require("./ink-layout-test.cjs")(page);
  if(process.argv.includes("--compat-only")){
    await require('./activity-review-test.cjs')(page);
