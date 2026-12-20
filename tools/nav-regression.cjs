@@ -19,7 +19,7 @@ module.exports=async function navigationRegression(page){
     await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[
       {x:point.x+point.width/2,y:point.y+point.height/2}
     ]});
-    const search=page.locator('#panelBody input[type="search"]');
+    const search=page.locator('#verseSearchBar input[type="search"]');
     try{
       await search.waitFor({state:"visible",timeout:2500});
     }finally{
@@ -32,6 +32,24 @@ module.exports=async function navigationRegression(page){
       await search.fill(query);
       assert(await page.locator('.verse-results [data-verse="'+key+'"]').count(),query);
     }
+    await search.fill("الذين");
+    assert.equal(await page.locator(".locationTabs").count(),0);
+    const scopes=page.locator(".result-scope").first().locator("button");
+    assert.equal(await scopes.count(),3);
+    assert(await page.locator(".search-word .search-letters").count());
+    await scopes.nth(0).tap();
+    const picks=page.locator(".search-filters select");
+    assert.equal(await picks.nth(1).inputValue(),"1");
+    assert.deepEqual(await picks.first().locator("option").evaluateAll(opts=>opts.map(o=>o.value)),["0","1","2"]);
+    await scopes.nth(1).tap();
+    assert.equal(await picks.nth(2).inputValue(),"1");
+    await scopes.nth(2).tap();
+    assert.equal(await picks.first().inputValue(),"1");
+    assert.equal(await page.locator(".verse-results .entry").count(),1);
+    await picks.first().selectOption("2");
+    assert(await page.locator(".verse-results .entry").evaluateAll(nodes=>nodes.length>0 && nodes.every(n=>n.dataset.verse.startsWith("2:"))));
+    await search.fill("");
+    assert.equal(await picks.nth(2).inputValue(),"0");
     await page.locator("#closePanel").tap();
     await page.locator("#locationPicker").tap();
     assert.equal(await page.locator(".locationTabs [aria-selected=true]").textContent(),"السور");

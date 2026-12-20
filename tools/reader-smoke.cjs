@@ -8,7 +8,7 @@ let browser;
 const server=createServer(async (req,res)=>{
  try {
   const relative=new URL(req.url,'http://localhost').pathname.slice(1);
-  if(!/^(index\.html|previews\/[a-z-]+\.png|(replay-lines|print-data|classic|downloads|session-controls|playlists|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono|classic|classic-color)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
+  if(!/^(index\.html|previews\/[a-z-]+\.png|(swipe|verse-search|search-ink|replay-lines|print-data|classic|downloads|session-controls|playlists|glass|words|activity|reader|hizb|review|headings|goals|verse-tools|exam|exam-engine|exam-pages)\.(css|js)|quran\.js|(plex|digits)\.woff2|pages\/(hafs|tajweed|mono|classic|classic-color)\/\d{3}\.svg)$/.test(relative)) throw Error('unknown path');
   const mime={'.png':'image/png','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.svg':'image/svg+xml'};
   res.setHeader('Content-Type',mime[extname(relative)]); res.end(await readFile(resolve(root,relative.replace("pages/mono/","pages/tajweed/"))));
  } catch {res.statusCode=404;res.end();}
@@ -414,7 +414,12 @@ const server=createServer(async (req,res)=>{
  el(".exam-error-toggle").click();
  check(state.errors.at(-1)?.kind==="omission","restored omission");
  check(state.page===firstPage,"exam changed page");closeScreen();
- state.examSettings={questions:1};groups[0].keys=["2:282"];
+ showReviewGroups();
+ check(el(".review-grade progress").value===expected/2,"saved test grade");
+ el(".grade-reset").click();
+ check(el(".grade-reset").disabled && !("score100" in state.review.groups[0]) && state.review.groups[0].keys.length===2,"reset grade only");
+ closeScreen();
+ state.examSettings={questions:1};state.review.groups[0].keys=["2:282"];
  showReviewGroups();await launch();
  const [passage]=ExamEngine.build(["2:282"]);
  check(passage.tokens.length===128 && args[1]===282 && args[2]===282,"entire ayah");
@@ -430,7 +435,7 @@ const server=createServer(async (req,res)=>{
  el(".exam-mic").click();closeScreen();
  check(cancelled && listener==="idle" && !exam.capturing(),"cancel on exit while draining");
  Host.finishListening=oldFinish;delete Host.cancelExam;
- groups[0].keys=["36:3","36:4"];
+ state.review.groups[0].keys=["36:3","36:4"];
  showReviewGroups();await launch();
  for(const raw of window.voiceFixture||[])engineEvent(raw);
  await new Promise(r=>setTimeout(r,650));
@@ -579,7 +584,7 @@ const server=createServer(async (req,res)=>{
  get("locationPicker").click();
  check(panel.classList.contains("full") && body.querySelectorAll(".locationTabs button").length===5,"unified navigation");
  body.querySelectorAll(".locationTabs button")[4].click();
- const searchField=body.querySelector('input[type="search"]');
+ const searchField=panel.querySelector('input[type="search"]');
  const query=value=>{searchField.value=value;searchField.dispatchEvent(new Event("input"));};
  query("الصلاة");query("الله نور السماوات والأرض");
  for(let i=0;i<100 && !body.querySelector('[data-verse="24:35"]');i++)await new Promise(resolve=>setTimeout(resolve,16));

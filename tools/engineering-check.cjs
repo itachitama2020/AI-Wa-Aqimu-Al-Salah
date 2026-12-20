@@ -58,6 +58,12 @@ for(const file of fs.readdirSync(base).filter(x=>x.endsWith(".js"))){
 }
 for(const file of loaded)assert(fs.existsSync(base+file),file);
 const main=read("app/src/main/java/org/aqimu/tilawa/MainActivity.kt");
+// Every asset linked from the page must also be served by the Android WebView.
+for (const [,file] of html.matchAll(/(?:src|href)="([a-z0-9-]+\.(?:js|css))"/g)) {
+  const mime=file.endsWith(".js")?"application/javascript":"text/css";
+  const allow=main.split('-> "'+mime+'"')[0].split("->").pop();
+  assert(allow.includes('"'+file+'"'),"Android WebView missing "+file);
+}
 const js=read(base+"reader.js");
 for(const name of ["watchUpdates","watchSharing","watchBackups"]){
   assert(main.includes("@JavascriptInterface fun "+name+"("),name);

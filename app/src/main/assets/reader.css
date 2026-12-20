@@ -165,6 +165,5 @@ header #hizbFraction:empty+#hizbNumber{font-size:1.1em}
 
 .navigator .verse-search-status:not(:empty){margin:8px 4px 0;color:var(--accent);font-size:.9rem}
 #panel.navigator .verse-results[hidden]{display:none}
-.navigator .verse-results strong{display:block;color:var(--accent);font-size:.88rem}
-.navigator .verse-results span{display:block;line-height:1.95;margin-top:4px}
+.navigator .verse-results .entry>span{display:block}
 .navigator .more-verses{width:100%}

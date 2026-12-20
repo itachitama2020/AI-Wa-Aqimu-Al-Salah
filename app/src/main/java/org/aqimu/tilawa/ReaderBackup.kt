@@ -235,7 +235,9 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
             val kind = requireNotNull(choice(group.get("kind"),setOf("memorize","review")))
             val keys = requireNotNull(array(group.get("keys"),true,::verse))
             require(keys.length() in 1..6236)
-            JSONObject().put("id",id).put("name",name).put("kind",kind).put("keys",keys)
+            JSONObject().put("id",id).put("name",name).put("kind",kind).put("keys",keys).apply {
+                integer(group.opt("score100"),0L..10000L)?.let { put("score100",it) }
+            }
         } ?: return null
         val active = source.get("active") as String
         require(active.isEmpty() || active == "memory" || active in ids)

@@ -209,8 +209,10 @@ class MainActivity : Activity() {
                 val path = url.encodedPath?.removePrefix("/") ?: return unavailableAsset()
                 val type = when (path) {
                     "index.html" -> "text/html"
-                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css" -> "text/css"
-                    "quran.js", "print-data.js", "classic.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "playlists.js", "exam-engine.js", "exam-pages.js", "exam.js" -> "application/javascript"
+                    "reader.css", "words.css", "review.css", "goals.css", "verse-tools.css", "exam.css", "glass.css",
+                    "search-ink.css", "verse-search.css", "swipe.css" -> "text/css"
+                    "quran.js", "print-data.js", "classic.js", "downloads.js", "reader.js", "session-controls.js", "activity.js", "replay-lines.js", "words.js", "hizb.js", "review.js", "headings.js", "verse-tools.js", "playlists.js", "exam-engine.js", "exam-pages.js", "exam.js",
+                    "search-ink.js", "verse-search.js" -> "application/javascript"
                     "plex.woff2", "digits.woff2" -> "font/woff2"
                     else -> when {
                         PREVIEW.matches(path) -> "image/png"

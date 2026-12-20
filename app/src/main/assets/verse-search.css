@@ -1,0 +1,26 @@
+#panel.search-panel .sheet-heading{flex-wrap:nowrap;margin-bottom:4px;padding:6px 12px;gap:8px}
+.search-panel #panelTitle{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+#verseSearchBar{display:flex;align-items:center;flex:1;min-width:0;border:1px solid #dbf9ed61;border-radius:18px;background:#052d2e50}
+#panel #verseSearchBar input{min-width:0;flex:1;padding-inline:12px 3px;color:#fff;background:transparent;border:0;box-shadow:none;font-size:1.05rem;margin:0}
+#verseSearchBar input::placeholder{color:#e0f4edca}
+#panel #verseSearchBar button{border:0;background:transparent;color:var(--leaf)}
+#panel #verseSearchBar button.scoped{background:#f4ca612e;color:#fff2a2}
+.search-filters:not([hidden]){display:grid;grid-template-columns:1.18fr 1fr 1fr;gap:5px;padding-block:4px}
+.search-filters select{min-width:0;font-size:.84rem;padding:4px 5px 4px 14px;border-radius:13px;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--accent) 50%),linear-gradient(135deg,var(--accent) 50%,transparent 50%);background-size:4px 4px;background-repeat:no-repeat;background-position:6px 52%,10px 52%}
+.search-filters select.scoped{border:2px solid var(--accent)}
+.search-panel .verse-search-status:not(:empty){margin:3px 5px;font-size:.86rem}
+#panelBody .verse-results{padding:2px;margin:0;overscroll-behavior:contain}
+.search-result{background:var(--card);border:1px solid var(--edge);border-radius:19px;overflow:hidden;margin:0 0 10px}
+.result-scope{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:stretch;gap:3px;padding:4px;background:#198e8110}
+#panelBody .verse-results .result-scope button{font-size:.84rem;line-height:1.45;min-width:44px;min-height:44px;margin:0;padding:3px 6px;background:#148b8110;box-shadow:none;border:1px solid var(--edge);color:var(--accent);border-radius:13px;overflow-wrap:anywhere}
+#panelBody .verse-results .result-scope button[aria-pressed=true]{background:var(--accent);color:var(--paper)}
+#panelBody .verse-results .result-scope button:last-child{text-align:end;padding-inline-end:9px}
+#panelBody .verse-results .search-result .entry{background:none;box-shadow:none;border:0;margin:0;padding:9px 14px 12px;text-align:start;font-size:1.08rem;font-weight:400}
+#panelBody .verse-results .entry>span{margin:0;line-height:2.2}
+@media(max-width:360px){
+ #panelBody .verse-results .result-scope button{font-size:.77rem;padding-inline:4px}
+ #panel #verseSearchBar input{font-size:.92rem}
+}
+#panel #verseSearchBar input:focus{outline:none}
+#verseSearchBar:focus-within{border-color:#8ee8d8;box-shadow:0 0 9px #7be3d73b}
+#panelBody .verse-results .search-result .entry{border-radius:0;outline-offset:-3px}

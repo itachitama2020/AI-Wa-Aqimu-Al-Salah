@@ -475,12 +475,23 @@
     const done=s.results;
     if(!done.length)root.append(banner(s.group.name,"لم تكتمل إجابة. لم تُحتسب درجة."));
     else{
-      const average=items=>{
+      const points=items=>{
         const mean=items.reduce((sum,r)=>sum+r.score,0)/items.length;
-        return percent(mean===100?100:Math.min(99.99,Math.round(mean*100)/100));
+        return mean===100?10000:Math.min(9999,Math.round(mean*100));
       };
+      const average=items=>percent(points(items)/100);
+      const saved=!s.opts.temporary && s.group.id && state.review?.groups.find(g=>g.id===s.group.id);
+      if(saved && saved.score100!==points(done)){
+        const updated=state.review.groups.map(g=>g===saved?{...g,score100:points(done)}:g);
+        commit({review:{...state.review,groups:updated}});
+      }
       root.append(banner(s.group.name,"الإجابات الصحيحة "+arabic(s.correct)+" من "+arabic(done.length)+" · الأخطاء "+arabic(s.mistakes)),
         node("div","exam-score",average(done)));
+      const meter=element("progress");
+      meter.max=100;meter.value=points(done)/100;
+      meter.className="exam-grade";
+      meter.setAttribute("aria-label","درجة الاختبار من مئة");
+      root.append(meter);
       const chapters=new Map();
       for(const r of done){
         const id=r.q.key.split(":")[0];

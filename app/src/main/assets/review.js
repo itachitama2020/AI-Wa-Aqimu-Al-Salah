@@ -1,5 +1,76 @@
 "use strict";
 
+function rowAction(parent,kind,label,run){
+  const icons={
+    edit:"M9.7 2.5h4.6l.6 2.4 1.8 1 2.4-.7 2.3 4-1.8 1.7v2.2l1.8 1.7-2.3 4-2.4-.7-1.8 1-.6 2.4H9.7l-.6-2.4-1.8-1-2.4.7-2.3-4 1.8-1.7v-2.2L2.6 9.2l2.3-4 2.4.7 1.8-1ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+    archive:"M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+    delete:"M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4ZM9 9l6 6m0-6-6 6",
+    details:"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 16v-4m4 4V7m4 9v-6"
+  };
+  const b=button("",run,parent,"action-"+kind);
+  b.setAttribute("aria-label",label);b.title=label;
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");
+  const path=document.createElementNS(svg.namespaceURI,"path");
+  path.setAttribute("d",icons[kind]);svg.append(path);b.append(svg);
+}
+function bindTrayDrag(surface,tray){
+  let origin;
+  surface.onpointerdown=e=>{
+    if(!e.isPrimary || e.button!==0)return;
+    origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+    if(e.isTrusted)(e.target.closest("button")||surface).setPointerCapture(e.pointerId);
+  };
+  surface.onpointercancel=()=>{origin=null;tray.cancel();};
+  surface.onpointermove=e=>{
+    if(origin?.id!==e.pointerId)return;
+    const dx=e.clientX-origin.x;
+    if(Math.abs(dx)>8 && Math.abs(dx)>Math.abs(e.clientY-origin.y))tray.drag(dx);
+  };
+  surface.onpointerup=e=>{
+    if(origin?.id!==e.pointerId)return;
+    const dx=e.clientX-origin.x,dy=Math.abs(e.clientY-origin.y);
+    origin=null;
+    tray.release(dx,dy);
+  };
+}
+function rowTray(shell,control,actions){
+  shell.classList.add("swipe-shell");
+  actions.classList.add("swipe-tray");
+  function reveal(show){
+    shell.style.removeProperty("--pull");
+    shell.classList.remove("pulling");
+    shell.classList.toggle("revealed",show);
+    actions.hidden=!show;
+    control.setAttribute("aria-expanded",String(show));
+  }
+  reveal(false);
+  control.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight");
+  control.onkeydown=e=>{
+    if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
+      e.preventDefault();reveal(e.key==="ArrowLeft");
+    }
+  };
+  let width;
+  const tray={
+    drag(dx){
+      if(!shell.classList.contains("pulling")){
+        shell.classList.add("pulling");
+        width=actions.offsetWidth;
+        invalidatePress();
+      }
+      shell.style.setProperty("--pull",Math.min(0,Math.max(-width,dx-(actions.hidden?0:width)))+"px");
+    },
+    cancel(){reveal(!actions.hidden);},
+    release(dx,dy){
+      if(Math.abs(dx)<24 || Math.abs(dx)<1.2*dy)return reveal(!actions.hidden);
+      invalidatePress();reveal(dx<0);
+    }
+  };
+  bindTrayDrag(actions,tray);
+  return tray;
+}
+
 (() => {
   const model = () => ({active:"", groups:[], ...state.review});
   const order = (a,b) => ordinals.get(a) - ordinals.get(b);
@@ -115,38 +186,40 @@
           reorder(group,custom.find(g=>g.id===id));
         };
       }
-      const actions=element("div");actions.className="review-actions";line.append(actions);
-      actions.hidden=true;
-      function reveal(show){
-        actions.hidden=!show;
-        line.classList.toggle("revealed",show);
-        choose.setAttribute("aria-expanded",String(show));
-      }
-      choose.setAttribute("aria-expanded","false");
-      choose.setAttribute("aria-description","اسحب لليسار للتعديل أو الحذف ولليمين للإغلاق.");
-      choose.onkeydown=e=>{
-        if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
-          e.preventDefault();
-          reveal(e.key==="ArrowLeft");
+      const score=element("div");score.className="review-grade";
+      const meter=element("progress"),value=element("bdi");
+      meter.max=100;
+      meter.setAttribute("aria-label","درجة آخر اختبار من مئة");
+      const reset=button("",()=>{
+        const updated=groups.map(g=>{
+          if(g!==group)return g;
+          const {score100,...clean}=g;
+          return clean;
+        });
+        const y=panel.scrollTop;
+        if(commit({review:{active:model().active,groups:updated}})){
+          showReviewGroups(back);panel.scrollTop=y;
         }
-      };
-      let origin;
-      choose.onpointerdown=e=>{
-        if(!e.isPrimary || e.button!==0)return;
-        origin={x:e.clientX,y:e.clientY,id:e.pointerId};
-        if(e.isTrusted)choose.setPointerCapture(e.pointerId);
-      };
-      choose.onpointercancel=()=>{origin=null;};
-      choose.onpointerup=e=>{
-        if(origin?.id!==e.pointerId)return;
-        const dx=e.clientX-origin.x,dy=Math.abs(e.clientY-origin.y);
-        origin=null;
-        if(Math.abs(dx)<28 || Math.abs(dx)<1.25*dy)return;
-        invalidatePress();
-        reveal(dx<0);
-      };
-      button("تعديل",()=>editGroup(group,group===memory),actions);
-      button("حذف",()=>remove(group),actions);
+      },score,"grade-reset");
+      reset.setAttribute("aria-label","تصفير نتيجة "+group.name);
+      reset.title="تصفير نتيجة الاختبار";
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");
+      path.setAttribute("d","M4 4v6h6M4 10a8 8 0 1 1 1 6");
+      svg.append(path);reset.append(svg);
+      const graded=Number.isInteger(group.score100)&&group.score100>=0&&group.score100<=10000;
+      reset.disabled=!graded;
+      meter.value=graded?group.score100/100:0;
+      value.textContent=graded?arabic(meter.value)+"٪":"لم يُختبر";
+      score.prepend(meter,value);line.append(score);
+      const actions=element("div");actions.className="review-actions";line.append(actions);
+      const tray=rowTray(line,choose,actions);
+      choose.setAttribute("aria-description","اسحب لليسار للتعديل أو الحذف ولليمين للإغلاق.");
+      bindTrayDrag(choose,tray);
+      bindTrayDrag(score,tray);
+      rowAction(actions,"edit","تعديل",()=>editGroup(group,group===memory));
+      rowAction(actions,"delete","حذف",()=>remove(group));
     }
     if(memory)appendGroup(memory);
     pagedRows(custom,appendGroup,list,24,"exam-more");
@@ -210,6 +283,9 @@
         if(!draft.selected.size) return notice("حدّد آية واحدة على الأقل.");
         const group = {id:memory?memoryId:original?.id || Date.now().toString(36),name,kind:draft.kind,
           keys:[...draft.selected].sort(order)};
+        if(original?.score100!=null && original.kind===group.kind &&
+          original.keys.length===group.keys.length && original.keys.every((v,i)=>v===group.keys[i]))
+          group.score100=original.score100;
         const prior=model().groups;
         const groups=original?prior.map(g=>g.id===group.id?group:g):[group,...prior];
         if(commit({review:{groups,active:group.id}})){

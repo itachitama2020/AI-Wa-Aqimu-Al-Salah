@@ -1,0 +1,114 @@
+/* Slide the content and its actions as one track. */
+#panelBody .swipe-shell{
+  position:relative;overflow:hidden;min-width:0;border-radius:16px;
+  --tray:144px;--pull:0px;--slide:transform 210ms cubic-bezier(.22,.8,.26,1)
+}
+#panelBody .today-card .swipe-shell{margin-block:9px}
+#panelBody .review-range.swipe-shell{--tray:100px}
+#panelBody .swipe-shell.revealed{--pull:calc(-1 * var(--tray))}
+#panelBody .swipe-shell.pulling{--slide:none}
+#panelBody .swipe-shell>.goal-line,#panelBody .review-range.swipe-shell>button{
+  margin:0;transition:var(--slide);transform:translateX(var(--pull))
+}
+#panelBody .today-card .goal-open{grid-template-columns:50px minmax(0,1fr)}
+#panelBody .today-card .action-details{
+  position:absolute;right:3px;top:calc(50% - 30px);width:50px;height:50px;
+  padding:0;color:var(--leaf);border-radius:14px
+}
+#panelBody .today-card .action-details svg{width:29px;height:29px}
+#panelBody .swipe-shell>.swipe-tray,#panelBody .swipe-shell>.swipe-tray[hidden]{
+  position:absolute;inset:0 0 0 auto;width:var(--tray);display:flex!important;
+  direction:rtl;touch-action:pan-y;align-items:center;gap:3px;padding:3px;box-sizing:border-box;
+  transform:translateX(calc(100% + var(--pull)));transition:var(--slide)
+}
+#panelBody .swipe-shell>.swipe-tray[hidden]{pointer-events:none;visibility:hidden}
+#panelBody .swipe-shell.pulling>.swipe-tray[hidden]{visibility:visible}
+#panelBody .swipe-shell .swipe-tray button[class]{
+  --glint:#8de7ff;--tint:#0d566c;
+  flex:1;min-width:0;min-height:46px;padding:0;display:grid;place-items:center;
+  color:var(--glint);border:1px solid var(--glint);border-radius:14px;
+  background:linear-gradient(155deg,#ffffff25,transparent 58%),var(--tint);
+  box-shadow:inset 0 1px 6px #ffffff22,0 2px 4px #001a2420
+}
+#panelBody .swipe-shell .swipe-tray button.action-archive{--glint:#d0e2ff;--tint:#354c67}
+#panelBody .swipe-shell .swipe-tray button.action-delete{--glint:#ff9d9d;--tint:#761e34}
+#panelBody .swipe-shell .swipe-tray button:active{filter:brightness(1.22)}
+#panelBody .swipe-tray svg,#panelBody .action-details svg{
+  fill:none;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;
+  stroke-width:1.7;filter:drop-shadow(0 0 2px currentColor)
+}
+@media(prefers-reduced-motion:reduce){#panelBody .swipe-shell{--slide:none}}
+
+/* Edge cues are decorative; the entire underlying row stays draggable. */
+#panelBody .swipe-shell{--cue:#ffe799}
+#panelBody .review-range.swipe-shell{--cue:#096558}
+#panelBody .today-card .goal-open{grid-template-columns:63px minmax(0,1fr)}
+#panelBody .today-card .action-details{right:14px}
+#panelBody .review-range.swipe-shell>button:first-child{padding-right:16px}
+#panelBody .mode-switch button,#panelBody .goal-view{position:relative}
+#panelBody .swipe-shell::after,
+#panelBody .mode-switch button[aria-pressed=true]::after,
+#panelBody .goal-view::after{
+  content:"";position:absolute;z-index:2;pointer-events:none;top:50%;right:7px;
+  height:8px;width:8px;border:solid var(--cue,currentColor);border-width:0 0 2px 2px;
+  border-radius:1px;transform:translateY(-50%) rotate(45deg);
+  filter:drop-shadow(0 0 2px var(--cue,currentColor));opacity:.94
+}
+#panelBody .swipe-shell.revealed::after,
+#panelBody .mode-switch button:last-child[aria-pressed=true]::after{
+  right:auto;left:9px;transform:translateY(-50%) rotate(225deg)
+}
+#panelBody .swipe-shell.pulling::after{opacity:0}
+#panelBody .swipe-shell.revealed .goal-open :is(.goal-name,.goal-detail){
+  margin-left:calc(var(--tray) + 15px)
+}
+#panelBody .review-range.swipe-shell.revealed>button:first-child{padding-left:calc(var(--tray) + 24px)}
+@media(max-width:379px){
+  #panelBody .today-card .swipe-shell.revealed .action-details{visibility:hidden}
+  #panelBody .today-card .swipe-shell.revealed .goal-open{grid-template-columns:2px minmax(0,1fr)}
+}
+#panelBody .mode-switch button:first-child::after{right:12px}
+#panelBody .mode-switch button:last-child[aria-pressed=true]::after{left:12px}
+#panelBody .goal-list-card .goal-view{padding-right:21px}
+#panelBody .goal-view::after{right:8px;color:var(--accent)}
+#panelBody .pl-screen :is(.pl-play,.pl-part),
+#panelBody .pl-play,#panelBody .pl-part{position:relative;padding-right:20px}
+#panelBody :is(.pl-play,.pl-part)::before{
+  content:"";position:absolute;right:5px;top:50%;transform:translateY(-50%);
+  width:10px;height:18px;pointer-events:none;opacity:.8;
+  background:radial-gradient(circle,currentColor 1.35px,transparent 1.65px) 0 0/5px 6px
+}
+#verseLayer .verse-wheel .hub::before{
+  content:"";position:absolute;bottom:5px;left:50%;transform:translateX(-50%);
+  width:13px;height:2px;background:currentColor;border-radius:4px;pointer-events:none
+}
+
+#panelBody .review-range.swipe-shell.revealed>button:first-child strong{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#panelBody .review-range.swipe-shell.revealed>button:first-child{column-gap:4px;padding-right:5px}
+#panelBody .review-range.swipe-shell.revealed .review-grip{display:none}
+@media(max-width:379px){
+  #panelBody .review-range.swipe-shell.revealed>button:first-child span{padding:2px;font-size:1rem}
+}
+
+#panelBody .review-grade{
+  display:flex;align-items:center;gap:9px;grid-column:1/-1;grid-row:2;
+  padding-inline:12px 0;font-size:.86rem;color:#174238;
+  transform:translateX(var(--pull));transition:var(--slide)
+}
+#panelBody .review-grade progress,.exam .exam-grade{
+  appearance:none;-webkit-appearance:none;border:none;border-radius:6px;
+  height:7px;min-width:0;overflow:hidden;background:#58746736;accent-color:#087957
+}
+.review-grade progress{flex:1}
+.exam .exam-grade{width:100%}
+.review-grade progress::-webkit-progress-bar,.exam-grade::-webkit-progress-bar{background:transparent}
+.review-grade progress::-webkit-progress-value,.exam-grade::-webkit-progress-value{background:linear-gradient(90deg,#149d7a,#006657);border-radius:6px}
+#panelBody .review-grade .grade-reset{
+  border:0;min-width:44px;min-height:44px;padding:0;color:#095e54;background:transparent;box-shadow:none
+}
+#panelBody .grade-reset svg{width:22px;height:22px}
+#panelBody .review-range.swipe-shell::after{top:calc(50% - 22px)}
+#panelBody .review-range.swipe-shell.revealed .review-grade{visibility:hidden}
+#panelBody .review-grade{touch-action:pan-y}

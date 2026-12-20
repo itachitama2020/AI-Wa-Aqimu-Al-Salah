@@ -1,0 +1,18 @@
+/* Keep Arabic joining and diacritics intact. Emphasis is on the ink only. */
+.search-word{
+  --match-ink:#6522ae;
+  --match-glow:#9a5afa68;
+  color:#006b61;
+  background:none;
+}
+body[data-ui=calm] .search-word{color:#005c57;--match-ink:#55199c}
+body[data-ui=dark] .search-word{
+  color:#50f8d7;
+  --match-ink:#ffdf72;
+  --match-glow:#ffb41780
+}
+.search-word .search-letters{
+  display:inline;
+  color:var(--match-ink);
+  text-shadow:0 0 .5px currentColor,0 0 4px var(--match-glow),0 0 9px var(--match-glow)
+}

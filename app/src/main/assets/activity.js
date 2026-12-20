@@ -860,13 +860,10 @@
     }
     info("يمكنك تغيير أي اقتراح قبل الحفظ.");
   }
-  function goalContents(open,symbol,title,subtitle){
-    const icon=element("span",symbol),name=element("span",title);
-    const detail=element("small",subtitle);
-    icon.className="goal-icon";name.className="goal-name";
-    detail.className="goal-detail";
-    icon.setAttribute("aria-hidden","true");
-    open.append(icon,name,detail);
+  function goalContents(open,title,subtitle){
+    const name=element("span",title),detail=element("small",subtitle);
+    name.className="goal-name";detail.className="goal-detail";
+    open.append(name,detail);
   }
   function readCoverage(p,today){
     const partial=new Map();
@@ -927,15 +924,14 @@
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
     const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(taskKey(p,task))+" · "+label)+partial;
-    const symbol=p.manzil?"۞":total?"✓":arabic(next);
+    open.dataset.next=next==null?"":String(next);
     let meter=open.querySelector("progress");
     if(!meter){
-      goalContents(open,symbol,p.name,subtitle);
+      goalContents(open,p.name,subtitle);
       meter=element("progress");
       meter.setAttribute("aria-hidden","true");
       open.append(meter);
     }else{
-      open.querySelector(".goal-icon").textContent=symbol;
       open.querySelector(".goal-detail").textContent=subtitle;
     }
     meter.max=target || 1; meter.value=total ? meter.max : Math.min(shown,target);
@@ -949,36 +945,23 @@
     line.dataset.plan=p.id;
     const open=button("",()=>line.dataset.complete==="true" && !p.repeat?restartGoal(p.id):continuePlan(p.id),line,"goal-open");
     drawReading(line,open,p,allToday);
-    open.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight");
-    open.onkeydown=e=>{
-      if(!e.repeat && (e.key==="ArrowLeft" || e.key==="ArrowRight")){
-        e.preventDefault();expand(actions.hidden);
-      }
-    };
-    function expand(visible) {
-      actions.hidden=!visible;
-      open.setAttribute("aria-expanded",String(visible));
-      if(visible)wrap.scrollIntoView({block:"nearest"});
-    }
-    expand(false);
-    button("التفاصيل",()=>details(p.id,showMenu),actions);
+    open.setAttribute("aria-description","اسحب لليسار للتعديل أو الأرشفة أو الحذف، ولليمين للإغلاق.");
+    const tray=rowTray(wrap,open,actions);
+    rowAction(line,"details","تفاصيل "+p.name,()=>details(p.id,showMenu));
     // Never pass an uncommitted live projection to a mutating action.
     const persisted=action=>()=>{
       const current=data().plans.find(plan=>plan.id===p.id);
       if(current)action(current,showMenu);
     };
-    const edit=button("⚙︎",persisted(editPlan),line,"goal-edit");
-    edit.setAttribute("aria-label","تعديل "+p.name);
-    button("تعديل",persisted(editPlan),actions);
-    button("أرشفة",persisted(archivePlan),actions);
-    button("حذف",persisted(deletePlan),actions);
-    if(!p.noManual)button("إضافة قراءة",()=>manual(p.id,showMenu),actions);
-    swipeActions(line,actions,expand,null,target=>{
+    rowAction(actions,"edit","تعديل",persisted(editPlan));
+    rowAction(actions,"archive","أرشفة",persisted(archivePlan));
+    rowAction(actions,"delete","حذف",persisted(deletePlan));
+    swipeActions(line,actions,null,null,target=>{
       const dest=target.parentElement;
       if(!wrap.isConnected || dest.parentElement!==card)return;
       const after=!!(wrap.compareDocumentPosition(dest)&Node.DOCUMENT_POSITION_FOLLOWING);
       if(movePlan(p.id,target.dataset.plan))card.insertBefore(wrap,after?dest.nextSibling:dest);
-    });
+    },tray);
   }
   function movePlan(id,target){
     const current=data(),all=current.plans.slice();
@@ -987,7 +970,7 @@
     all.splice(to,0,all.splice(from,1)[0]);
     return store({...current,plans:all}) && all;
   }
-  function swipeActions(line,actions,expand,toggle,reorder){
+  function swipeActions(line,actions,expand,toggle,reorder,tray){
     let start, moved=false,hold,target;
     if(reorder){
       line.addEventListener("touchmove",e=>{
@@ -1001,7 +984,7 @@
     line.addEventListener("pointerdown",e=>{
       if (!e.isPrimary || e.button!==0) return;
       start={id:e.pointerId,x:e.clientX,y:e.clientY};
-      if(reorder && !e.target.closest(".goal-edit")){
+      if(reorder && !e.target.closest(".action-details")){
         // Keep a mouse release outside the row from arming a stale hold.
         const source=e.target.closest(".goal-open");
         if(source && e.isTrusted && e.pointerType==="mouse")source.setPointerCapture(e.pointerId);
@@ -1022,9 +1005,9 @@
       start=null;
       line.style.removeProperty("transform");
     }
-    line.addEventListener("pointercancel",reset);
+    line.addEventListener("pointercancel",()=>{reset();tray?.cancel();});
     line.addEventListener("lostpointercapture",e=>{
-      if(e.target===line && e.pointerId===start?.id)reset();
+      if(e.target===line && e.pointerId===start?.id){reset();tray?.cancel();}
     });
     line.addEventListener("pointermove",e=>{
       if (start?.id!==e.pointerId) return;
@@ -1045,6 +1028,7 @@
         if(y>=Math.abs(x))return reset();
         line.setPointerCapture(e.pointerId);
       }
+      if(tray)return tray.drag(x);
       line.style.transform="translateX("+Math.max(-22,Math.min(22,x*.4))+"px)";
     });
     line.addEventListener("pointerup",e=>{
@@ -1055,8 +1039,9 @@
         if(dest && !document.hidden && !panel.hidden)reorder(dest);
         return;
       }
-      const dx=Math.abs(e.clientX-start.x),dy=Math.abs(e.clientY-start.y);
+      const signed=e.clientX-start.x,dx=Math.abs(signed),dy=Math.abs(e.clientY-start.y);
       reset();
+      if(tray)return tray.release(signed,dy);
       if (dx<24 || dx<1.2*dy) return;
       moved=true;
       expand(actions.hidden);

@@ -13,14 +13,14 @@ module.exports=async function reviewGoals(page){
       state.activity={plans:[p],active:p.id,history:[],totals:{}};
       showMenu();
       const card=body.querySelector(".goal-open");
-      return [card.querySelector(".goal-icon").textContent,card.querySelector("progress").max];
+      return [arabic(+card.dataset.next),card.querySelector("progress").max];
     };
     for(const [policy,next,target] of [[undefined,"٢",2],["hold","٢",2],["calendar","٥",2],["collect","٢",6],["spread","٢",4]]){
       const [n,t]=show(policy);
       if(n!==next || t!==target)throw Error("policy "+policy+" expected "+next+"/"+target+" got "+n+"/"+t);
     }
     if(show("spread",-1)[1]!==7)throw Error("overdue redistribution");
-    body.querySelector(".goal-edit").click();
+    body.querySelector(".action-edit").click();
     const select=[...body.querySelectorAll("select")].find(el=>el.value==="spread");
     if(!select||select.options.length!==4)throw Error("missing policy picker");
     select.value="collect";select.onchange();
@@ -134,17 +134,17 @@ module.exports=async function reviewGoals(page){
     check(say(1)===first,"repeated word double counted");
     showPlans();
     check(body.querySelector(".goal-range-track").value===first,"external range");
-    showMenu();body.querySelector(".goal-actions button:last-child").click();
+    showMenu();body.querySelector(".action-details").click();[...body.querySelectorAll("button")].find(x=>x.textContent==="إضافة قراءة خارج التطبيق").click();
     const fields=[...body.querySelectorAll("input[inputmode=numeric]")];
     fields[0].value=fields[1].value="3";
     [...body.querySelectorAll("button")].find(x=>x.textContent==="حفظ القراءة").click();
-    check(Math.abs(meterNow().value-1-first)<1e-6 && !state.activity.plans[0].done.length,"manual strict out of order");
+    showMenu();check(Math.abs(meterNow().value-1-first)<1e-6 && !state.activity.plans[0].done.length,"manual strict out of order");
     const prior=meterNow().value;
-    body.querySelector(".goal-actions button:last-child").click();
+    body.querySelector(".action-details").click();[...body.querySelectorAll("button")].find(x=>x.textContent==="إضافة قراءة خارج التطبيق").click();
     const pick=body.querySelector(".manual-verses select");
     pick.value="1:4";pick.onchange();
     [...body.querySelectorAll("button")].find(x=>x.textContent==="حفظ القراءة").click();
-    check(meterNow().value>prior && meterNow().value<prior+1 && !state.activity.plans[0].done.length,"single external verse");
+    showMenu();check(meterNow().value>prior && meterNow().value<prior+1 && !state.activity.plans[0].done.length,"single external verse");
     closeScreen();
     state.activity={active:"",plans:[goal,{...goal,id:"other2"}],history:[],totals:{}};
     logVoice([2],[2],false);
@@ -157,7 +157,7 @@ module.exports=async function reviewGoals(page){
     showMenu();
     const line=body.querySelector(".goal-line");
     const box=selector=>line.querySelector(selector).getBoundingClientRect();
-    const edit=box(".goal-edit"),icon=box(".goal-icon"),bar=box("progress"),card=box(".goal-open");
+    const edit=box(".action-details"),icon=box(".goal-name"),bar=box("progress"),card=box(".goal-open");
     if(edit.left<=icon.right || line.querySelector(".goal-chevron") ||
         bar.left-card.left<8 || card.right-bar.right<8 || card.bottom-bar.bottom<5)
       throw Error("goal control order or meter insets");
@@ -186,7 +186,8 @@ module.exports=async function reviewGoals(page){
     await page.evaluate(()=>{
       if(state.activity.plans[0].id!=="second" || body.querySelector(".goal-lifted,.goal-drop"))throw Error("cancel reorder");
     });
-    await page.locator(".goal-edit").first().tap();
+    await rows.first().press("ArrowLeft");
+    await page.locator(".action-edit").first().tap();
     await page.evaluate(()=>{
       if(get("panelTitle").textContent!=="تعديل الخطة" || body.querySelector("input").value!=="الثاني")throw Error("direct edit");
       closeScreen();

@@ -66,14 +66,7 @@
 
 #panel .review-home .review-range .review-grip{touch-action:none;min-width:44px;font-size:1.4rem}
 .review-range.moving,.review-grid.selecting{outline:2px solid var(--accent)}
-.review-range>button{transition:transform .16s ease-out}
-.review-range.revealed>button{transform:translateX(calc(-1 * var(--actions-width)))}
-.review-range .review-actions{position:absolute;inset:0 0 0 auto;width:var(--actions-width);display:flex;direction:ltr}
-#panel .review-range .review-actions button{flex:1;min-width:0;padding:0;border:0;border-radius:0;color:#fff;background:#215eb6;font-size:.9rem}
-@media(prefers-reduced-motion:reduce){.review-range>button{transition:none}}
 .review-grid button,.review-range button{user-select:none;-webkit-user-select:none}
 #panel .review-home .review-range button:first-child{touch-action:pan-y}
 
-#panel .review-range .review-actions[hidden]{display:none}
-#panel .review-range .review-actions button:nth-child(2){color:white;background:#a12c40}
 #panel .review-range strong{overflow-wrap:anywhere}
