@@ -2,7 +2,7 @@ module.exports=async page=>{
  for(const ed of ["classic-color","color","classic","print","mono"]){
  const res=await page.evaluate(async ed=>{
  Object.assign(state,{theme:"night",zoomed:true,spacing:true,edition:ed,weight:"heavy"});
- refreshLabels();const bad=[],scales=new Set();let count=0;
+ refreshLabels();const bad=[],scales=new Set();let count=0,aligned=0,largest=[0];
  for(let p=1;p<=604;p++){
  state.page=p;await render();const svg=reader.firstElementChild;
  if(svg.dataset.page!==String(p))throw Error("page "+p);
@@ -25,18 +25,31 @@ module.exports=async page=>{
  if(Math.abs(width/(ed==="print"&&p<3?.8:1)-19.2)>.03)bad.push([p,"width",width]);
  if(ed.startsWith("classic")&&getComputedStyle(mark.lastElementChild).fill!=="rgb(16, 41, 31)")bad.push([p,"digit"]);
  }
- let prev;
+ let prev;const rows=new Map();
  for(const g of svg.querySelectorAll(":scope > g[data-token],:scope > g.medallion,:scope > g[data-sign]")){
  const b=g.getBBox(),m=inv.multiply(g.getScreenCTM()),x=b.x*m.a+m.e,r=x+b.width*m.a;
  if(x<vb.x-.1||r>vb.x+vb.width+.1)bad.push([p,"bounds",x,r]);
  if(prev&&prev.y===g.dataset.baseline&&prev.x-r<.7)bad.push([p,"gap",prev.x-r]);
+ if(p>2){
+   const y=g.dataset.baseline;
+   if(!rows.has(y))rows.set(y,{right:r});
+   const row=rows.get(y);row.left=x;row.end=g.dataset.verseNumber;
+   if(prev?.y===y && prev.x-r>largest[0])largest=[prev.x-r,p,y];
+ }
  prev={y:g.dataset.baseline,x};if(g.dataset.token){
    scales.add(m.a.toFixed(6));
    if(ed==="color" && Math.abs(m.a-.00702)>.000001)bad.push([p,"scale",m.a]);
  }
  }
+ for(const {right,left,end} of rows.values()){
+   const [s,a]=end?end.split(":").map(Number):[];
+   if(Math.abs(right+left-345)>.03)bad.push([p,"center",left,right]);
+   if(end==="114:5"||end&&chapterSizes.get(s)===a)continue;
+   if(Math.abs(left-10)>.03||Math.abs(right-335)>.03)bad.push([p,"edges",left,right]);
+   else aligned++;
  }
- return {count,scales:scales.size,bad:bad.length,examples:bad.slice(0,6)}
- },ed);console.log(ed,JSON.stringify(res));if(res.count!==6236||res.bad)process.exitCode=1;
+ }
+ return {count,aligned,largest,scales:scales.size,bad:bad.length,examples:bad.slice(0,6)}
+ },ed);console.log(ed,JSON.stringify(res));if(res.count!==6236||res.bad||(ed!=="print"&&res.aligned!==8693))process.exitCode=1;
  }
 };
