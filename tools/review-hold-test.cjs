@@ -22,9 +22,12 @@ try{
  await page.waitForSelector(".review-range.revealed",{timeout:1600});
  await send("touchStart",x-70,y);await send("touchMove",x,y);await send("touchEnd");
  await page.waitForSelector(".review-range.revealed",{state:"detached",timeout:1600});
- await page.waitForTimeout(300);
+ await page.waitForFunction(()=>document.querySelector(".review-range>button").getBoundingClientRect().left>=document.querySelector(".review-range").getBoundingClientRect().left-1);
+ await page.waitForTimeout(100);
  await cards.first().locator("button").first().tap();
  assert.equal(await page.evaluate(()=>state.review.active),"g2");
+ assert.deepEqual(await page.locator(".range-selected").evaluateAll(rows=>rows.map(n=>n.dataset.range)),["g2"]);
+ assert.notEqual(await cards.first().evaluate(n=>getComputedStyle(n).boxShadow),"none");
  await cards.first().locator(".grade-reset").tap();
  assert.deepEqual(await page.evaluate(()=>state.review.groups.map(g=>g.score100??null)),[null,8250,0]);
 }finally{await touch.detach();}

@@ -139,7 +139,7 @@ function rowTray(shell,control,actions){
     function syncTemp(){
       const enabled=window.exam.options().temporary;
       temp.setAttribute("aria-pressed",String(enabled));
-      temp.textContent=enabled?"⌛ مؤقتة":"⌛";
+      temp.textContent=enabled?"◷ جلسة مؤقتة ✓":"◷ جلسة مؤقتة";
     }
     syncTemp();
     const controls=element("div");controls.className="review-test-controls";hero.append(controls);
@@ -158,6 +158,8 @@ function rowTray(shell,control,actions){
       chosen=group;
       selectedName.textContent=group.name;
       selectedButton?.setAttribute("aria-pressed","false");
+      selectedButton?.closest(".review-range")?.classList.remove("range-selected");
+      control.closest(".review-range")?.classList.add("range-selected");
       selectedButton=control;
       control.setAttribute("aria-pressed","true");
     }
@@ -200,7 +202,7 @@ function rowTray(shell,control,actions){
         element("small",group===memory?"الحفظ":verseLabel(group.keys[0])+(group.keys.length>1?" – "+verseLabel(group.keys.at(-1)):"")),
         element("b","✓"));
       choose.setAttribute("aria-pressed",String(group===chosen));
-      if(group===chosen)selectedButton=choose;
+      if(group===chosen){selectedButton=choose;line.classList.add("range-selected");}
       const i=custom.indexOf(group);
       const move=i>=0 && custom.length>1
         ?id=>reorder(group,custom.find(g=>g.id===id)):null;
