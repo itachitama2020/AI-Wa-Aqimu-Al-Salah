@@ -92,17 +92,14 @@ module.exports=async page=>{
    check(reader.querySelector(".gold-mask"),"mask restored on another replay");
    speak("2:282",last-1);
    check(!practiceWords.echo && state.lastWord===marker(10) && state.page===49,"do not cross two rows");
-   // Repetition and a long silent pause cannot justify two missing words.
+   // Repetition and a long silent pause must not fund a skipped word.
    speak("2:283",10,undefined,3000);
    timeMs+=10000;
-   for(const n of [13,14,15]){
-    speak("2:283",n,undefined,0);
-    check(anchored(10) && !practiceWords.correct.has(marker(n)),"silence cannot fund two omissions");
-   }
-   // One isolated omission needs only a locked successor, even without voice data.
+   speak("2:283",12,undefined,400);
+   check(anchored(10) && !practiceWords.correct.has(marker(12)),"replay and silence are not new speech");
    for(const n of [12,14]){
-    speak("2:283",n,undefined,n===12?0:1600);
-    check(anchored(n) && practiceWords.correct.has(marker(n)) && !practiceWords.correct.has(marker(n-1)) &&
+    speak("2:283",n,undefined,1600);
+    check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&
       reader.querySelector('[data-token="'+marker(n-1)+'"]:not(.word-hidden)'),"isolated gap "+n);
    }
    for(const n of [19,19]){
@@ -114,10 +111,10 @@ module.exports=async page=>{
    check(anchored(14) && !practiceWords.correct.has(marker(19)),"four missing words forbidden even with context");
    for(const n of [18,19]){
     speak("2:283",n,undefined,n===18?2400:800);
-    check(anchored(n===18?14:19),"three omissions need two adjacent locks");
+    check(anchored(14),"three omissions still need three adjacent locks");
    }
    speak("2:283",20);
-   check(anchored(20) && color(marker(18))==="right" && color(marker(19))==="right","normal follow after three voiced gaps");
+   check(anchored(20) && color(marker(18))==="right" && color(marker(19))==="right","three adjacent locks recover three voiced gaps");
    for(let n=15;n<=17;n++)check(!practiceWords.correct.has(marker(n)) && !color(marker(n)) &&
       reader.querySelector('[data-token="'+marker(n)+'"]:not(.word-hidden)'),"reveal without credit "+n);
    for(const n of [22,24]){

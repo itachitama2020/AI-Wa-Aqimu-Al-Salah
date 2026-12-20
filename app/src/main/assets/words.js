@@ -93,7 +93,6 @@ function resetWords(key, restore = false) {
   w.heard=w.heardAt=null;
   w.trail=null;
   w.voiceAt=0;
-  w.shortGap=null;
   w.pace=[];
   w.next = w.first = (validKey(key) ? key : pageMap()[state.page][0]) + ":1";
   w.correct.clear();
@@ -141,7 +140,6 @@ function beginWordTracking(free) {
   w.heard=w.heardAt=null;
   w.trail=null;
   w.voiceAt=0;
-  w.shortGap=null;
   w.free = free;
   w.locating = free && !anchor && !w.through;
   w.resuming = !!anchor;
@@ -520,17 +518,15 @@ function resumeBoundary(w,anchor) {
 // evidence at that first endpoint so later speech cannot pay for a skip.
 function confirmReadingGap(w, event, previous, cursor, first, token) {
   const time = event.timeMs, voice = event.voiceMs;
-  if (!Number.isFinite(time) || time <= w.heardAt) return null;
+  if (!Number.isFinite(time) || !Number.isFinite(voice) ||
+      !Number.isFinite(w.voiceAt) || time <= w.heardAt || voice <= w.voiceAt) return null;
+
   const pending = previous?.pair && previous.expected === cursor ? previous : null;
-  // Duplicating the second lock is neither a new match nor a new gap.
-  if (pending && (time <= pending.time ||
-      (token === pending.heard && first === token && pending.matches.length > 1))) {
+  if (pending && (time <= pending.time || voice <= pending.voice)) {
     w.gap = pending;
     return null;
   }
-  const continuing = pending && (following(pending.heard) === first ||
-    (orderOf(first) >= orderOf(pending.start) && orderOf(first) <= orderOf(pending.heard) &&
-     orderOf(token) > orderOf(pending.heard)));
+  const continuing = pending && following(pending.heard) === first;
   const start = continuing ? pending.start : first;
   let missing = 0;
   for (let t = cursor; t !== start; t = following(t)) {
@@ -539,43 +535,19 @@ function confirmReadingGap(w, event, previous, cursor, first, token) {
     if (t.endsWith(":1") && orderOf(start) > orderOf(verse+":"+wordCount(verse))) return null;
   }
   const matches = continuing ? pending.matches.slice() : [];
-  for (let t = continuing ? following(pending.heard) : first; t; t = following(t)) {
+  for (let t = first; t; t = following(t)) {
     matches.push(t);
     if (t === token) break;
   }
-  // A single omission needs a fresh recognized successor, not a voice budget.
-  // Keep this after the whole-verse check and never credit the missing word.
-  if (missing === 1) return matches;
-
-  if (pending && (!Number.isFinite(voice) || voice <= pending.voice)) {
-    w.gap = pending;
+  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
+  const duration = Math.max(180,Math.min(800,pace));
+  const needed = duration * (matches.length + missing) * 0.75;
+  if (voice - w.voiceAt < needed) {
+    w.voiceAt = voice;
     return null;
   }
-  const short = w.shortGap;
-  if (short && short.expected === cursor && orderOf(token) > orderOf(short.end)) return null;
-  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
-  const minimum = Math.max(180,Math.min(800,pace)) / 2;
-  // Freeze the evidence at the first lock. Later words strengthen the
-  // context only. Reserve at least one speech frame before trusting a gap.
-  const voiced = voice - w.voiceAt;
-  let weak;
-  if (continuing) {
-    if (voice - pending.voice < minimum * (matches.length - pending.matches.length)) {
-      w.gap = pending;
-      return null;
-    }
-    weak = pending.weak;
-  } else {
-    if (!Number.isFinite(voice) || !Number.isFinite(w.voiceAt) ||
-        voiced < minimum * (missing + matches.length - 1) + 20) {
-      w.shortGap = {expected:cursor, end:token};
-      return null;
-    }
-    weak = voiced < minimum * (missing + matches.length);
-  }
-  w.shortGap = null;
-  if (matches.length < (weak ? 3 : 2)) {
-    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches, weak};
+  if (matches.length < missing) {
+    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches};
     return null;
   }
   return matches;
@@ -784,7 +756,6 @@ function engineEvent(raw) {
           // Repeating just the final gold word produces no blue cursor,
           // but it is still a replay for the next opening's evidence.
           if(token===anchor && w.heard===token && best.word.word===wordCount(key))w.replay=token;
-          w.shortGap=null;
           w.voiceAt=event.voiceMs;
           w.heard=token;
           w.heardAt=timed?event.timeMs:null;
@@ -922,14 +893,13 @@ function engineEvent(raw) {
     clearReplayView();
     w.trail=null;
     w.resuming=false;
-    if (direct && !w.shortGap && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
+    if (direct && !w.replay && w.heard===anchor && Number.isFinite(event.voiceMs)) {
       const elapsed=event.voiceMs-w.voiceAt;
       if (elapsed>=100 && elapsed<=1200) {
         w.pace.push(elapsed);
         if (w.pace.length>20) w.pace.shift();
       }
     }
-    w.shortGap=null;
     w.voiceAt=event.voiceMs;
     w.heard=token;
     w.heardAt=Number.isFinite(event.timeMs)?event.timeMs:null;
