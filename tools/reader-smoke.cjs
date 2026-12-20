@@ -315,8 +315,9 @@ const server=createServer(async (req,res)=>{
  pos(112,1,2);await wait();check(state.page===604,"locate");
  const visible=()=>[...reader.querySelectorAll('[data-token]:not(.word-hidden)')].map(n=>n.dataset.token);
  check(visible().join()==="112:1:1,112:1:2" && !practiceWords.correct.has("112:1:1"),"prior words "+visible());
- pos(112,1,4,{voiceMs:spokenMs+380,observed:[{word:ref(112,1,4),per:0}]});check(visible().length===2,"insufficient voiced gap");
- pos(112,1,3);pos(112,1,4);check(visible().length===4,"correct");
+ pos(112,1,4,{voiceMs:undefined,timeMs:spokenMs+380,observed:[{word:ref(112,1,4),per:0}]});
+ check(visible().length===4 && current.word===4 && !practiceWords.correct.has("112:1:3"),"single omission without voice metadata");
+ pos(112,1,3);pos(112,1,4,{observed:[{word:ref(112,1,4),per:0}]});check(visible().length===4 && practiceWords.voiceAt===spokenMs,"restore voice clock on fresh audio");
  const error={type:"checker",id:"test",location:ref(112,1,3),class:"omission"};
  emit({...error,state:"suspected"});emit({...error,state:"confirmed"});
  check(visible().length===4 && liveErrors.size===1,"preserve prefix");

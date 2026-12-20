@@ -518,20 +518,18 @@ function resumeBoundary(w,anchor) {
 // evidence at that first endpoint so later speech cannot pay for a skip.
 function confirmReadingGap(w, event, previous, cursor, first, token) {
   const time = event.timeMs, voice = event.voiceMs;
-  if (!Number.isFinite(time) || !Number.isFinite(voice) ||
-      !Number.isFinite(w.voiceAt) || time <= w.heardAt || voice <= w.voiceAt) return null;
-
+  if (!Number.isFinite(time) || time <= w.heardAt) return null;
   const pending = previous?.pair && previous.expected === cursor ? previous : null;
-  if (pending && (time <= pending.time || voice <= pending.voice)) {
+  // Duplicating the second lock is neither a new match nor a new gap.
+  if (pending && (time <= pending.time ||
+      (token === pending.heard && first === token && pending.matches.length > 1))) {
     w.gap = pending;
     return null;
   }
-  const continuing = pending && following(pending.heard) === first;
+  const continuing = pending && (following(pending.heard) === first ||
+    (orderOf(first) >= orderOf(pending.start) && orderOf(first) <= orderOf(pending.heard) &&
+     orderOf(token) > orderOf(pending.heard)));
   const start = continuing ? pending.start : first;
-  // A later endpoint cannot pay for missing audio at the first lock.
-  // A corrected packet at that same endpoint can still use the original onset.
-  const short = w.shortGap;
-  if (short && short.expected === cursor && orderOf(token) > orderOf(short.end)) return null;
   let missing = 0;
   for (let t = cursor; t !== start; t = following(t)) {
     if (!t || ++missing > 3) return null;
@@ -539,23 +537,43 @@ function confirmReadingGap(w, event, previous, cursor, first, token) {
     if (t.endsWith(":1") && orderOf(start) > orderOf(verse+":"+wordCount(verse))) return null;
   }
   const matches = continuing ? pending.matches.slice() : [];
-  for (let t = first; t; t = following(t)) {
+  for (let t = continuing ? following(pending.heard) : first; t; t = following(t)) {
     matches.push(t);
     if (t === token) break;
   }
-  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
-  const duration = Math.max(180,Math.min(800,pace));
-  // Twice the average reading speed requires half the voiced time.
-  const minimum = duration / 2;
-  if (voice - w.voiceAt < minimum * (matches.length + missing) ||
-      (continuing && voice - pending.voice < minimum * (matches.length - pending.matches.length))) {
-    w.shortGap = {expected:cursor, end:token};
-    if (continuing) w.gap = pending;
+  // A single omission needs a fresh recognized successor, not a voice budget.
+  // Keep this after the whole-verse check and never credit the missing word.
+  if (missing === 1) return matches;
+
+  if (pending && (!Number.isFinite(voice) || voice <= pending.voice)) {
+    w.gap = pending;
     return null;
   }
+  const short = w.shortGap;
+  if (short && short.expected === cursor && orderOf(token) > orderOf(short.end)) return null;
+  const pace = w.pace.length ? w.pace.reduce((a,b)=>a+b,0)/w.pace.length : 400;
+  const minimum = Math.max(180,Math.min(800,pace)) / 2;
+  // Freeze the evidence at the first lock. Later words strengthen the
+  // context only. Reserve at least one speech frame before trusting a gap.
+  const voiced = voice - w.voiceAt;
+  let weak;
+  if (continuing) {
+    if (voice - pending.voice < minimum * (matches.length - pending.matches.length)) {
+      w.gap = pending;
+      return null;
+    }
+    weak = pending.weak;
+  } else {
+    if (!Number.isFinite(voice) || !Number.isFinite(w.voiceAt) ||
+        voiced < minimum * (missing + matches.length - 1) + 20) {
+      w.shortGap = {expected:cursor, end:token};
+      return null;
+    }
+    weak = voiced < minimum * (missing + matches.length);
+  }
   w.shortGap = null;
-  if (matches.length < Math.min(2,missing)) {
-    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches};
+  if (matches.length < (weak ? 3 : 2)) {
+    w.gap = {pair:true, expected:cursor, start, heard:token, time, voice, matches, weak};
     return null;
   }
   return matches;

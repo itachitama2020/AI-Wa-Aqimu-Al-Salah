@@ -92,14 +92,17 @@ module.exports=async page=>{
    check(reader.querySelector(".gold-mask"),"mask restored on another replay");
    speak("2:282",last-1);
    check(!practiceWords.echo && state.lastWord===marker(10) && state.page===49,"do not cross two rows");
-   // Repetition and a long silent pause must not fund a skipped word.
+   // Repetition and a long silent pause cannot justify two missing words.
    speak("2:283",10,undefined,3000);
    timeMs+=10000;
-   speak("2:283",12,undefined,400);
-   check(anchored(10) && !practiceWords.correct.has(marker(12)),"replay and silence are not new speech");
+   for(const n of [13,14,15]){
+    speak("2:283",n,undefined,0);
+    check(anchored(10) && !practiceWords.correct.has(marker(n)),"silence cannot fund two omissions");
+   }
+   // One isolated omission needs only a locked successor, even without voice data.
    for(const n of [12,14]){
-    speak("2:283",n,undefined,1600);
-    check(anchored(n) && !practiceWords.correct.has(marker(n-1)) &&
+    speak("2:283",n,undefined,n===12?0:1600);
+    check(anchored(n) && practiceWords.correct.has(marker(n)) && !practiceWords.correct.has(marker(n-1)) &&
       reader.querySelector('[data-token="'+marker(n-1)+'"]:not(.word-hidden)'),"isolated gap "+n);
    }
    for(const n of [19,19]){

@@ -90,15 +90,15 @@ function anchor10(){
   resetWords("2:282");beginWordTracking(true);
   send(ref(10),ref(10),clock(10));verify(10);
 }
-// Only fresh speech can establish a bounded gap. A matching run needs
-// one or two consecutive endpoints, never duplicates.
+// One missing word needs only its successor. Larger gaps need voice and
+// two consecutive matches, never duplicates.
 for(const gap of [1,2,3,4,5,9]){
   for(const voice of [false,true]){
     anchor10();
     for(let k=1;k<=Math.min(4,gap);k++){
       const n=10+gap+k;
       send(ref(n),ref(n),voice?clock(n):{timeMs:clock(n).timeMs,voiceMs:undefined},0);
-      verify(voice && gap<=3 && k>=Math.min(gap,2)?n:10);
+      verify(gap===1 || (voice && gap<=3 && k>=2)?n:10);
     }
     for(let i=1;i<=gap;i++)assert(!practiceWords.correct.has("2:282:"+(10+i)));
   }
@@ -108,7 +108,7 @@ send(ref(13),ref(13),{timeMs:1500,voiceMs:1300},0);
 send(ref(14),ref(14),{timeMs:1800,voiceMs:1301},0);
 verify(10);
 for(const voiceMs of [400,799,800,980,1000]){
-  anchor10();send(ref(12),ref(12),{timeMs:8000,voiceMs},0);verify(voiceMs>=800?12:10);
+  anchor10();send(ref(12),ref(12),{timeMs:8000,voiceMs},0);verify(12);
 }
 // A 580ms estimate used to strand the marker at 10 even after 20.
 anchor10();
@@ -116,14 +116,43 @@ for(let n=12;n<=20;n++){
   send(ref(n),ref(n),{timeMs:1500+(n-12)*400,voiceMs:980+(n-12)*400},0);
   verify(n);
 }
+// Single omission even without an acoustic estimate, never stale or held.
+for(const voiceMs of [400,undefined]){
+ anchor10();
+ send(ref(12),ref(12),{timeMs:500,voiceMs},0);verify(10);
+ send(ref(12),ref(12),{timeMs:800,voiceMs,hold:true},0);verify(10);
+ send(ref(12),ref(12),{timeMs:1000,voiceMs},0);verify(12);
+ assert(!practiceWords.correct.has("2:282:11"));
+}
+anchor10();send(ref(15),ref(12),{timeMs:2000,voiceMs:400},0);verify(15);
+assert(!practiceWords.correct.has("2:282:11"));
+// Later speech cannot finance a silent gap. A covering span still works.
+for(const voiceMs of [400,undefined,780]){
+ anchor10();
+ send(ref(13),ref(13),{timeMs:1500,voiceMs},0);verify(10);
+ send(ref(14),ref(14),{timeMs:3000,voiceMs:2400},0);verify(10);
+ send(ref(15),ref(15),{timeMs:4000,voiceMs:3400},0);verify(10);
+ send(ref(15),ref(11),{timeMs:4300,voiceMs:3700},0);verify(15);
+}
 anchor10();
-send(ref(12),ref(12),{timeMs:900,voiceMs:780},0);verify(10);
-send(ref(12),ref(12),{timeMs:920,voiceMs:800},0);verify(12);
+send(ref(13),ref(13),{timeMs:1500,voiceMs:1000},0);verify(10);
+send(ref(12),ref(12),{timeMs:800,voiceMs:480},0);verify(10);
+send(ref(14),ref(14),{timeMs:1900,voiceMs:1400},0);verify(14);
 anchor10();
-send(ref(12),ref(12),{timeMs:900,voiceMs:780},0);verify(10);
-send(ref(13),ref(13),{timeMs:1500,voiceMs:1380},0);
-send(ref(14),ref(14),{timeMs:2000,voiceMs:1880},0);verify(10);
-send(ref(14),ref(11),{timeMs:2300,voiceMs:2180},0);verify(14);
+send(ref(13),ref(13),{timeMs:1500,voiceMs:980},0);verify(10);
+send(ref(14),ref(13),{timeMs:1900,voiceMs:1380},0);verify(10);
+send(ref(15),ref(13),{timeMs:2300,voiceMs:1780},0);verify(15);
+// Marginal evidence at the first lock waits for a third context word.
+for(const n of [13,14]){
+ anchor10();
+ const voiceMs=400+(n-10)*200-20;
+ send(ref(n),ref(n),{timeMs:1500,voiceMs},0);verify(10);
+ send(ref(n+1),ref(n+1),{timeMs:1900,voiceMs:voiceMs+400},0);verify(10);
+ send(ref(n+1),ref(n+1),{timeMs:2000,voiceMs:voiceMs+500},0);verify(10);
+ send(ref(n+2),ref(n+2),{timeMs:2300,voiceMs:voiceMs+800},0);verify(n+2);
+ assert(practiceWords.correct.has("2:282:"+n));
+ assert(!practiceWords.correct.has("2:282:11"));
+}
 anchor10();
 send(ref(13),ref(13),{timeMs:1500,voiceMs:980},0);verify(10);
 send(ref(13),ref(13),{timeMs:1540,voiceMs:1020},0);verify(10);
