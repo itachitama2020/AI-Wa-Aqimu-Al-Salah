@@ -8,13 +8,19 @@ module.exports=async page=>{
    jump(1);
    get('mic').click();
    check(listener==='active','mic did not start');
-   const speak=ayah=>{
-     const start={surah:1,ayah,word:1},word={...start,word:wordCount('1:'+ayah)};
+   const emit=(ayah,n,first=n)=>{
+     const start={surah:1,ayah,word:first},word={...start,word:n};
      window.nativeWord(listenerOwner,JSON.stringify({type:'position',state:'locked',observed:[{word,span:{start,end:word},per:0}]}));
+   };
+   const speak=ayah=>{
+     for(let n=1;n<=wordCount('1:'+ayah);n++)emit(ayah,n);
    };
    speak(1);
    showMenu();
    const visibleMeter=body.querySelector('.goal-open progress'),first=visibleMeter.value;
+   // A single lock at the end of an entire four-word verse is too far.
+   emit(2,4,1);
+   check(current.ayah===1 && !practiceWords.evidence.has('1:2:4'),'remote lock received credit');
    speak(2);
    await new Promise(resolve=>setTimeout(resolve,450));
    check(first>0 && visibleMeter.isConnected && visibleMeter.value>first,'live visible goal did not advance');

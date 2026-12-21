@@ -493,3 +493,12 @@ body[data-ui] .verse-card button.primary{
 body[data-ui] #panelBody .feedback-option input:checked{background:var(--wood);border-color:var(--moss)}
 body[data-ui] .verse-card.commentary-card{--card:var(--paper)}
 body[data-ui] header #pageButton{box-shadow:inset 0 0 0 3px var(--wood),inset 0 0 0 4px #fff3c064,0 0 12px #ffedac46}
+
+/* Independent dark appearance. The paper picker still owns the Quran page. */
+body[data-ui=dark]{
+ --shell:#0d100f;--panel:#111514;--paper:#171c1b;--card:#1d2321;
+ --ink:#f1f5f3;--muted:#c0cbc6;--edge:#343d39;--trim:#56625c;
+ --pale:#2b3430;--accent:#afe2ca;--wood:#171d1b;--moss:#29332e;
+ --glass:linear-gradient(112deg,var(--wood),var(--moss),var(--wood));
+}
+#panelBody label.feedback-option:has(#paperUI){margin-block:10px;border:1px solid var(--edge);border-radius:14px}

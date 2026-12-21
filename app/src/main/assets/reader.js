@@ -59,7 +59,7 @@ function classicEdition(id){return id==="classic"||id==="classic-color";}
 
 const host = window.Host;
 const defaults = () => ({
-  ui: "light", review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "color", page: 1, hide: false, pronunciation: false,
+  ui: "light", paperUI:false, review:{active:"",groups:[]}, awake:false, spacing:true, weight:"medium", practice: {}, activity: {}, theme: "gold", edition: "print", page: 1, hide: false, pronunciation: false,
   sessionCue:"vibrate", replayMask:false, hideVerseMarks:false, stopMode:"both", silenceSeconds:30, silenceConfigured:true,
   colorReading:false, colorOmissions:false, speechDefaults:true, commentary:"easy", reciter:"m123",favoriteReciters:[],
   selection: null, marks: [], notes: {}, lists: {}, playlists: [], errors: [], tested: {}, khatma: [],
@@ -108,6 +108,7 @@ function normalize(input) {
   result.replayMask=input.replayMask===true;
   result.hideVerseMarks=input.hideVerseMarks===true;
   if(input.sessionCue==="sound")result.sessionCue="sound";
+  result.paperUI=input.paperUI===true;
   result.spacing=input.spacing!==false;
   if (isRecord(input.practice)) result.practice = input.practice;
   if (isRecord(input.activity)) result.activity = input.activity;
@@ -551,12 +552,20 @@ window.followPlayback=key=>{
 };
 // Keep the paper exact. Bound the lightness of related surfaces separately
 // so menu text and controls stay legible even for pure white and black.
-let appliedPalette;
+let appliedPalette, linkedKeys=[];
 function applyPaperPalette() {
-  const id = state.ui + "/" + state.theme;
+  const id = state.ui + "/" + (state.paperUI ? state.theme : "independent");
   if (appliedPalette === id) return;
   const body = document.body;
   const dark = state.ui === "dark", calm = state.ui === "calm";
+  body.dataset.ui = state.ui;
+  if (!state.paperUI) {
+    for (const key of linkedKeys) body.style.removeProperty("--"+key);
+    linkedKeys=[];
+    appliedPalette=id;
+    host?.paperBars?.(dark ? 0x171d1b : calm ? 0x284e55 : 0x065146);
+    return;
+  }
   const rgb = themes[state.theme][1].slice(1).match(/../g).map(x=>parseInt(x,16));
   const lo = Math.min(...rgb), spread = Math.max(...rgb)-lo;
   const tint = rgb.map(c=>(c-lo)/Math.max(12,spread));
@@ -581,7 +590,7 @@ function applyPaperPalette() {
     accent:dark?shade(175,73):shade(33,47),
     pearl:"#ffffff",leaf:shade(231,24)
   };
-  body.dataset.ui = state.ui;
+  linkedKeys=Object.keys(palette);
   for(const [key,value] of Object.entries(palette))body.style.setProperty("--"+key,value);
   appliedPalette=id;
   host?.paperBars?.(parseInt(wood.slice(1),16));
@@ -1146,7 +1155,18 @@ function openPaperPicker(){
 function showAppearanceSettings(){
   openPanel("المظهر",showSettings);
   choice("مظهر التطبيق",{light:"فاتحة",dark:"داكنة",calm:"الوضع الهادئ"},state.ui,ui=>{if(!commit({ui}))return false;refreshLabels();});
-  body.append(element("h3","لون الورق"));
+  const link=element("label","تطبيق لون الورق على كامل التطبيق");
+  link.className="feedback-option";
+  const input=element("input");
+  input.type="checkbox";
+  input.id="paperUI";
+  input.checked=state.paperUI;
+  input.onchange=()=>{
+    if(!commit({paperUI:input.checked}))input.checked=state.paperUI;
+    refreshLabels();
+  };
+  link.append(input);
+  body.append(link,element("h3","لون الورق"));
   addPaperColors(body);
 }
 function showReadingSettings(){

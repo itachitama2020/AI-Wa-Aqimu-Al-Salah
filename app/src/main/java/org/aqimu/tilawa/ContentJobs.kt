@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -246,8 +247,13 @@ class ContentJobs : JobService() {
                 if (cache.present(page) && left.remove(page)) reportPages(c, source, left.size)
             }
         }
+        // Only regular Madinah Hafs is automatic. Old implicit defaults had no
+        // preference key, so explicit starts and stops survive this migration.
+        private fun requested(state: SharedPreferences, source: String) =
+            state.getBoolean("$source.enabled", source == PRINT)
+
         private fun enabled(c: Context, source: String) =
-            prefs(c).getBoolean("$source.enabled", source in builtIn) ||
+            requested(prefs(c), source) ||
                 (source in RecitationCache.ids && !prefs(c).getStringSet("$source.pending", emptySet()).isNullOrEmpty())
 
         fun isSelected(c:Context, source:String) = source in EditionStore.ids && enabled(c, source)
@@ -267,7 +273,7 @@ class ContentJobs : JobService() {
                 val on = enabled(c, source)
                 val count = state.getInt("$source.count", 0)
                 json.put(source, JSONObject()
-                    .put("enabled", state.getBoolean("$source.enabled", source in builtIn))
+                    .put("enabled", requested(state, source))
                     .put("active", on && count < total(source) && running[source]?.isActive == true)
                     .put("count", count)
                     .put("total", total(source))
@@ -315,7 +321,12 @@ class ContentJobs : JobService() {
                 }
             }
             for ((id, source) in jobs) {
-                if (!enabled(c, source)) continue
+                if (!enabled(c, source)) {
+                    // Retire persisted jobs from the old three-edition default.
+                    if (updated && (source == COLOR || source == MONO))
+                        c.getSystemService(JobScheduler::class.java).cancel(id)
+                    continue
+                }
                 val scan=ScanFiles.wordBooks[source]
                 if (scan!=null) {
                     if (scan.ready(c.noBackupFilesDir)!=null) {

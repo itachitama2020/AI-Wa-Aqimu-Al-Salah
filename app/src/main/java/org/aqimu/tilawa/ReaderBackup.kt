@@ -95,7 +95,7 @@ internal class ReaderBackup(loadCounts: () -> List<Int>) {
                 }
                 "review" -> review(value)
                 "sessionCue" -> choice(value, setOf("vibrate", "sound"))
-                "awake", "spacing", "silenceConfigured", "replayMask", "hideVerseMarks" -> value as? Boolean
+                "awake", "spacing", "paperUI", "silenceConfigured", "replayMask", "hideVerseMarks" -> value as? Boolean
                 "weight" -> choice(value, setOf("original", "medium", "bold", "heavy"))
                 "practice" -> record(value, strict) { id, count ->
                     if (isVerse(id.substringBeforeLast(':')) && id.substringAfterLast(':').toIntOrNull() in 1..500)

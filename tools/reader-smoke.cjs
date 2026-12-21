@@ -49,9 +49,26 @@ const server=createServer(async (req,res)=>{
      };
      let min=Infinity, calls=0;
      Host.paperBars=()=>calls++;
+     const check=(v,m)=>{if(!v)throw Error(m)};
+     check(!normalize({}).paperUI && normalize({}).edition==="print","default settings");
+     check(normalize({paperUI:true,edition:"color"}).edition==="color","preserve edition");
+     Host.officialLink=()=>"";
+     showSharing();check(!body.querySelector(".mode-switch"),"official sharing");
+     closeScreen();
      const count=[];
      for(const ui of ["calm","dark","light"]){
        state.ui=ui;refreshLabels();showAppearanceSettings();
+       const link=get("paperUI");
+       const bg=()=>getComputedStyle(document.querySelector("header")).backgroundImage;
+       const base=bg();
+       check(!link.checked,"independent by default");
+       if(ui==="dark")check(getComputedStyle(document.body).getPropertyValue("--panel").trim()==="#111514","graphite");
+       for(const sample of body.querySelectorAll(".swatches button")){
+         sample.click();
+         check(bg()===base && getComputedStyle(reader).backgroundColor===sample.style.backgroundColor,"independent paper");
+       }
+       link.click();
+       check(normalize(window.latest).paperUI,"remember linked colors");
        const gradients=new Set();
        for(const sample of body.querySelectorAll(".swatches button")){
          sample.click();
@@ -70,6 +87,8 @@ const server=createServer(async (req,res)=>{
          gradients.add(gradient);
          const n=calls;refreshLabels();if(n!==calls)throw Error("repeated bar update");
        }
+       link.click();
+       check(!normalize(window.latest).paperUI && bg()===base && !document.body.style.getPropertyValue("--wood"),"restore independent palette");
        count.push(gradients.size);closeScreen();
      }
      return {count,min,calls};
@@ -138,6 +157,10 @@ const server=createServer(async (req,res)=>{
    await require('./navigation-stress.cjs')(page);
    assert.deepEqual(errors,[]);
    return;
+ }
+ if(process.argv.includes("--goal-swipe-only")){
+   await require('./goal-swipe-test.cjs')(page);
+   assert.deepEqual(errors,[]);console.log("Goal swipe passed");return;
  }
  if(process.argv.includes("--goals-only")){
    await require('./goals-review-test.cjs')(page);

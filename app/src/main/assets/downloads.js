@@ -279,9 +279,9 @@ function showDownloads(books=false,query=""){
     const bySurah=!books;
     const description=books?label:label+(chapter?" · سور كاملة":" · آيات");
     const optional=books&&classicEdition(source);
-    const core=books&&owns(editions,source)&&!optional;
+    const automatic=books&&source==="print";
     if(source==="warsh-kfqc")body.append(element("h3","روايات أخرى"),element("p","ورش وقالون بتخطيط متجهي على مستوى الآية. التسميع والإخفاء بمرجع حفص."));
-    if(source==="classic")body.append(element("h3","طبعات اختيارية"));
+    if(books && source==="color")body.append(element("h3","طبعات اختيارية"));
     const card=element("section");card.className="content-card";card.dataset.source=source;
     const heading=element("h3",label);
     heading.id="download-"+source;
@@ -340,7 +340,9 @@ function showDownloads(books=false,query=""){
     if(view)view.setAttribute("aria-label","اختيار "+label);
     items.push(data=>{
       const d=data[source],n=d?.count||0,total=d?.total||(books?604:bySurah?114:6236);
-      const active=d?.enabled??core,done=n>=total,pending=!!d?.pending?.length;
+      const active=d?.enabled??automatic,done=n>=total,pending=!!d?.pending?.length;
+      // The packaged first page alone is not a paused download.
+      const seeded=books && (source==="color" || source==="mono") && !active && n===1;
       if(books){
         const selected=source===(state.printSource||state.edition);
         check.hidden=!selected;
@@ -349,14 +351,14 @@ function showDownloads(books=false,query=""){
       }else check.hidden=!done;
       if(requested!==null&&(active===requested||Date.now()>=deadline))requested=null;
       const detail=done?"مكتمل":d?.error||((active||pending)?(d?.active?"جارٍ التحميل":"بانتظار التنزيل"):
-        n?"متوقف":books?"اختياري":"عبر الإنترنت");
-      const text=[books?"":chapter?"سور كاملة":"آيات",size,detail,n&&!(books&&done)?(optional?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":bySurah?" سورة":" آية")):""].filter(Boolean).join(" · ");
+        n&&!seeded?"متوقف":books?"اختياري":"عبر الإنترنت");
+      const text=[books?"":chapter?"سور كاملة":"آيات",size,detail,n&&!seeded&&!(books&&done)?(optional?arabic(n)+"٪":arabic(n)+" من "+arabic(total)+(books?" صفحة":bySurah?" سورة":" آية")):""].filter(Boolean).join(" · ");
       if(info.textContent!==text)info.textContent=text;
-      bar.max=total;bar.value=n;bar.hidden=done||(!n&&!active);
+      bar.max=total;bar.value=n;bar.hidden=done||seeded||(!n&&!active);
       toggle.hidden=done;
       toggle.disabled=retry.disabled=requested!==null||!host?.offlineDownload||!d;
       toggle.dataset.on=String(active);
-      toggle.textContent=active?"إيقاف التحميل":!books?"تحميل الكل":n?"استكمال التحميل":"تحميل";
+      toggle.textContent=active?"إيقاف التحميل":!books?"تحميل الكل":n&&!seeded?"استكمال التحميل":"تحميل";
       toggle.setAttribute("aria-label",toggle.textContent+" "+description);
       retry.hidden=!active||done||!d?.error;
       return requested!==null||!!d&&(active||pending)&&!done;
