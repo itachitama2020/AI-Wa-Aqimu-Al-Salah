@@ -15,15 +15,33 @@ module.exports=async page=>{
    const speak=ayah=>{
      for(let n=1;n<=wordCount('1:'+ayah);n++)emit(ayah,n);
    };
-   speak(1);
+   emit(1,1);
    showMenu();
    const visibleMeter=body.querySelector('.goal-open progress'),first=visibleMeter.value;
+   check(Math.abs(first-1/7)<0.001,'single word should credit one verse');
+   body.querySelector('.goal-line .action-details').click();
+   const portions=body.querySelectorAll('.goal-portions details');
+   check(portions.length===4,'daily portion count');
+   portions[0].open=true;
+   await new Promise(resolve=>setTimeout(resolve,120));
+   check(portions[0].querySelectorAll('.portion-mark.complete').length===1,'one completed verse');
+   check(portions[0].querySelectorAll('.portion-verse').length===12,'all verses in first two pages');
+   check(portions[0].textContent.includes(Quran.verses['1:1']),'verse text');
+   check(body.scrollWidth<=body.clientWidth+1,'portion overflow');
+   check(!portions[1].querySelector('.portion-verse'),'only open portion renders text');
+   portions[0].open=false;portions[1].open=true;
+   await new Promise(resolve=>setTimeout(resolve,100));
+   check(!portions[1].querySelector('.portion-mark.complete'),'other portion not credited');
+   check(portions[1].textContent.includes(Quran.verses['2:6']),'second portion text');
+   closeScreen();
+   speak(1);showMenu();
+   const reopened=body.querySelector('.goal-open progress');
    // A single lock at the end of an entire four-word verse is too far.
    emit(2,4,1);
    check(current.ayah===1 && !practiceWords.evidence.has('1:2:4'),'remote lock received credit');
    speak(2);
    await new Promise(resolve=>setTimeout(resolve,450));
-   check(first>0 && visibleMeter.isConnected && visibleMeter.value>first,'live visible goal did not advance');
+   check(first>0 && reopened.isConnected && reopened.value>first,'live visible goal did not advance');
    closeScreen();
    for(let v=3;v<=7;v++)speak(v);
    check(visited.has(1),'first page missing');

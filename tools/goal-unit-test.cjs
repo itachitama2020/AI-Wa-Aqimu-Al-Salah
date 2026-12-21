@@ -56,4 +56,22 @@ module.exports=page=>page.evaluate(()=>{
     showMenu();open();check(state.selection===second,"next "+unit);
   }
   closeScreen();
+  const strict={id:"strict-verse",kind:"قراءة",name:"محاكاة",ranges:"s112-114",unit:"s",from:604,to:604,daily:1,done:[],days:127,strict:true};
+  state.activity={active:strict.id,plans:[strict],history:[],totals:{}};
+  jump(604);get("mic").click();
+  practiceWords.correct.add("112:1:1");
+  practiceWords.correct.add("113:1:1");
+  logVoice([604],[],false);
+  const strictMask=state.activity.plans[0].readPages[604];
+  check(atob(strictMask)==="\x01","out-of-order unit leaked into mask");
+  const reloaded={...state.activity.plans[0],id:"after-restart"};
+  get("endRecitation").click();
+  state.activity={active:reloaded.id,plans:[reloaded],history:[],totals:{}};
+  showMenu();open();
+  check(state.selection==="112:2","restart at first verse with no accepted words");
+  get("mic").click();
+  logVoice([604],[604],false);
+  check(!state.activity.plans[0].done.length && state.activity.plans[0].partialUnits?.split(",").length===1,"whole-page input must respect strict units");
+  get("endRecitation").click();
+  closeScreen();
 });

@@ -11,15 +11,18 @@ import kotlinx.coroutines.*
 fun main() = runBlocking {
     val root = Files.createTempDirectory("recitations-test").toFile()
     try {
-        val originals = RecitationFiles(root, { error("unexpected manifest") }) { error("unexpected request") }
-        val expected = setOf("m123","m152","m118","m119","m332","m5","m24","m30","m51","m53","m54","m76","m81","m102","m112")
+        val originals = RecitationFiles(root, { id ->
+            check(id=="hadr")
+            File("app/src/main/assets/reciters/hadr.tsv").inputStream()
+        }) { error("unexpected request") }
+        val expected = setOf("hadr","m123","m152","m118","m119","m332","m5","m24","m30","m51","m53","m54","m76","m81","m102","m112")
         check(RecitationFiles.ids == expected)
         check(RecitationFiles.jobs.size == expected.size)
         val webCatalog = File("app/src/main/assets/downloads.js").readText().substringBefore("const voiceById")
-        val rows = webCatalog.lines().filter { it.trimStart().startsWith("[\"m") }
+        val rows = webCatalog.lines().filter { it.trimStart().startsWith("[\"") }
         check(rows.size == expected.size)
         for ((id, voice) in voiceIndex) {
-            check(voice.chapter && RecitationFiles.jobs[1000 + id.drop(1).toInt()] == id)
+            check(voice.chapter && RecitationFiles.jobs[if (id == "hadr") 833 else 1000 + id.drop(1).toInt()] == id)
             check(rows.single { it.contains("[\"$id\"") }.contains(",false,"))
             val urls = (1..114).map { originals.playback(id,"$it:1") }
             check(urls.distinct().size == 114 && urls.all { it.startsWith("https://") && it.endsWith(".mp3") })

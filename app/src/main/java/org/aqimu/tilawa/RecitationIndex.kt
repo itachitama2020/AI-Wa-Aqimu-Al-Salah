@@ -5,6 +5,7 @@ package org.aqimu.tilawa
 internal data class Voice(val job: Int, val chapter: Boolean, val folder: String)
 internal val voiceIndex = mapOf(
     "m123" to Voice(1123, true, "mishary-alafasy/r1"),
+    "hadr" to Voice(833, true, ""),
     "m152" to Voice(1152, true, "yasser-salama/r1"),
     "m118" to Voice(1118, true, "mahmoud-husary/r1"),
     "m119" to Voice(1119, true, "mahmoud-husary/r2"),

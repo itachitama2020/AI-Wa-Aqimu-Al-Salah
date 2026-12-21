@@ -747,7 +747,7 @@ const server=createServer(async (req,res)=>{
  for(const b of services)check(b.getBoundingClientRect().height>=48,"touch target");
  services[0].click();
  body.querySelectorAll(".settings-services button")[1].click();
- check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size===15 && voiceById.has("m152") && recitationSources.every(row=>!row[3]),"reciter catalog");
+ check(body.querySelectorAll(".content-card").length===voiceById.size && voiceById.size===16 && voiceById.has("hadr") && voiceById.has("m152") && recitationSources.every(row=>!row[3]),"reciter catalog");
  check(!body.querySelector('[data-on="true"]'),"audio starts off");
  check(recitationSources.every(([id])=>!Host.downloaded?.[id]),"no implicit audio download");
  const audioRequests=[],audioStatus={enabled:false,total:114,count:1,stored:["1"]};
