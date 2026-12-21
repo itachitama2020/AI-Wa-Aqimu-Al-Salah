@@ -26,7 +26,11 @@ module.exports=async reader=>{
   await page.goto(reader.url());
   const word=page.locator('#reader [data-token="1:2:1"]');
   await word.waitFor();
-  const tap=()=>word.tap();
+  // Editions can put the verse hit area above the glyph. Tap as a finger does.
+  const tap=async()=>{
+   const r=await word.boundingBox();
+   await page.touchscreen.tap(r.x+r.width/2,r.y+r.height/2);
+  };
   const verifyBar=async selector=>{
    const bar=page.locator("#verseLayer "+selector);
    await bar.waitFor();

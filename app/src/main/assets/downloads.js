@@ -2,6 +2,7 @@
 
 const recitationSources=[
   ["m123","مشاري العفاسي · مرتل","",false,"MP3Quran"],
+  ["hadr","ياسر سلامة · حدر","",false,"Internet Archive"],
   ["m152","ياسر سلامة · مرتل","استعاذة الفاتحة بصوت الحصري",false,"MP3Quran"],
   ["m118","محمود خليل الحصري · مرتل","",false,"MP3Quran"],
   ["m119","محمود خليل الحصري · مجوّد","",false,"MP3Quran"],
@@ -21,10 +22,14 @@ const recitationSources=[
 const voiceById=new Map(recitationSources.map(row=>[row[0],row]));
 // Keep the same DOM nodes, active queries and download handlers when ordering
 // the list. The star never selects or starts a recording.
+const arabicNames=new Intl.Collator("ar",{sensitivity:"base"});
+const alphabeticalVoices=recitationSources.slice().sort((a,b)=>arabicNames.compare(a[1],b[1]));
 function orderedReciters(){
-  const favorites=state.favoriteReciters;
-  if(!favorites.length)return recitationSources;
-  return [...favorites.map(id=>voiceById.get(id)),...recitationSources.filter(([id])=>!favorites.includes(id))];
+  if(!state.favoriteReciters.length)return alphabeticalVoices;
+  const favorites=new Set(state.favoriteReciters);
+  const top=[],rest=[];
+  for(const row of alphabeticalVoices)(favorites.has(row[0])?top:rest).push(row);
+  return top.concat(rest);
 }
 function reciterStar(row,id,parent=row){
   row.dataset.reciterRow=id;
