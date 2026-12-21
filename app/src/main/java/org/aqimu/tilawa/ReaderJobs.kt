@@ -23,7 +23,6 @@ class ReaderJobs : JobService() {
         tasks[params.jobId] = scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val settings = prefs(this@ReaderJobs)
                     if (params.jobId == BACKUP) {
                         val owner = cloudOwner(this@ReaderJobs) ?: return@withContext
                         if (!claimWindow(this@ReaderJobs, BACKUP)) return@withContext
@@ -37,7 +36,7 @@ class ReaderJobs : JobService() {
                             if (e.message != "consent") throw e
                         }
                     } else {
-                        val mode = settings.getString("update","manual")
+                        val mode = updateMode(this@ReaderJobs)
                         if (mode == "manual" || !claimWindow(this@ReaderJobs, UPDATE)) return@withContext
                         val release = latest(this@ReaderJobs) ?: return@withContext
                         if (ready(this@ReaderJobs)==release) return@withContext
@@ -94,7 +93,7 @@ class ReaderJobs : JobService() {
             .put("last", cloud(c).getLong("last", 0L))
             .put("backupError", cloud(c).getString("error", ""))
             .toString()
-        fun updateMode(c: Context) = prefs(c).getString("update", "manual") ?: "manual"
+        fun updateMode(c: Context) = prefs(c).getString("update", "auto") ?: "auto"
 
         fun restoreUpdateMode(c: Context, update: String?) {
             if (update != null && update != updateMode(c)) {
