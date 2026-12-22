@@ -599,7 +599,7 @@
     const late=policy==="hold"?[]:order.slice(0,lo).filter(n=>!done.has(n));
     if(policy==="collect")lo=0;
     const selected=order.slice(lo,hi),pending=selected.filter(n=>!done.has(n));
-    return {target:selected.length,count:selected.length-pending.length,pending:due?pending:[],late,expired};
+    return {selected,target:selected.length,count:selected.length-pending.length,pending:due?pending:[],late,expired};
   }
   function unitPortion(p,date){
     const groups=unitGroups(p),dates=unitDates(p),seen=sharedProgress(p),done=new Set(p.done);
@@ -693,13 +693,14 @@
       arabic(pending.length)+(pending.length<=10?" صفحات":" صفحة");
     return start+" · "+pages+" · المتبقي اليوم "+left;
   }
-  function continuePlan(id) {
+  function continuePlan(id,chosen=null) {
     const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
     if(!p)return showMenu();
     if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع الحالية قبل الانتقال إلى هدف آخر.");
     const task=portion(p,completedToday(a).get(p.id));
-    const page=task.next ?? bounds(p).order[0];
-    const first=taskKey(p,task);
+    const page=chosen?pageFor(chosen):task.next ?? bounds(p).order[0];
+    if(chosen && !selectedKeys(p,page).includes(chosen))return;
+    const first=chosen || (task.next===null?selectedKeys(p,page)[0]:taskKey(p,task));
     // Never start the microphone without an explicit tap on the reader.
     if(commit({activity:{...a,active:id},...(p.memory?{hide:true}:{})})){
       jump(page,first);
@@ -732,49 +733,134 @@
     const live=a.plans.length && activePassage && (listener==="active" || listener==="stopping") && visited.size;
     return live && logVoice([...visited],[],activePassage.hidden,host?.audioTime?.() || 0,null,0,true) || a;
   }
-  function showPortions(p,today){
-    const grouped=hasUnit(p),groups=grouped?unitGroups(p):null;
+  function verseRange(first,last){
+    if(first===last)return verseLabel(first);
+    if(first.split(":")[0]===last.split(":")[0])
+      return Quran.chapters[first.split(":")[0]]+" · من الآية "+arabic(first.split(":")[1])+" إلى "+arabic(last.split(":")[1]);
+    return "من "+verseLabel(first)+" إلى "+verseLabel(last);
+  }
+  function entryRange(entries){
+    const spans=[];
+    let previous;
+    for(const {key} of entries){
+      if(!previous || ordinals.get(key)!==ordinals.get(previous)+1)spans.push([key,key]);
+      else spans.at(-1)[1]=key;
+      previous=key;
+    }
+    return spans.map(pair=>verseRange(...pair)).join("، ");
+  }
+  function sessionData(p,today,task){
+    const groups=hasUnit(p)?unitGroups(p):null;
     const order=groups?[...groups.keys()]:bounds(p).order;
-    if(!order.length)return;
     const done=new Set(p.repeat?p.done.filter(n=>today?.pages.has(n)):p.done);
     const coverage=readCoverage(p,null,true),seen=sharedProgress(p),dates=unitDates(p);
+    const openEnded=p.dailyMinutes || p.anyAmount;
     const slots=p.until?dueDays(p,new Date((p.startDay||day(new Date()))+"T12:00:00")):0;
-    const all=p.repeat || p.manzil;
-    const portions=[];
+    const parts=[];
+    const active=task.numbers || task.pending;
+    const selected=task.selected || (p.repeat || p.manzil?order:
+      p.policy==="spread" && !openEnded?[...order.filter(n=>done.has(n) && today?.pages.has(n)),...active]:active);
+    const date=new Date(p.startDay+"T12:00:00");
+    const dated=p.startDay && Number.isFinite(+date) && p.days!==0 && !p.repeat && !p.manzil && !openEnded && p.policy!=="spread";
     for(let i=0;i<order.length;){
-      const width=all?order.length:p.dailyMinutes || p.anyAmount?1:sessionWidth(p,order.length-i,slots-portions.length);
-      portions.push(order.slice(i,i+width));
+      const width=p.repeat || p.manzil?order.length:openEnded?1:sessionWidth(p,order.length-i,slots-parts.length);
+      const units=order.slice(i,i+width);
+      let label="";
+      if(dated){
+        for(let j=0;j<7 && !onDay(p,date);j++)date.setDate(date.getDate()+1);
+        label=weekdays[date.getDay()]+" · "+arabic(date.getDate())+"/"+arabic(date.getMonth()+1);
+        date.setDate(date.getDate()+1);
+      }
+      parts.push({units,label,index:parts.length});
       i+=width;
     }
-    title(p.dailyMinutes || p.anyAmount?"الآيات بحسب الصفحة":"حصص الهدف");
-    const list=element("div");list.className="goal-portions";body.append(list);
-    const label=n=>grouped?spanLabel(p.unit,n):"ص "+arabic(n);
-    pagedRows(portions,units=>{
-      const card=element("details"),head=element("summary"),rows=element("div");
+    // A redistributed session may span more than one original calendar slot.
+    if(p.policy==="spread" && !openEnded && selected.length && task.due && !p.repeat && !p.manzil){
+      const currentUnits=new Set(selected);
+      const remaining=parts.map(part=>part.units.filter(n=>!currentUnits.has(n))).filter(units=>units.length);
+      const at=remaining.findIndex(units=>units.some(n=>!done.has(n)));
+      remaining.splice(at<0?remaining.length:at,0,selected);
+      parts.length=0;
+      remaining.forEach((units,index)=>parts.push({index,units,label:""}));
+    }
+    const anchor=active[0]??selected[0];
+    const current=task.due && !p.archived?parts.find(part=>part.units.includes(anchor)):null;
+    function entriesFor(units){
       const entries=[];
       const add=(page,keys,complete)=>{
         const part=coverage.get(page);
-        for(const key of keys)entries.push({key,read:complete || done.has(page) || seen?.has(key) || part?.part===1 || part?.byKey?.has(key)});
+        for(const key of keys)entries.push({key,read:!!(complete || done.has(page) || seen?.has(key) || part?.part===1 || part?.byKey?.has(key))});
       };
       for(const n of units){
         if(groups)for(const [page,keys] of groups.get(n))add(page,keys,dates.has(n));
         else add(n,selectedKeys(p,n),false);
       }
+      return entries;
+    }
+    return {parts,current,entriesFor,openEnded,selected};
+  }
+  function sessionMeter(parent,count,total,caption){
+    const ratio=total?Math.min(1,count/total):0;
+    const line=element("div");line.className="session-count";
+    line.append(element("span",caption),element("strong",arabic(Math.round(ratio*100))+"٪"));
+    const meter=element("progress");meter.className="session-progress";
+    meter.max=total||1;meter.value=count;meter.setAttribute("aria-label",caption);
+    parent.append(line,meter);
+  }
+  function sessionView(p,entries,name,back){
+    openPanel(name,back,true);
+    const hero=element("section");hero.className="goal-overview goal-session";
+    const left=entries.filter(e=>!e.read),count=entries.length-left.length;
+    hero.append(element("small",p.name),element("h3",entryRange(entries)));
+    sessionMeter(hero,count,entries.length,"اكتملت "+arabic(count)+" من "+arabic(entries.length)+" · المتبقي "+arabic(left.length));
+    const bar=element("div"),rows=element("div");
+    bar.className="session-count";rows.className="session-verses";
+    bar.append(element("h3","آيات الجلسة"));body.append(hero,bar,rows);
+    let only=false;
+    function draw(){
+      rows.replaceChildren();
+      pagedRows(only?left:entries,({key,read})=>{
+        const verse=button("",()=>continuePlan(p.id,key),rows,"portion-verse");
+        verse.disabled=!!p.archived;
+        const mark=element("span",read?"✓":"");
+        mark.className="portion-mark"+(read?" complete":"");
+        mark.setAttribute("role","img");mark.setAttribute("aria-label",read?"مكتملة":"متبقية");
+        const next=key===left[0]?.key;
+        verse.classList.toggle("portion-next",next);
+        verse.append(mark,element("strong",verseLabel(key)+(next?" · تابع من هنا":"")),element("p",Quran.verses[key]));
+      },rows,32);
+    }
+    if(count && left.length){
+      const filter=button("المتبقية فقط",()=>{
+        only=!only;filter.textContent=only?"كل الآيات":"المتبقية فقط";
+        filter.setAttribute("aria-pressed",String(only));draw();
+      },bar,"session-filter");
+      filter.setAttribute("aria-pressed","false");
+    }
+    draw();
+  }
+  function showPortions(p,plan,again){
+    const {parts,current,entriesFor,openEnded}=plan;
+    title(openEnded?"الآيات بحسب الصفحة":"جلسات الخطة");
+    const list=element("div");list.className="goal-portions";body.append(list);
+    // Keep today's session reachable even beyond the first batch.
+    const ordered=current && current.index>=24?[current,...parts.filter(x=>x!==current)]:parts;
+    pagedRows(ordered,part=>{
+      const entries=entriesFor(part.units);
+      if(!entries.length)return;
       const count=entries.filter(e=>e.read).length;
-      const scope=label(units[0])+(units.length>1?" – "+label(units.at(-1)):"");
-      const name=p.dailyMinutes || p.anyAmount?scope:"الحصة "+arabic(portions.indexOf(units)+1)+" · "+scope;
-      head.append(element("strong",name),element("small",arabic(count)+" من "+arabic(entries.length)+" آية"));
-      card.append(head,rows);list.append(card);
-      card.ontoggle=()=>{
-        if(!card.open){rows.replaceChildren();return;}
-        pagedRows(entries,({key,read})=>{
-          const verse=element("div"),mark=element("span",read?"✓":"");
-          verse.className="portion-verse";mark.className="portion-mark"+(read?" complete":"");
-          mark.setAttribute("role","img");mark.setAttribute("aria-label",read?"مكتملة":"متبقية");
-          verse.append(mark,element("strong",verseLabel(key)),element("p",Quran.verses[key]));
-          rows.append(verse);
-        },rows,32);
-      };
+      const done=count===entries.length,active=part===current;
+      const name=active?"ورد اليوم":openEnded?"صفحة "+arabic(part.units[0]):part.label || "الجلسة "+arabic(part.index+1);
+      const card=button("",()=>sessionView(p,entries,name,again),list,"session-card");
+      if(active)card.setAttribute("aria-current","true");
+      const mark=element("span",done?"✓":arabic(part.index+1));
+      mark.className="portion-mark"+(done?" complete":"");
+      const caption=element("span");
+      caption.append(element("strong",name),element("small",entryRange(entries)));
+      const status=done?"مكتملة":count || active?arabic(count)+" من "+arabic(entries.length):
+        current && part.index>current.index?"قادمة":"لم تبدأ";
+      const arrow=element("span","‹");arrow.setAttribute("aria-hidden","true");
+      card.append(mark,caption,element("small",status),arrow);
     },list,24);
   }
   function details(id,back){
@@ -782,12 +868,20 @@
     if(!p)return back();
     const again=()=>details(id,back);
     openPanel(p.name,back,true);
-    const today=completedToday(a).get(id);
-    const task=portion(p,today);
-    const hero=element("section");
-    hero.className="goal-overview";
-    hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
-    hero.append(element("p",dailyText(p,task)));
+    const snapshot=goalSnapshot(a),live=snapshot.plans.find(x=>x.id===id)||p;
+    const today=completedToday(snapshot).get(id);
+    const task=portion(live,today),plan=sessionData(live,today,task);
+    const hero=element("section");hero.className="goal-overview goal-session";
+    const note=element("div");note.className="session-count";
+    note.append(element("strong",task.due?"ورد اليوم":"راحة اليوم"),element("small",plan.current && !plan.openEnded?
+      "الجلسة "+arabic(plan.current.index+1)+" من "+arabic(plan.parts.length):schedule(p)));
+    hero.append(note,element("h3",p.name));
+    if(task.due && plan.selected.length && !plan.openEnded && task.next!==null){
+      const entries=plan.entriesFor(plan.selected);
+      const read=entries.filter(e=>e.read).length;
+      hero.append(element("p",entryRange(entries)));
+      sessionMeter(hero,read,entries.length,"قرأت "+arabic(read)+" من "+arabic(entries.length)+" آية");
+    }else hero.append(element("p",dailyText(live,task)));
     if(task.next!==null && task.late?.length){
       const missed=task.late.map(n=>hasUnit(p)?spanLabel(p.unit,n):"ص "+arabic(n));
       const past=element("details");
@@ -798,12 +892,15 @@
       hero.append(element("p","انتهت المهلة · المتبقي "+arabic(task.remaining)+" صفحة. تابع القراءة أو مدّد الخطة."));
       button("تمديد الخطة",()=>editPlan(p,again),hero);
     }
-    const meter=rangeMeter(p,today);
-    hero.append(meter,element("small",meter.getAttribute("aria-valuetext")));
-    if(task.next===null && !p.repeat){
-      button("بدء دورة جديدة",()=>restartGoal(id),hero,"primary");
-    }else button(task.next===null?"العودة للبداية":"بدء الجلسة",()=>continuePlan(id),hero,"primary");
+    if(!p.archived){
+      if(task.next===null && !p.repeat)button("بدء دورة جديدة",()=>restartGoal(id),hero,"primary");
+      else button(task.next===null?"العودة للبداية":"متابعة من "+verseLabel(taskKey(live,task)),()=>continuePlan(id),hero,"primary");
+    }
     body.append(hero);
+    showPortions(live,plan,again);
+    title("تقدّم الخطة");
+    const meter=rangeMeter(live,today);
+    body.append(meter,element("small",meter.getAttribute("aria-valuetext")));
     if(!p.repeat && !p.archived){
       const label=element("label","إعادة الهدف تلقائيًا بعد إتمامه");
       const toggle=element("input");
@@ -822,21 +919,6 @@
       label.append(toggle);body.append(label);
     }
     if(!p.noManual)button("إضافة قراءة خارج التطبيق",()=>manual(id,again),row());
-    const snapshot=goalSnapshot(a);
-    showPortions(snapshot.plans.find(item=>item.id===id)||p,completedToday(snapshot).get(id));
-    if(task.pending.length && !p.dailyMinutes){
-      title("الوِرد التالي");
-      const keys=task.pending.flatMap(page=>selectedKeys(p,page)).filter(k=>!task.numbers || task.numbers.includes(unitNumber(p.unit,k)));
-      if(keys.length){
-        const box=element("div");box.className="goal-preview";
-        const first=taskKey(p,task);
-        for(const key of new Set([keys.includes(first)?first:keys[0],keys.at(-1)])){
-          box.append(element("strong",verseLabel(key)));
-          if(!p.memory && !isHidden())box.append(element("p",Quran.verses[key].split(/\s+/).slice(0,8).join(" ")+(wordCount(key)>8?"…":"")));
-        }
-        body.append(box);
-      }
-    }
     if(p.cycles?.length){title("مرات الإتمام الأخيرة");info([...p.cycles].reverse().join(" · "));}
     title("الأيام السبعة الأخيرة");
     const week=element("div"),summary=element("section");
@@ -987,7 +1069,15 @@
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
-    const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(taskKey(p,task))+" · "+label)+partial;
+    let subtitle=summary;
+    if(!total && due && task.pending.length && !p.dailyMinutes && !p.anyAmount){
+      const first=taskKey(p,task);
+      const lastPage=task.pending.at(-1);
+      const keys=selectedKeys(p,lastPage);
+      const last=task.numbers?keys.filter(k=>unitNumber(p.unit,k)===task.numbers.at(-1)).at(-1):keys.at(-1);
+      subtitle=verseRange(first,last||first)+" · "+label;
+    }
+    subtitle+=partial;
     open.dataset.next=next==null?"":String(next);
     let meter=open.querySelector("progress");
     if(!meter){
