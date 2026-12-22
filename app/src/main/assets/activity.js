@@ -107,6 +107,8 @@
     if(!value || value==="*")return "";
     try{return atob(value);}catch(_){return "";}
   }
+  // An unfinished portion survives midnight. Daily repeats start fresh.
+  const validMasks=(p,stamp)=>p.readPages && (p.readDay===stamp || (!p.repeat && !p.manzil));
   function nextCycle(p){
     const start=new Date();
     const next={...p,done:[],startDay:day(start),cycleStart:start.getTime()};
@@ -134,7 +136,7 @@
     const plans=a.plans.map(p=>{
       if(!touched.has(p.id))return p;
       const next={...p};
-      if(next.readDay===todayStamp)next.readPages={...p.readPages};
+      if(validMasks(next,todayStamp))next.readPages={...p.readPages};
       else {delete next.readDay;delete next.readPages;}
       const index=selectedPages.get(p);
       if(index)selectedPages.set(next,index);
@@ -287,26 +289,32 @@
     for (const page of sorted) {
       const last = entries[entries.length-1];
       const p=match(page),plan=p?.id || "";
-      if(p && !credit.has(page) && listener!=="idle" && !window.exam?.capturing()){
+      if(p && listener!=="idle" && !window.exam?.capturing() && (!credit.has(page) || (p.strict && hasUnit(p)))){
+        // A fully heard sheet can contain the next, not-yet-assigned unit.
+        const whole=credit.delete(page);
         const keys=selectedKeys(p,page);
         // Reading credit and error scoring are distinct. A pronunciation
         // error can still have speech evidence. Hints and skipped words cannot.
         const read=p.kind==="قراءة" && !p.memory;
-        const previous=readBits(p.readDay===stamp && p.readPages?.[page]);
+        const previous=readBits(validMasks(p,stamp) && p.readPages[page]);
         const bits=[];
         let offset=0;
         const complete=key=>{
           const size=wordCount(key);
+          if(allowed && !allowed.includes(unitNumber(p.unit,key))){
+            offset+=size;
+            return false;
+          }
           let covered=0;
           for(let i=1;i<=size;i++,offset++){
             const token=key+":"+i,byte=offset>>3,flag=1<<(offset&7);
-            if((previous.charCodeAt(byte)&flag) || practiceWords.correct.has(token) ||
+            if(whole || (previous.charCodeAt(byte)&flag) || practiceWords.correct.has(token) ||
                 (read && practiceWords.evidence.has(token))){
               bits[byte]=(bits[byte]||0)|flag;
               covered++;
             }
           }
-          return size>0 && covered===size;
+          return covered>0;
         };
         const unit=hasUnit(p);
         if(unit && p.strict && !strictUnits.has(p))strictUnits.set(p,portion(p).numbers);
@@ -315,7 +323,7 @@
         // partial IDs in memory only and release them after page completion.
         if(preview && !projection.has(p))projection.set(p,new Set(sharedProgress(p)));
         const seen=preview?projection.get(p):sharedProgress(p,true);
-        for(const key of keys)if(complete(key) && (!allowed || allowed.includes(unitNumber(p.unit,key))))seen.add(key);
+        for(const key of keys)if(complete(key))seen.add(key);
         if(keys.length && keys.every(key=>seen.has(key) || prior?.has(unitNumber(p.unit,key)))){
           credit.add(page);
           if(!unit)for(const key of keys)seen.delete(key);
@@ -471,10 +479,13 @@
     sharedPages.set(p.id,{ranges:p.ranges,stamp,memory:p.memory,seen});
     return seen;
   }
-  function nextKey(p,page){
+  function nextKey(p,page,preferred){
     const keys=selectedKeys(p,page),seen=sharedProgress(p);
+    const credited=readCoverage(p,null,true,page).get(page)?.byKey;
     const prior=hasUnit(p)?unitDates(p):null;
-    return keys.find(k=>!seen?.has(k) && !prior?.has(unitNumber(p.unit,k))) || keys[0] || pageMap()[page][0];
+    const pending=k=>!seen?.has(k) && !credited?.has(k) && !prior?.has(unitNumber(p.unit,k));
+    return (preferred && keys.find(k=>unitNumber(p.unit,k)===preferred && pending(k))) ||
+      keys.find(pending) || keys[0] || pageMap()[page]?.[0];
   }
   function bounds(p,stamp=p.manzil?day(new Date()):""){
     let entry=selectedPages.get(p);
@@ -560,6 +571,10 @@
     collect:["تجميع الفائت","يُضاف الفائت إلى ورد اليوم دون تغيير بقية الجدول."]
   };
   // Boundaries use the original ordered scope, never the number of history rows.
+  function sessionWidth(p,remaining,slots){
+    const round=p.rounding==="nearest"?Math.round:p.rounding==="down"?Math.floor:Math.ceil;
+    return p.until?Math.max(1,round(remaining/Math.max(1,slots))):p.daily||1;
+  }
   function assignment(p,order,done,date,todayCount){
     const policy=p.policy || "hold",due=onDay(p,date);
     const rest=order.filter(n=>!done.has(n));
@@ -578,15 +593,13 @@
     // The same rounding as the session preview. At most one pass per scope.
     for(let i=0;hi<order.length;i++){
       lo=hi;
-      const share=(order.length-lo)/Math.max(1,slots-i);
-      const round=p.rounding==="nearest"?Math.round:p.rounding==="down"?Math.floor:Math.ceil;
-      hi=Math.min(order.length,lo+(p.until?Math.max(1,round(share)):p.daily||1));
+      hi=Math.min(order.length,lo+sessionWidth(p,order.length-lo,slots-i));
       if(policy==="hold"?missing<hi:i>=elapsed)break;
     }
     const late=policy==="hold"?[]:order.slice(0,lo).filter(n=>!done.has(n));
     if(policy==="collect")lo=0;
     const selected=order.slice(lo,hi),pending=selected.filter(n=>!done.has(n));
-    return {target:selected.length,count:selected.length-pending.length,pending:due?pending:[],late,expired};
+    return {selected,target:selected.length,count:selected.length-pending.length,pending:due?pending:[],late,expired};
   }
   function unitPortion(p,date){
     const groups=unitGroups(p),dates=unitDates(p),seen=sharedProgress(p),done=new Set(p.done);
@@ -658,7 +671,7 @@
   }
   function taskKey(p,task){
     const page=task.next;
-    return task.numbers?.length?selectedKeys(p,page).find(k=>unitNumber(p.unit,k)===task.numbers[0] && !sharedProgress(p)?.has(k)) || nextKey(p,page):nextKey(p,page);
+    return nextKey(p,page,task.numbers?.[0]);
   }
   function dailyText(p,task){
     const {next,due,pending}=task;
@@ -680,13 +693,14 @@
       arabic(pending.length)+(pending.length<=10?" صفحات":" صفحة");
     return start+" · "+pages+" · المتبقي اليوم "+left;
   }
-  function continuePlan(id) {
+  function continuePlan(id,chosen=null) {
     const a=data(),p=a.plans.find(x=>x.id===id && !x.archived);
     if(!p)return showMenu();
     if(listener!=="idle" || pausedSession)return notice("أنه جلسة التسميع الحالية قبل الانتقال إلى هدف آخر.");
     const task=portion(p,completedToday(a).get(p.id));
-    const page=task.next ?? bounds(p).order[0];
-    const first=taskKey(p,task);
+    const page=chosen?pageFor(chosen):task.next ?? bounds(p).order[0];
+    if(chosen && !selectedKeys(p,page).includes(chosen))return;
+    const first=chosen || (task.next===null?selectedKeys(p,page)[0]:taskKey(p,task));
     // Never start the microphone without an explicit tap on the reader.
     if(commit({activity:{...a,active:id},...(p.memory?{hide:true}:{})})){
       jump(page,first);
@@ -715,17 +729,159 @@
     const amount=p.dailyMinutes?arabic(p.dailyMinutes)+" دقيقة":p.repeat?"النطاق كاملًا":p.until?"ورد مرن حتى "+p.until:p.anyAmount?"أي مقدار":arabic(p.daily)+" "+unitNames[p.unit || "p"];
     return [p.kind,describe(p),amount,schedule(p)].join(" · ");
   }
+  function goalSnapshot(a){
+    const live=a.plans.length && activePassage && (listener==="active" || listener==="stopping") && visited.size;
+    return live && logVoice([...visited],[],activePassage.hidden,host?.audioTime?.() || 0,null,0,true) || a;
+  }
+  function verseRange(first,last){
+    if(first===last)return verseLabel(first);
+    if(first.split(":")[0]===last.split(":")[0])
+      return Quran.chapters[first.split(":")[0]]+" · من الآية "+arabic(first.split(":")[1])+" إلى "+arabic(last.split(":")[1]);
+    return "من "+verseLabel(first)+" إلى "+verseLabel(last);
+  }
+  function entryRange(entries){
+    const spans=[];
+    let previous;
+    for(const {key} of entries){
+      if(!previous || ordinals.get(key)!==ordinals.get(previous)+1)spans.push([key,key]);
+      else spans.at(-1)[1]=key;
+      previous=key;
+    }
+    return spans.map(pair=>verseRange(...pair)).join("، ");
+  }
+  function sessionData(p,today,task){
+    const groups=hasUnit(p)?unitGroups(p):null;
+    const order=groups?[...groups.keys()]:bounds(p).order;
+    const done=new Set(p.repeat?p.done.filter(n=>today?.pages.has(n)):p.done);
+    const coverage=readCoverage(p,null,true),seen=sharedProgress(p),dates=unitDates(p);
+    const openEnded=p.dailyMinutes || p.anyAmount;
+    const slots=p.until?dueDays(p,new Date((p.startDay||day(new Date()))+"T12:00:00")):0;
+    const parts=[];
+    const active=task.numbers || task.pending;
+    const selected=task.selected || (p.repeat || p.manzil?order:
+      p.policy==="spread" && !openEnded?[...order.filter(n=>done.has(n) && today?.pages.has(n)),...active]:active);
+    const date=new Date(p.startDay+"T12:00:00");
+    const dated=p.startDay && Number.isFinite(+date) && p.days!==0 && !p.repeat && !p.manzil && !openEnded && p.policy!=="spread";
+    for(let i=0;i<order.length;){
+      const width=p.repeat || p.manzil?order.length:openEnded?1:sessionWidth(p,order.length-i,slots-parts.length);
+      const units=order.slice(i,i+width);
+      let label="";
+      if(dated){
+        for(let j=0;j<7 && !onDay(p,date);j++)date.setDate(date.getDate()+1);
+        label=weekdays[date.getDay()]+" · "+arabic(date.getDate())+"/"+arabic(date.getMonth()+1);
+        date.setDate(date.getDate()+1);
+      }
+      parts.push({units,label,index:parts.length});
+      i+=width;
+    }
+    // A redistributed session may span more than one original calendar slot.
+    if(p.policy==="spread" && !openEnded && selected.length && task.due && !p.repeat && !p.manzil){
+      const currentUnits=new Set(selected);
+      const remaining=parts.map(part=>part.units.filter(n=>!currentUnits.has(n))).filter(units=>units.length);
+      const at=remaining.findIndex(units=>units.some(n=>!done.has(n)));
+      remaining.splice(at<0?remaining.length:at,0,selected);
+      parts.length=0;
+      remaining.forEach((units,index)=>parts.push({index,units,label:""}));
+    }
+    const anchor=active[0]??selected[0];
+    const current=task.due && !p.archived?parts.find(part=>part.units.includes(anchor)):null;
+    function entriesFor(units){
+      const entries=[];
+      const add=(page,keys,complete)=>{
+        const part=coverage.get(page);
+        for(const key of keys)entries.push({key,read:!!(complete || done.has(page) || seen?.has(key) || part?.part===1 || part?.byKey?.has(key))});
+      };
+      for(const n of units){
+        if(groups)for(const [page,keys] of groups.get(n))add(page,keys,dates.has(n));
+        else add(n,selectedKeys(p,n),false);
+      }
+      return entries;
+    }
+    return {parts,current,entriesFor,openEnded,selected};
+  }
+  function sessionMeter(parent,count,total,caption){
+    const ratio=total?Math.min(1,count/total):0;
+    const line=element("div");line.className="session-count";
+    line.append(element("span",caption),element("strong",arabic(Math.round(ratio*100))+"٪"));
+    const meter=element("progress");meter.className="session-progress";
+    meter.max=total||1;meter.value=count;meter.setAttribute("aria-label",caption);
+    parent.append(line,meter);
+  }
+  function sessionView(p,entries,name,back){
+    openPanel(name,back,true);
+    const hero=element("section");hero.className="goal-overview goal-session";
+    const left=entries.filter(e=>!e.read),count=entries.length-left.length;
+    hero.append(element("small",p.name),element("h3",entryRange(entries)));
+    sessionMeter(hero,count,entries.length,"اكتملت "+arabic(count)+" من "+arabic(entries.length)+" · المتبقي "+arabic(left.length));
+    const bar=element("div"),rows=element("div");
+    bar.className="session-count";rows.className="session-verses";
+    bar.append(element("h3","آيات الجلسة"));body.append(hero,bar,rows);
+    let only=false;
+    function draw(){
+      rows.replaceChildren();
+      pagedRows(only?left:entries,({key,read})=>{
+        const verse=button("",()=>continuePlan(p.id,key),rows,"portion-verse");
+        verse.disabled=!!p.archived;
+        const mark=element("span",read?"✓":"");
+        mark.className="portion-mark"+(read?" complete":"");
+        mark.setAttribute("role","img");mark.setAttribute("aria-label",read?"مكتملة":"متبقية");
+        const next=key===left[0]?.key;
+        verse.classList.toggle("portion-next",next);
+        verse.append(mark,element("strong",verseLabel(key)+(next?" · تابع من هنا":"")),element("p",Quran.verses[key]));
+      },rows,32);
+    }
+    if(count && left.length){
+      const filter=button("المتبقية فقط",()=>{
+        only=!only;filter.textContent=only?"كل الآيات":"المتبقية فقط";
+        filter.setAttribute("aria-pressed",String(only));draw();
+      },bar,"session-filter");
+      filter.setAttribute("aria-pressed","false");
+    }
+    draw();
+  }
+  function showPortions(p,plan,again){
+    const {parts,current,entriesFor,openEnded}=plan;
+    title(openEnded?"الآيات بحسب الصفحة":"جلسات الخطة");
+    const list=element("div");list.className="goal-portions";body.append(list);
+    // Keep today's session reachable even beyond the first batch.
+    const ordered=current && current.index>=24?[current,...parts.filter(x=>x!==current)]:parts;
+    pagedRows(ordered,part=>{
+      const entries=entriesFor(part.units);
+      if(!entries.length)return;
+      const count=entries.filter(e=>e.read).length;
+      const done=count===entries.length,active=part===current;
+      const name=active?"ورد اليوم":openEnded?"صفحة "+arabic(part.units[0]):part.label || "الجلسة "+arabic(part.index+1);
+      const card=button("",()=>sessionView(p,entries,name,again),list,"session-card");
+      if(active)card.setAttribute("aria-current","true");
+      const mark=element("span",done?"✓":arabic(part.index+1));
+      mark.className="portion-mark"+(done?" complete":"");
+      const caption=element("span");
+      caption.append(element("strong",name),element("small",entryRange(entries)));
+      const status=done?"مكتملة":count || active?arabic(count)+" من "+arabic(entries.length):
+        current && part.index>current.index?"قادمة":"لم تبدأ";
+      const arrow=element("span","‹");arrow.setAttribute("aria-hidden","true");
+      card.append(mark,caption,element("small",status),arrow);
+    },list,24);
+  }
   function details(id,back){
     const a=data(),p=a.plans.find(x=>x.id===id);
     if(!p)return back();
     const again=()=>details(id,back);
     openPanel(p.name,back,true);
-    const today=completedToday(a).get(id);
-    const task=portion(p,today);
-    const hero=element("section");
-    hero.className="goal-overview";
-    hero.append(element("small",p.kind+" · "+schedule(p)),element("h3",describe(p)));
-    hero.append(element("p",dailyText(p,task)));
+    const snapshot=goalSnapshot(a),live=snapshot.plans.find(x=>x.id===id)||p;
+    const today=completedToday(snapshot).get(id);
+    const task=portion(live,today),plan=sessionData(live,today,task);
+    const hero=element("section");hero.className="goal-overview goal-session";
+    const note=element("div");note.className="session-count";
+    note.append(element("strong",task.due?"ورد اليوم":"راحة اليوم"),element("small",plan.current && !plan.openEnded?
+      "الجلسة "+arabic(plan.current.index+1)+" من "+arabic(plan.parts.length):schedule(p)));
+    hero.append(note,element("h3",p.name));
+    if(task.due && plan.selected.length && !plan.openEnded && task.next!==null){
+      const entries=plan.entriesFor(plan.selected);
+      const read=entries.filter(e=>e.read).length;
+      hero.append(element("p",entryRange(entries)));
+      sessionMeter(hero,read,entries.length,"قرأت "+arabic(read)+" من "+arabic(entries.length)+" آية");
+    }else hero.append(element("p",dailyText(live,task)));
     if(task.next!==null && task.late?.length){
       const missed=task.late.map(n=>hasUnit(p)?spanLabel(p.unit,n):"ص "+arabic(n));
       const past=element("details");
@@ -736,12 +892,15 @@
       hero.append(element("p","انتهت المهلة · المتبقي "+arabic(task.remaining)+" صفحة. تابع القراءة أو مدّد الخطة."));
       button("تمديد الخطة",()=>editPlan(p,again),hero);
     }
-    const meter=rangeMeter(p,today);
-    hero.append(meter,element("small",meter.getAttribute("aria-valuetext")));
-    if(task.next===null && !p.repeat){
-      button("بدء دورة جديدة",()=>restartGoal(id),hero,"primary");
-    }else button(task.next===null?"العودة للبداية":"بدء الجلسة",()=>continuePlan(id),hero,"primary");
+    if(!p.archived){
+      if(task.next===null && !p.repeat)button("بدء دورة جديدة",()=>restartGoal(id),hero,"primary");
+      else button(task.next===null?"العودة للبداية":"متابعة من "+verseLabel(taskKey(live,task)),()=>continuePlan(id),hero,"primary");
+    }
     body.append(hero);
+    showPortions(live,plan,again);
+    title("تقدّم الخطة");
+    const meter=rangeMeter(live,today);
+    body.append(meter,element("small",meter.getAttribute("aria-valuetext")));
     if(!p.repeat && !p.archived){
       const label=element("label","إعادة الهدف تلقائيًا بعد إتمامه");
       const toggle=element("input");
@@ -760,19 +919,6 @@
       label.append(toggle);body.append(label);
     }
     if(!p.noManual)button("إضافة قراءة خارج التطبيق",()=>manual(id,again),row());
-    if(task.pending.length && !p.dailyMinutes){
-      title("الوِرد التالي");
-      const keys=task.pending.flatMap(page=>selectedKeys(p,page)).filter(k=>!task.numbers || task.numbers.includes(unitNumber(p.unit,k)));
-      if(keys.length){
-        const box=element("div");box.className="goal-preview";
-        const first=taskKey(p,task);
-        for(const key of new Set([keys.includes(first)?first:keys[0],keys.at(-1)])){
-          box.append(element("strong",verseLabel(key)));
-          if(!p.memory && !isHidden())box.append(element("p",Quran.verses[key].split(/\s+/).slice(0,8).join(" ")+(wordCount(key)>8?"…":"")));
-        }
-        body.append(box);
-      }
-    }
     if(p.cycles?.length){title("مرات الإتمام الأخيرة");info([...p.cycles].reverse().join(" · "));}
     title("الأيام السبعة الأخيرة");
     const week=element("div"),summary=element("section");
@@ -865,25 +1011,25 @@
     name.className="goal-name";detail.className="goal-detail";
     open.append(name,detail);
   }
-  function readCoverage(p,today){
+  function readCoverage(p,today,includeKeys=false,onlyPage=null){
     const partial=new Map();
-    if(!p.readPages || p.readDay!==day(new Date()))return partial;
-    for(const [id,value] of Object.entries(p.readPages)){
+    if(!validMasks(p,day(new Date())))return partial;
+    const entries=onlyPage===null?Object.entries(p.readPages):[[onlyPage,p.readPages[onlyPage]]];
+    for(const [id,value] of entries){
+      if(!value)continue;
       const page=Number(id);
       if(today?.pages.has(page))continue;
       const keys=selectedKeys(p,page);
       if(!keys.length)continue;
       if(value==="*"){partial.set(page,{part:1,words:0,verses:keys.length});continue;}
-      const raw=readBits(value),byKey=hasUnit(p)?new Map():null;
+      const raw=readBits(value),byKey=includeKeys || hasUnit(p)?new Map():null;
       let offset=0,words=0,verses=0,part=0;
       for(const key of keys){
         const n=wordCount(key);
         let count=0;
         for(let i=0;i<n;i++,offset++)if(raw.charCodeAt(offset>>3)&(1<<(offset&7)))count++;
         words+=count;
-        if(n && count===n)verses++;
-        if(n)part+=count/n;
-        if(n && count)byKey?.set(key,count/n);
+        if(count){verses++;part++;byKey?.set(key,1);}
       }
       if(words)partial.set(page,{part:part/keys.length,words,verses,byKey});
     }
@@ -923,7 +1069,15 @@
       "متابعة من صفحة "+arabic(next)));
     if (data().active===p.id) open.setAttribute("aria-current","true");
     if(p.manzil)line.classList.add("goal-manzil");
-    const subtitle=total || !due?summary:(p.manzil?describe(p):verseLabel(taskKey(p,task))+" · "+label)+partial;
+    let subtitle=summary;
+    if(!total && due && task.pending.length && !p.dailyMinutes && !p.anyAmount){
+      const first=taskKey(p,task);
+      const lastPage=task.pending.at(-1);
+      const keys=selectedKeys(p,lastPage);
+      const last=task.numbers?keys.filter(k=>unitNumber(p.unit,k)===task.numbers.at(-1)).at(-1):keys.at(-1);
+      subtitle=verseRange(first,last||first)+" · "+label;
+    }
+    subtitle+=partial;
     open.dataset.next=next==null?"":String(next);
     let meter=open.querySelector("progress");
     if(!meter){
@@ -1378,8 +1532,7 @@
     head.append(element("h3","أهداف اليوم"));
     button("عرض الكل",showPlans,head,"goal-all");
     card.append(head);
-    const projected=a.plans.length && activePassage && (listener==="active" || listener==="stopping") && visited.size &&
-      logVoice([...visited],[],activePassage.hidden,host?.audioTime?.() || 0,null,0,true);
+    const projected=goalSnapshot(a);
     const plans=(projected || a).plans.filter(p=>!p.archived && onDay(p,new Date()));
     if(plans.length){
       const today=completedToday(projected || a);
@@ -1850,7 +2003,7 @@
       const a=data();p.id=old?.id || Date.now().toString(36);
       const prior=old && a.plans.find(item=>item.id===old.id);
       const done=prior?.done || [];
-      if(prior?.readDay===day(new Date()) && prior.memory===p.memory && prior.ranges===p.ranges){
+      if(prior && validMasks(prior,day(new Date())) && prior.memory===p.memory && prior.ranges===p.ranges){
         p.readDay=prior.readDay;p.readPages=prior.readPages;
       }
       p.done=retained(p,done);
@@ -1941,7 +2094,7 @@
         if(entry.from!==entry.to || date.value!==day(now))return notice("حدّد صفحة واحدة من قراءة اليوم.");
         const keys=selectedKeys(p,entry.from),lo=keys.indexOf(first.value),hi=keys.indexOf(last.value);
         if(lo<0 || hi<lo)return notice("تحقّق من ترتيب الآيات.");
-        const prior=readBits(p.readDay===date.value && p.readPages?.[entry.from]);
+        const prior=readBits(validMasks(p,date.value) && p.readPages[entry.from]);
         const bits=[];
         let offset=0,full=true;
         keys.forEach((key,i)=>{

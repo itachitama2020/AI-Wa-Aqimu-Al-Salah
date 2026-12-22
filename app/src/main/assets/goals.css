@@ -245,3 +245,39 @@ body[data-ui=dark] .goal-date-icon.goal-late{color:#ffd771}
 #panelBody .goal-list-card progress.goal-range-track.has-reading{
   box-shadow:inset 0 0 0 1px #2acb8199;height:8px
 }
+
+.portion-mark{display:grid;place-items:center;width:22px;height:22px;border:1px solid currentColor;border-radius:50%;opacity:.6}
+.portion-mark.complete{background:#08794c;color:white;opacity:1;font:bold 16px sans-serif;box-shadow:0 0 7px #1dcc8555}
+#panelBody .goal-session{
+  min-width:0;grid-template-columns:minmax(0,1fr);gap:8px;padding:16px;
+  border:1px solid #dec88c99;border-radius:22px;background:linear-gradient(125deg,#24675d77,#174840bb),#103c37;
+  box-shadow:inset 0 1px #ffffff24,0 7px 14px #00181324;color:#fff9e8;overflow-wrap:anywhere
+}
+#panelBody .goal-session h3,#panelBody .goal-session p{color:#fff9e8;line-height:1.6}
+#panelBody .goal-session h3{font-size:1.22rem}
+#panelBody .goal-session small,#panelBody .goal-session .session-count:first-child{color:#ffe09b}
+#panelBody .goal-session .session-count:first-child small{background:#ffe29318;border-radius:16px;padding:3px 10px}
+body[data-ui] #panelBody .goal-overview.goal-session button.primary:not(.exam-mic){border-radius:15px;background:linear-gradient(#ffebb4,#eac578);color:#123835;box-shadow:inset 0 1px white;white-space:normal;padding:9px}
+.session-count{display:flex;gap:6px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#panelBody .goal-session .session-count:not(:first-child) strong{color:#81ffd3}
+#panelBody .goal-session progress,#panelBody>progress.goal-range-track{display:block;width:100%;height:7px;border-radius:8px;overflow:hidden;margin:0 0 5px}
+#panelBody .goal-session progress::-webkit-progress-bar{background:#001d2388}
+#panelBody .goal-session progress::-webkit-progress-value{background:linear-gradient(90deg,#89f7cb,#28c68e);border-radius:8px}
+.goal-portions,.session-verses{display:grid;gap:7px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#panelBody .session-card,#panelBody .portion-verse{
+  display:grid;width:100%;height:auto;min-width:0;align-items:center;gap:8px;text-align:start;
+  grid-template-columns:30px minmax(0,1fr) minmax(0,auto) 12px;padding:10px 12px;
+  border-radius:16px;white-space:normal;overflow-wrap:anywhere;line-height:1.6;
+  background:linear-gradient(125deg,#ffffff05,#ffffff12),var(--card,transparent);color:inherit;
+  border:1px solid color-mix(in srgb,currentColor 23%,transparent)
+}
+#panelBody .session-card[aria-current=true]{border-color:#58dbae;background:linear-gradient(110deg,#21554a,#195947);color:#fffaed;box-shadow:0 0 10px #5bffc625}
+#panelBody .session-card small{display:block;color:inherit;font-size:.84rem}
+#panelBody .session-card[aria-current=true]>small{color:#ffe09b}
+#panelBody .session-card>span:last-child{font-size:1.45rem;direction:ltr}
+#panelBody .session-card .portion-mark{width:29px;height:29px;opacity:1}
+#panelBody .portion-verse{grid-template-columns:26px minmax(0,1fr);background:transparent;border-color:transparent;border-bottom-color:var(--trim);gap:4px 8px}
+#panelBody .portion-verse p{grid-column:1/-1;margin:0;line-height:2;font-size:1.14rem;color:inherit}
+#panelBody .portion-verse.portion-next{border-color:#d7af58;background:#fadc8b13}
+#panelBody .session-filter{width:auto;min-height:44px;padding:6px 12px}
+#panelBody .today-card .goal-detail{white-space:normal;overflow-wrap:anywhere}
